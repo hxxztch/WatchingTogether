@@ -25,6 +25,10 @@ opus_dll = opus / 'Library/bin/opus.dll'
 opus_license = opus / 'info/licenses/COPYING'
 if not opus_dll.is_file() or not opus_license.is_file():
     raise RuntimeError('Run packaging/fetch_opus.ps1 before building')
+speech_dll = root / 'tools/speexdsp/Library/bin/speexdsp.dll'
+speech_license = root / 'tools/speexdsp/info/licenses/COPYING'
+if not speech_dll.is_file() or not speech_license.is_file():
+    raise RuntimeError('Run packaging/fetch_speexdsp.ps1 before building')
 import hashlib
 helper = root / 'tools/cloudflared.exe'
 from app.tunnel import CLOUDFLARED_SHA256
@@ -33,13 +37,14 @@ if not helper.is_file() or hashlib.sha256(helper.read_bytes()).hexdigest() != CL
 data = [(str(root / 'assets'), 'assets'), (str(helper), 'tools'),
         (str(root / 'packaging/apply_update.ps1'), 'updater'),
         (str(root / 'THIRD-PARTY-CLOUDFLARED.txt'), '.'),
-        (str(opus_license), 'tools/opus')] + yd_data
+        (str(opus_license), 'tools/opus'), (str(speech_license), 'tools/speexdsp')] + yd_data
 for package in ('PySide6', 'PySide6_Essentials', 'PySide6_Addons', 'shiboken6',
                 'python-mpv', 'websockets', 'segno', 'Pillow'):
     data += copy_metadata(package)
 
 a = Analysis([str(root / 'client.py')], pathex=[str(root)],
-    binaries=[(str(root / 'libmpv/libmpv-2.dll'), 'libmpv'), (str(opus_dll), 'tools/opus')] + runtime + openssl + tls + yd_bin,
+    binaries=[(str(root / 'libmpv/libmpv-2.dll'), 'libmpv'), (str(opus_dll), 'tools/opus'),
+              (str(speech_dll), 'tools/speexdsp')] + runtime + openssl + tls + yd_bin,
     datas=data, hiddenimports=yd_hidden + ['websockets.asyncio.client', 'websockets.asyncio.server', 'segno', 'certifi', 'PIL.GifImagePlugin'],
     excludes=['tkinter', 'PyQt5', 'PyQt6', 'numpy', 'scipy', 'pandas', 'matplotlib', 'IPython'],
     noarchive=False, optimize=0)

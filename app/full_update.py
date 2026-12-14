@@ -1,6 +1,7 @@
 """Convert a verified portable ZIP into a transactional update of this installation."""
 import hashlib
 import json
+import logging
 from pathlib import Path, PurePosixPath
 import re
 import zipfile
@@ -16,22 +17,24 @@ def safe_path(name):
             name.startswith('/') or any(ord(c) < 32 for c in name) or name.rstrip(' .') != name or
             any(part.rstrip(' .') != part for part in name.split('/'))):
         raise ValueError('Unsafe package path')
-    if name.lower() in PROTECTED or name.split('/')[0].lower() == 'stickers':
+    if name.lower() in PROTECTED or name.split('/')[0].lower() in ('stickers', '.wt-update', '.wt-update.lock'):
         raise ValueError('Protected personal file in package')
     return name
 
 
-def file_hash(path):
+def file_hash(path, cancelled=lambda: False):
     result = hashlib.sha256()
     with path.open('rb') as source:
         for chunk in iter(lambda: source.read(1024 * 1024), b''):
+            if cancelled():
+                raise InterruptedError('Update preparation cancelled')
             result.update(chunk)
     return result.hexdigest()
 
 
 def delta_matches_install(package, install, current, target, expected, cancelled=lambda: False):
     """Distinguish a different installed baseline from a damaged delta."""
-    if expected.lower() != 'sha256:' + file_hash(Path(package)):
+    if expected.lower() != 'sha256:' + file_hash(Path(package), cancelled):
         raise ValueError('Delta package SHA256 mismatch')
     with zipfile.ZipFile(package) as archive:
         item = archive.getinfo('manifest.json')
@@ -58,7 +61,7 @@ def delta_matches_install(package, install, current, target, expected, cancelled
                 matches = matches and not path.exists()
             elif not isinstance(digest, str) or not re.fullmatch('[a-fA-F0-9]{64}', digest):
                 raise ValueError('Invalid delta baseline hash')
-            elif matches and (not path.is_file() or file_hash(path) != digest.lower()):
+            elif matches and (not path.is_file() or file_hash(path, cancelled) != digest.lower()):
                 matches = False
     return matches
 
@@ -66,7 +69,7 @@ def delta_matches_install(package, install, current, target, expected, cancelled
 def prepare_full_update(package, install, current, target, expected, output, cancelled=lambda: False):
     """Read application inventory only; unknown files and personal data stay untouched."""
     package, install, output = Path(package), Path(install).resolve(), Path(output)
-    if expected != 'sha256:' + file_hash(package):
+    if expected.lower() != 'sha256:' + file_hash(package, cancelled):
         raise ValueError('Full package SHA256 mismatch')
     with zipfile.ZipFile(package) as archive:
         files, seen, roots = {}, set(), set()
@@ -95,12 +98,21 @@ def prepare_full_update(package, install, current, target, expected, output, can
         if inventory.get('version') != target or sorted(inventory.get('files', [])) != sorted(files):
             raise ValueError('Package version or inventory mismatch')
         old_path = install / INVENTORY
-        old = json.loads(old_path.read_text(encoding='utf-8'))
-        if old.get('version') != current or not isinstance(old.get('files'), list):
-            raise ValueError('Installed application inventory mismatch')
-        old_files = [safe_path(name) for name in old['files']]
-        if len({name.lower() for name in old_files}) != len(old_files):
-            raise ValueError('Duplicate installed file')
+        try:
+            old = json.loads(old_path.read_text(encoding='utf-8'))
+            if old.get('version') != current or not isinstance(old.get('files'), list):
+                raise ValueError('Installed application inventory mismatch')
+            old_files = [safe_path(name) for name in old['files']]
+            if len({name.lower() for name in old_files}) != len(old_files):
+                raise ValueError('Duplicate installed file')
+        except (OSError, ValueError, TypeError, AttributeError):
+            # Repair only paths authenticated by the new package. Never infer
+            # which unknown files are disposable from an untrusted inventory.
+            logging.warning('Installed inventory unavailable; preserving unknown files during repair')
+            old_files = []
+            if current != target and re.fullmatch(r'(beta|test|v)\d+\.\d+\.\d+', current):
+                from app.version import CLIENT_FOLDER_NAME
+                old_files = [CLIENT_FOLDER_NAME + current + '.exe']
         def destination(name):
             path = install.joinpath(*PurePosixPath(name).parts)
             if install not in path.resolve().parents:
@@ -113,7 +125,7 @@ def prepare_full_update(package, install, current, target, expected, output, can
                 if cancelled():
                     raise ValueError('Update preparation cancelled')
                 path = destination(name)
-                previous = file_hash(path) if path.is_file() else None
+                previous = file_hash(path, cancelled) if path.is_file() else None
                 checksum = hashlib.sha256()
                 unchanged_candidate = previous is not None and path.stat().st_size == item.file_size
                 if unchanged_candidate:
@@ -136,6 +148,6 @@ def prepare_full_update(package, install, current, target, expected, output, can
             for name in sorted(set(old_files) - set(files)):
                 path = destination(name)
                 if path.is_file():
-                    manifest['removed'].append({'path': name, 'old_sha256': file_hash(path)})
+                    manifest['removed'].append({'path': name, 'old_sha256': file_hash(path, cancelled)})
             delta.writestr('manifest.json', json.dumps(manifest))
     return output

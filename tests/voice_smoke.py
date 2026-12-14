@@ -53,24 +53,26 @@ def run(public):
         sender, receiver = host._room_panel.voice, guest._room_panel.voice
         sender.toggle()
         receiver.toggle()
-        wait(lambda: sender.ready and receiver.ready)
+        wait(lambda: sender.ready and receiver.ready and sender.clock_offset is not None and receiver.clock_offset is not None)
         assert sender.source is None and receiver.source is None
         received = []
         receiver.socket.binaryMessageReceived.connect(lambda frame: received.append(bytes(frame)))
         sender.codec.start_capture()
         frame = sender.codec.encode(bytes(1920))
         sender.codec.stop_capture()
-        sender.socket.sendBinaryMessage(frame)
+        from app.voice_protocol import pack, unpack
+        sender.socket.sendBinaryMessage(pack(1, len(received), time.monotonic() + sender.clock_offset, frame))
         wait(lambda: received)
-        assert len(receiver.codec.decode(received[0][0], received[0][1:])) == 1920
+        assert len(receiver.codec.decode(received[0][0], unpack(received[0][1:])[3])) == 1920
         previous_socket = receiver.socket
         receiver.connection_failed('smoke_link_drop')
         assert guest._room_ready and receiver.retry.isActive()
-        wait(lambda: receiver.ready and receiver.socket is not previous_socket, 25)
+        wait(lambda: receiver.ready and receiver.socket is not previous_socket and receiver.clock_offset is not None, 25)
         assert guest._room_ready and receiver.source is None
         received.clear()
         receiver.socket.binaryMessageReceived.connect(lambda frame: received.append(bytes(frame)))
-        sender.socket.sendBinaryMessage(frame)
+        from app.voice_protocol import pack, unpack
+        sender.socket.sendBinaryMessage(pack(1, len(received), time.monotonic() + sender.clock_offset, frame))
         wait(lambda: received)
         host._on_leave_room()
         wait(lambda: not guest._room_ready and receiver.socket is None)
@@ -79,6 +81,8 @@ def run(public):
     finally:
         guest.close()
         host.close()
+        wait(lambda: not host._rooms.stopping_hosts and not guest._rooms.stopping_hosts)
+        app.processEvents()
 
 
 if __name__ == '__main__':

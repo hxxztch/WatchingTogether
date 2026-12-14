@@ -86,6 +86,8 @@ def build(components=None):
                    'Microsoft C/C++运行库随应用部署，无需单独安装。\n')
         (package / '第三方依赖说明.txt').write_text(notices, encoding='utf-8-sig')
         if component == 'client':
+            from build_current_repair import install_into
+            install_into(package)
             inventory = package / '_internal/package-files.json'
             paths = [path.relative_to(package).as_posix() for path in package.rglob('*') if path.is_file()]
             paths.append('_internal/package-files.json')

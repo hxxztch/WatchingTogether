@@ -10,7 +10,7 @@ import sys
 import tempfile
 from zipfile import BadZipFile
 
-from PySide6.QtCore import QObject, QStandardPaths, QTimer, QUrl, Signal, QThread
+from PySide6.QtCore import QObject, QStandardPaths, QTimer, QUrl, Signal, QThread, QLockFile
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtNetwork import (QNetworkAccessManager, QNetworkProxyFactory,
                                QNetworkReply, QNetworkRequest)
@@ -25,6 +25,28 @@ from app.version import CLIENT_VERSION
 from app.diagnostics import record_action, recent_actions
 from app.runtime import configure_qt_tls, start_update_helper
 from app.ui.shell import card, label
+
+
+def response_header(reply, name):
+    try:
+        return bytes(reply.rawHeader(name))
+    except TypeError:
+        return bytes(reply.rawHeader(name.encode('ascii')))
+
+
+class ResumeWorker(QThread):
+    def __init__(self, path, parts, parent):
+        super().__init__(parent)
+        self.path, self.parts = path, parts
+        self.result = None
+        self.error = ''
+
+    def run(self):
+        from app.download_resume import resume_state
+        try:
+            self.result = resume_state(self.path, self.parts, self.isInterruptionRequested)
+        except (OSError, ValueError) as exc:
+            self.error = str(exc)
 
 
 class FullUpdateWorker(QThread):
@@ -75,6 +97,9 @@ class SettingsPage(QWidget):
         self._download_retry.timeout.connect(self._retry_download_part)
         self._output = None
         self._partial = None
+        self._download_lock = None
+        self._resume_worker = None
+        self._retain_partial = False
         self._target = None
         self._hash = None
         self._release = None
@@ -87,6 +112,9 @@ class SettingsPage(QWidget):
         self._closing = False
         self._downloading = False
         self._prepare_worker = None
+        self._recovery_process = None
+        self._recovery_timer = QTimer(self, interval=500)
+        self._recovery_timer.timeout.connect(self._poll_recovery)
         self._channel = load().get('update_channel', channel_for_version(CLIENT_VERSION))
         if not isinstance(self._channel, str) or self._channel not in CHANNELS:
             self._channel = channel_for_version(CLIENT_VERSION)
@@ -98,6 +126,12 @@ class SettingsPage(QWidget):
         layout.setContentsMargins(32, 26, 32, 24)
         layout.setSpacing(22)
         layout.addWidget(label("设置", "heading"))
+        ai_card, ai_layout = card('AI 助手')
+        ai_layout.addWidget(label('配置 API Key 后即可对话；可编辑私人设定和记忆，查看只读公共规则。', 'subtle', True))
+        self.ai_button = QPushButton('打开 AI 助手')
+        self.ai_button.clicked.connect(self._open_ai_assistant)
+        ai_layout.addWidget(self.ai_button)
+        layout.addWidget(ai_card)
         version_card, version_layout = card("版本更新")
         version_row = QHBoxLayout()
         version_row.addWidget(label("当前版本：" + CLIENT_VERSION, "cardTitle"))
@@ -129,6 +163,18 @@ class SettingsPage(QWidget):
         version_layout.addLayout(source_row)
         self.status = label(GITEE_PAUSED_MESSAGE if self._source == 'gitee' else '尚未检查更新', "subtle", True)
         version_layout.addWidget(self.status)
+        self.recovery_status = label('', 'subtle', True)
+        version_layout.addWidget(self.recovery_status)
+        recovery_row = QHBoxLayout()
+        self.recover_button = QPushButton('恢复上次更新前的版本')
+        self.keep_version_button = QPushButton('确认保留当前版本')
+        self.recover_button.clicked.connect(lambda: self._resolve_recovery(False))
+        self.keep_version_button.clicked.connect(lambda: self._resolve_recovery(True))
+        recovery_row.addWidget(self.recover_button)
+        recovery_row.addWidget(self.keep_version_button)
+        recovery_row.addStretch()
+        version_layout.addLayout(recovery_row)
+        self._refresh_recovery()
         self.release_label = label("", "subtle", True)
         self.release_label.hide()
         version_layout.addWidget(self.release_label)
@@ -168,6 +214,65 @@ class SettingsPage(QWidget):
             "subtle", True))
         layout.addWidget(version_card)
         layout.addStretch()
+
+    def _refresh_recovery(self):
+        root = Path(sys.executable).resolve().parent / '.wt-update'
+        pending = bool(getattr(sys, 'frozen', False) and root.exists())
+        state = {}
+        if pending:
+            try:
+                state = json.loads((root / 'state.json').read_text(encoding='utf-8-sig'))
+                if not isinstance(state, dict):
+                    state = {}
+            except (OSError, ValueError):
+                pass
+        self.recovery_status.setVisible(pending)
+        self.recovery_status.setText('上次更新尚未确认。可恢复旧版；程序打不开时，请关闭客户端并运行安装目录 .wt-update 文件夹中的 recover.cmd。')
+        self.recover_button.setVisible(pending)
+        self.keep_version_button.setVisible(pending and state.get('phase') == 'installed'
+                                           and state.get('to_version') == CLIENT_VERSION)
+        return pending
+
+    def _resolve_recovery(self, keep):
+        if self._recovery_process or self._prepare_worker or self._downloading:
+            return
+        question = ('确认当前版本可正常使用，并删除旧版恢复备份？' if keep else
+                    '将关闭当前客户端并恢复上次更新前的程序，个人配置和收藏表情保留。是否继续？')
+        if QMessageBox.question(self, '更新恢复', question) != QMessageBox.Yes:
+            return
+        root = Path(sys.executable).resolve().parent
+        try:
+            helper_dir = Path(tempfile.mkdtemp(prefix='wt-recovery-helper-'))
+            helper = helper_dir / 'apply_update.ps1'
+            shutil.copyfile(root / '.wt-update/apply_update.ps1', helper)
+            args = ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', str(helper),
+                    '-InstallDir', str(root)]
+            if keep:
+                args += ['-AcceptCurrent', '-ToVersion', CLIENT_VERSION, '-NoRestart']
+            else:
+                args += ['-Recover', '-TargetProcessId', str(os.getpid())]
+            self._recovery_process = start_update_helper(args, helper_dir)
+        except OSError:
+            self.status.setText('无法启动恢复程序，请使用安装目录中的恢复入口。')
+            return
+        if keep:
+            self.recover_button.setEnabled(False)
+            self.keep_version_button.setEnabled(False)
+            self._recovery_timer.start()
+        else:
+            self.window().close()
+            QApplication.quit()
+
+    def _poll_recovery(self):
+        result = self._recovery_process.poll()
+        if result is None:
+            return
+        self._recovery_timer.stop()
+        self._recovery_process = None
+        self.recover_button.setEnabled(True)
+        self.keep_version_button.setEnabled(True)
+        self._refresh_recovery()
+        self.status.setText('已保留当前版本。' if result == 0 else '恢复文件暂无法清理，请稍后重试并查看 crash.log。')
 
     def show_changelog(self):
         root = Path(getattr(sys, '_MEIPASS', Path(__file__).resolve().parents[2]))
@@ -260,6 +365,9 @@ class SettingsPage(QWidget):
     def check_updates(self, automatic=False):
         if self._closing or self._check_reply is not None or self._downloading or self._prepare_worker:
             return
+        if self._refresh_recovery():
+            self.status.setText('请先处理上次未完成的更新，再检查新版本。')
+            return
         if self._source == 'gitee':
             self.check_button.setEnabled(True)
             self.status.setText(GITEE_PAUSED_MESSAGE)
@@ -332,7 +440,7 @@ class SettingsPage(QWidget):
                 self.check_button.setEnabled(False)
                 self._start_check(SOURCES[self._source].api_url, 'api')
                 return
-            remaining = bytes(reply.rawHeader(b"X-RateLimit-Remaining"))
+            remaining = response_header(reply, 'X-RateLimit-Remaining')
             if status in (403, 429) and remaining == b"0":
                 self.status.setText(SOURCES[self._source].name + ' 检查请求受限，请稍后再试。')
             elif status:
@@ -397,7 +505,7 @@ class SettingsPage(QWidget):
         self.install_button.hide()
         asset_name = self._release.delta_name if self._download_is_delta else self._release.asset_name
         self._expected_digest = self._release.delta_digest if self._download_is_delta else self._release.digest
-        if not self._expected_digest.startswith('sha256:'):
+        if not re.fullmatch(r'sha256:[a-fA-F0-9]{64}', self._expected_digest):
             self.status.setText('更新包缺少 SHA256 校验值，请从所选更新源的发布页获取。')
             return
         folder = QStandardPaths.writableLocation(QStandardPaths.DownloadLocation)
@@ -405,23 +513,78 @@ class SettingsPage(QWidget):
         try:
             directory.mkdir(parents=True, exist_ok=True)
             self._target = directory / asset_name
-            self._partial = directory / (asset_name + ".part-" + str(os.getpid()))
-            self._output = self._partial.open("wb")
+            self._partial = directory / (asset_name + '.part-' + self._expected_digest[7:].lower())
+            self._download_lock = QLockFile(str(self._partial) + '.lock')
+            self._download_lock.setStaleLockTime(0)
+            if not self._download_lock.tryLock(0):
+                self.status.setText('另一个客户端正在下载此版本，请稍后重试。')
+                self._download_lock = None
+                return
+            self._output = self._partial.open('r+b' if self._partial.exists() else 'w+b')
         except OSError as exc:
             logging.warning("Update download could not start: %s", exc)
             self.status.setText("无法创建下载文件，请检查下载目录。")
+            if self._download_lock:
+                self._download_lock.unlock()
+                self._download_lock = None
             return
         self._hash = hashlib.sha256()
         self._parts = self._release.download_parts(self._download_is_delta)
         self._part_index = 0
         self._downloading = True
+        self._retain_partial = False
         self.download_button.setEnabled(False)
         self.source_combo.setEnabled(False)
         self.channel_combo.setEnabled(False)
         self.check_button.setEnabled(False)
         prefix = '本机文件与差异包不匹配，正在下载完整包：' if self._force_full else '正在下载 '
         self.status.setText(prefix + asset_name + '…')
-        self._start_part()
+        self._resume_worker = ResumeWorker(self._partial, self._parts, self)
+        self._resume_worker.finished.connect(self._resume_ready)
+        self._resume_worker.start()
+
+    def _resume_ready(self):
+        worker, self._resume_worker = self._resume_worker, None
+        worker.deleteLater()
+        if self._closing or worker.error:
+            self._retain_partial = True
+            self._cleanup_download()
+            if not self._closing:
+                self.status.setText('无法读取已下载文件，请检查下载目录后重试。')
+            return
+        state = worker.result
+        self._part_index, self._part_start = state['index'], state['start']
+        self._hash_before_part, self._hash = state['before'], state['total']
+        self._part_hash, self._part_bytes = state['digest'], state['count']
+        self._download_attempt = 0
+        try:
+            self._output.seek(self._part_start + self._part_bytes)
+            self._output.truncate()
+        except OSError as exc:
+            self._retain_partial = True
+            self.status.setText('无法恢复下载进度，请检查下载目录后重试。')
+            logging.warning('Download resume failed: %s', exc)
+            self._cleanup_download()
+            return
+        if state['complete'] and self._hash.hexdigest() == self._expected_digest[7:].lower():
+            self._complete_download()
+        else:
+            self._retry_download_part()
+
+    def _complete_download(self):
+        try:
+            self._output.close()
+            self._output = None
+            os.replace(str(self._partial), str(self._target))
+            self.status.setText('下载完成：' + self._target.name)
+            self.folder_button.show()
+            self.install_button.setVisible(bool(getattr(sys, 'frozen', False)))
+        except OSError as exc:
+            self._retain_partial = True
+            self.status.setText('无法保存更新包，请检查下载目录后重试。')
+            logging.warning('Update archive rename failed: %s', exc)
+        finally:
+            self._cleanup_download()
 
     def _start_part(self):
         self._part_start = self._output.tell()
@@ -476,7 +639,7 @@ class SettingsPage(QWidget):
             expected_size = self._parts[self._part_index].size
             if not self._response_validated:
                 if status == 206:
-                    header = bytes(reply.rawHeader(b'Content-Range'))
+                    header = response_header(reply, 'Content-Range')
                     expected_range = 'bytes {}-{}/{}'.format(self._request_offset, expected_size - 1, expected_size)
                     if not self._request_offset or not expected_size or header != expected_range.encode('ascii'):
                         raise ValueError('更新源返回了不匹配的续传范围')
@@ -530,6 +693,7 @@ class SettingsPage(QWidget):
         self._download_reply = None
         try:
             if self._closing:
+                self._retain_partial = True
                 self._cleanup_download()
                 return
             if redirect_error is not None:
@@ -551,7 +715,8 @@ class SettingsPage(QWidget):
                     self.status.setText('下载连接中断，正在重试（{}/2）…'.format(self._download_attempt))
                     self._download_retry.start(1000 * self._download_attempt)
                     return
-                raise OSError('下载超时或连接中断，请重试或从发布页手动下载完整包')
+                self._retain_partial = True
+                raise OSError('连接中断，已保留下载进度；再次下载将继续，也可从发布页获取完整包')
             if reply.error() != QNetworkReply.NoError:
                 raise OSError(reply.errorString())
             if status not in (200, 206) or not self._response_validated:
@@ -567,16 +732,10 @@ class SettingsPage(QWidget):
             expected = self._expected_digest
             if self._hash.hexdigest() != expected[7:].lower():
                 raise ValueError("下载文件校验失败")
-            self._output.close()
-            self._output = None
-            os.replace(str(self._partial), str(self._target))
-            self.status.setText("下载完成：" + self._target.name)
+            self._complete_download()
             logging.info("Update download verified version=%s kind=%s bytes=%s",
                          self._release.tag, "delta" if self._download_is_delta else "full",
                          self._target.stat().st_size)
-            self.folder_button.show()
-            self.install_button.setVisible(bool(getattr(sys, 'frozen', False)))
-            self._cleanup_download()
         except (OSError, ValueError) as exc:
             logging.warning("Update download failed: %s", exc)
             self.status.setText("下载失败：" + str(exc))
@@ -594,15 +753,21 @@ class SettingsPage(QWidget):
         self.source_combo.setEnabled(True)
         self.channel_combo.setEnabled(True)
         self.check_button.setEnabled(True)
-        if self._partial and self._partial.exists():
+        if not self._retain_partial and self._partial and self._partial.exists():
             try:
                 self._partial.unlink()
             except OSError:
                 pass
+        if self._download_lock:
+            self._download_lock.unlock()
+            self._download_lock = None
 
     def install_update(self):
         if (self._prepare_worker or self._release is None or self._target is None or
                 not self._target.is_file() or not getattr(sys, 'frozen', False)):
+            return
+        if self._refresh_recovery():
+            self.status.setText('请先恢复旧版或确认保留当前版本。')
             return
         if self._channel != channel_for_version(CLIENT_VERSION):
             if QMessageBox.question(self, '切换版本通道',
@@ -696,6 +861,10 @@ class SettingsPage(QWidget):
 
     def stop(self):
         self._closing = True
+        self._retain_partial = True
+        if self._resume_worker:
+            self._resume_worker.requestInterruption()
+            self._resume_worker.wait()
         if self._prepare_worker:
             self._prepare_worker.requestInterruption()
             self._prepare_worker.wait()

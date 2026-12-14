@@ -40,7 +40,8 @@ Windows 10 / 11 64 位；无需安装 Python、Qt、mpv 或独立服务端。
 13. 播放中最小化主窗口会弹出小窗，已有小窗不会随主窗口最小化；点小窗「返回影厅」恢复主窗口。
 14. 「设置」里的更新源默认选择 GitHub，支持差异包下载、校验和退出后安装，保留个人配置及表情库。Gitee 更新已暂停。
     更新通道可选“稳定版”和“测试版”。跨通道无对应差异包时使用完整包安装，保留个人配置、登录和表情库。
-    本版更新器已修复等待旧进程退出的判断；从旧版升级时仍由旧更新器执行，若失败可下载完整包，退出旧客户端后解压到新目录并迁移config.json和stickers。
+    客户端更新失效或无法启动时，退出客户端并运行同目录“更新修复助手.exe”，选择通道后下载官方最新完整包修复，保留个人数据。
+    GitHub Release 同时提供独立的 WatchingTogether-update-repair.zip，可用于更新旧版本。
 
 公共通道使用 Cloudflare Quick Tunnel，属于无可用性保证的临时服务。
 聊天和控制经第三方通道转发（传输加密，非端到端加密）；不传视频、不建立系统虚拟网卡。
@@ -67,7 +68,9 @@ if __name__ == '__main__':
             notices.write('\ncloudflared 2026.10.1 (Apache-2.0): https://github.com/cloudflare/cloudflared\n'
                           'License: _internal/THIRD-PARTY-CLOUDFLARED.txt\n'
                           'Opus 1.6.1: https://opus-codec.org/\n'
-                          'License: _internal/tools/opus/COPYING\n')
+                          'License: _internal/tools/opus/COPYING\n'
+                          'SpeexDSP 1.2.1: https://www.speex.org/\n'
+                          'License: _internal/tools/speexdsp/COPYING\n')
     else:
         release.archive(args.output, names=[release.CLIENT_NAME],
                         filenames={release.CLIENT_NAME: release.CLIENT_VERSION + '.zip'},

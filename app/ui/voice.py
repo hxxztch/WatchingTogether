@@ -3,19 +3,27 @@ from array import array
 import logging
 import math
 import time
+import json
+import secrets
 
 from PySide6.QtCore import QEvent, QTimer, Qt, QUrl
-from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QGridLayout,
+from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QDialogButtonBox, QGridLayout, QCheckBox,
                                QHBoxLayout, QLabel, QPushButton, QSlider,
                                QVBoxLayout, QWidget)
 
 from app.voice_codec import MAX_PACKET, RATE, SAMPLES
 from app.voice_buffer import VoiceBuffer
 from app.voice_relay import VOICE_LIMIT
+from app.voice_protocol import pack, unpack, mix_pcm, MAX_AGE
 
 
 PTT_KEY = Qt.Key_F8
 UNITY_VOLUME = 50
+
+
+def audio_enum_equal(actual, expected):
+    # Qt 6.12 may return QtAudio enums distinct from the deprecated QAudio alias.
+    return getattr(actual, 'value', actual) == getattr(expected, 'value', expected)
 
 
 class RoomVoice(QWidget):
@@ -37,6 +45,19 @@ class RoomVoice(QWidget):
         self.frames = {}
         self.pcm = bytearray()
         self.input_rate_state = self.output_rate_state = None
+        self.protocol = 1
+        self.clock_offset = None
+        self.clock_request = None
+        self.clock_rtt = float('inf')
+        self.clock_sample_at = 0.0
+        self.peer_sessions = {}
+        self.raw_capture = bytearray()
+        self.capture_tail = 0.0
+        self.pending_output = b''
+        self.output_attempts = 0
+        self.output_retry_at = 0.0
+        self.output_started = 0.0
+        self.processor = None
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -69,6 +90,11 @@ class RoomVoice(QWidget):
         self.speech_mode.currentIndexChanged.connect(self.change_speech_mode)
         mode_row.addWidget(self.speech_mode, 1)
         devices.addLayout(mode_row)
+        self.enhancement = QCheckBox('语音增强：降噪、自动音量和语音回声抑制')
+        self.enhancement.setChecked(True)
+        self.enhancement.toggled.connect(self.stop_capture)
+        devices.addWidget(self.enhancement)
+        devices.addWidget(QLabel('建议使用耳机。语音回声抑制不覆盖播放器的电影外放声音。'))
         for title, name in (('麦克风', 'mic'), ('扬声器', 'speaker')):
             device_row = QHBoxLayout()
             device_row.addWidget(QLabel(title))
@@ -116,6 +142,8 @@ class RoomVoice(QWidget):
         self.retry.timeout.connect(self.connect_voice)
         self.health_timer = QTimer(self, interval=5000)
         self.health_timer.timeout.connect(self.check_health)
+        self.device_timer = QTimer(self, interval=250)
+        self.device_timer.timeout.connect(self.check_devices)
         QApplication.instance().applicationStateChanged.connect(self.application_state)
         self.hide()
 
@@ -180,10 +208,14 @@ class RoomVoice(QWidget):
             else:
                 self.start_capture()
 
-    def set_room(self, url='', ticket=''):
+    def set_room(self, url='', ticket='', protocol=1):
         self.stop()
         self.url, self.ticket = url, ticket
-        self.setVisible(bool(ticket))
+        self.protocol = 2 if protocol == 2 else 1
+        self.setVisible(bool(url))
+        self.join.setEnabled(bool(ticket))
+        if url and not ticket:
+            self.status.setText('当前房间服务不支持语音，请由支持语音的新版客户端创建房间。')
 
     def toggle(self):
         if self.socket or self.retry.isActive():
@@ -196,6 +228,11 @@ class RoomVoice(QWidget):
         if not self.ticket:
             return
         self.attempt += 1
+        try:
+            import audioop  # Check compatibility before opening devices or timers.
+        except ImportError:
+            self.stop('缺少音频组件，请安装 requirements.txt 中的依赖后重试。')
+            return
         try:
             from PySide6.QtMultimedia import QMediaDevices
             from PySide6.QtWebSockets import QWebSocket
@@ -234,7 +271,8 @@ class RoomVoice(QWidget):
             self.phase = 'authenticate'
             self.phase_started = time.monotonic()
             self.deadline.start(6000)
-            self.socket.sendTextMessage(self.ticket)
+            self.socket.sendTextMessage(json.dumps({'ticket': self.ticket, 'protocol': 2})
+                                        if self.protocol == 2 else self.ticket)
 
     def disconnected(self):
         if self.sender() is self.socket:
@@ -270,6 +308,8 @@ class RoomVoice(QWidget):
         if not self.ready:
             return
         now = time.monotonic()
+        if self.protocol == 2:
+            self.sync_clock()
         if self.ping_started is not None:
             if now - self.ping_started >= 10:
                 self.connection_failed('pong_timeout')
@@ -289,7 +329,36 @@ class RoomVoice(QWidget):
             self.rtt = elapsed
 
     def on_text(self, message):
-        if self.sender() is not self.socket or message != 'ready' or self.ready:
+        if self.sender() is not self.socket:
+            return
+        if self.protocol == 2:
+            try:
+                data = json.loads(message)
+                if data.get('type') == 'clock':
+                    if self.clock_request and data.get('nonce') == self.clock_request[0]:
+                        sent = self.clock_request[1]
+                        now = time.monotonic()
+                        rtt = now - sent
+                        server_time = float(data['time'])
+                        if now - self.clock_sample_at > 30:
+                            self.clock_rtt = float('inf')
+                        if math.isfinite(server_time) and rtt < min(.5, self.clock_rtt * 1.5):
+                            self.clock_offset = server_time - (sent + now) / 2
+                            self.clock_rtt = rtt
+                            self.clock_sample_at = now
+                            if self.output and not self.source:
+                                self.status.setText('语音已连接 · 麦克风关闭')
+                        elif self.clock_offset is None:
+                            self.status.setText('语音时钟尚未同步，正在重试；请检查网络延迟。')
+                        self.clock_request = None
+                    return
+                if data.get('type') != 'ready' or data.get('protocol') != 2:
+                    return
+            except (ValueError, TypeError, KeyError, AttributeError):
+                return
+        elif message != 'ready':
+            return
+        if self.ready:
             return
         self.ready = True
         logging.info('Voice ready auth_ms=%d', (time.monotonic() - self.phase_started) * 1000)
@@ -304,6 +373,15 @@ class RoomVoice(QWidget):
         self.change_output()
         self.timer.start()
         self.health_timer.start()
+        self.device_timer.start()
+        if self.protocol == 2:
+            self.sync_clock()
+
+    def sync_clock(self):
+        if self.socket and self.ready:
+            nonce = secrets.randbits(32)
+            self.clock_request = (nonce, time.monotonic())
+            self.socket.sendTextMessage(json.dumps({'type': 'clock', 'nonce': nonce}))
 
     @staticmethod
     def refresh_devices(combo, devices, default):
@@ -339,8 +417,9 @@ class RoomVoice(QWidget):
 
     def select_output(self):
         device = self.selected_device(self.speaker, self.media_devices.audioOutputs(), self.media_devices.defaultAudioOutput())
-        if device != self.selected_output:
+        if device != self.selected_output or not self.output:
             self.selected_output = device
+            self.output_attempts = 0
             self.change_output()
 
     @staticmethod
@@ -426,6 +505,7 @@ class RoomVoice(QWidget):
             self.sink.deleteLater()
             self.sink = self.output = None
         self.frames.clear()
+        self.pending_output = b''
         self.output_rate_state = None
         device = self.selected_output
         try:
@@ -435,8 +515,9 @@ class RoomVoice(QWidget):
             self.sink = QAudioSink(device, self.output_format, self)
             self.sink.setBufferSize(self.output_format.bytesForDuration(60000))
             self.output = self.sink.start()
-            if self.output is None or self.sink.error() != QAudio.NoError:
+            if self.output is None or not audio_enum_equal(self.sink.error(), QAudio.NoError):
                 raise OSError('Cannot start audio stream: ' + self.sink.error().name)
+            self.output_started = time.monotonic()
             self.status.setText('语音已连接 · 麦克风' + ('开启' if self.source else '关闭'))
         except OSError as exc:
             logging.warning('Voice output unavailable: %s', exc)
@@ -445,9 +526,37 @@ class RoomVoice(QWidget):
                 self.sink.deleteLater()
                 self.sink = self.output = None
             self.status.setText('无法打开扬声器，请选择其他设备')
+            self.output_attempts += 1
+            self.output_retry_at = time.monotonic() + min(3, self.output_attempts)
+
+    def check_devices(self):
+        if not self.ready:
+            return
+        from PySide6.QtMultimedia import QAudio
+        # Polling also works on Qt versions whose stateChanged enum binding is broken.
+        if self.source and (not audio_enum_equal(self.source.error(), QAudio.NoError) or audio_enum_equal(self.source.state(), QAudio.StoppedState)):
+            self.stop_capture()
+            self.status.setText('麦克风已停止，请检查设备后重新开启。')
+        if self.sink and (not audio_enum_equal(self.sink.error(), QAudio.NoError) or audio_enum_equal(self.sink.state(), QAudio.StoppedState)):
+            self.sink.stop()
+            self.sink.deleteLater()
+            self.sink = self.output = None
+            self.pending_output = b''
+            self.output_attempts += 1
+            self.output_retry_at = time.monotonic() + min(3, self.output_attempts)
+            self.status.setText('扬声器中断，正在尝试恢复…')
+        if self.output and time.monotonic() - self.output_started > 15:
+            self.output_attempts = 0
+        elif not self.output and self.output_attempts < 3 and time.monotonic() >= self.output_retry_at:
+            self.change_output()
+        elif not self.output and self.output_attempts >= 3:
+            self.status.setText('扬声器恢复失败，请在语音设置中重新选择设备。')
 
     def start_capture(self):
         if not self.ready or self.source:
+            return
+        if self.protocol == 2 and self.clock_offset is None:
+            self.status.setText('正在同步语音时钟，请稍后重试；网络延迟过高时请检查连接。')
             return
         from PySide6.QtMultimedia import QAudio, QAudioSource
         device = self.selected_input
@@ -456,10 +565,15 @@ class RoomVoice(QWidget):
                 raise OSError('No microphone')
             self.input_format = self.audio_format(device)
             self.codec.start_capture()
+            if self.enhancement.isChecked():
+                from app.voice_processing import SpeechProcessor
+                self.processor = SpeechProcessor()
+            self.encoder_session = secrets.randbits(32)
+            self.sequence = 0
             self.source = QAudioSource(device, self.input_format, self)
             self.source.setBufferSize(self.input_format.bytesForDuration(40000))
             self.capture = self.source.start()
-            if self.capture is None or self.source.error() != QAudio.NoError:
+            if self.capture is None or not audio_enum_equal(self.source.error(), QAudio.NoError):
                 raise OSError('Cannot start audio stream: ' + self.source.error().name)
             self.capture.readyRead.connect(self.read_capture)
             self.status.setText('麦克风开启 · 松开停止' if self.push_to_talk else '麦克风已常驻开启')
@@ -467,20 +581,25 @@ class RoomVoice(QWidget):
         except OSError as exc:
             logging.warning('Voice capture unavailable: %s', exc)
             self.stop_capture()
-            self.status.setText('无法打开麦克风，请检查设备和 Windows 权限')
+            self.status.setText('无法开启麦克风，请检查设备、Windows 权限及语音组件；可关闭语音增强后重试。')
 
     def read_capture(self):
         if not self.capture or not self.ready:
             return
         import audioop
-        pcm = bytes(self.capture.readAll())
+        self.raw_capture.extend(bytes(self.capture.readAll()))
+        size = self.input_format.bytesPerFrame()
+        available = len(self.raw_capture) // size * size
+        pcm = bytes(self.raw_capture[:available])
+        del self.raw_capture[:available]
         channels = self.input_format.channelCount()
-        if not pcm or len(pcm) % self.input_format.bytesPerFrame():
+        if not pcm:
             return
         pcm = self.capture_mono(self.device_to_pcm16(pcm, self.input_format), channels)
         pcm, self.input_rate_state = audioop.ratecv(
             pcm, 2, 1, self.input_format.sampleRate(), RATE, self.input_rate_state)
         self.pcm.extend(pcm)
+        self.capture_tail = time.monotonic()
         self.trim_capture(5)
 
     def trim_capture(self, keep_frames):
@@ -489,6 +608,7 @@ class RoomVoice(QWidget):
         if excess > 0:
             del self.pcm[:excess * size]
             self.capture_drops += excess
+            self.sequence = (getattr(self, 'sequence', 0) + excess) & 0xffffffff
 
     def audio_tick(self):
         if self.capture and self.ready and len(self.pcm) >= SAMPLES * 2:
@@ -501,13 +621,21 @@ class RoomVoice(QWidget):
             self.trim_capture(2)
             return
         size = SAMPLES * 2
+        captured = self.capture_tail - len(self.pcm) / (RATE * 2)
         frame = bytes(self.pcm[:size])
         del self.pcm[:size]
+        if self.processor:
+            frame = self.processor.process(frame)
         gain = self.input_volume.value() / UNITY_VOLUME
         if gain != 1.0:
             frame = audioop.mul(frame, 2, gain)
         packet = self.codec.encode(frame)
         if packet:
+            if self.protocol == 2:
+                if self.clock_offset is None:
+                    return
+                packet = pack(self.encoder_session, self.sequence, captured + self.clock_offset, packet)
+                self.sequence = (self.sequence + 1) & 0xffffffff
             self.socket.sendBinaryMessage(packet)
 
     def stop_capture(self):
@@ -521,22 +649,50 @@ class RoomVoice(QWidget):
                 self.status.setText('语音已连接 · 麦克风关闭')
         if self.codec:
             self.codec.stop_capture()
+        if self.processor:
+            self.processor.close()
+            self.processor = None
         self.pcm.clear()
+        self.raw_capture.clear()
         self.input_rate_state = None
         self.update_talk_button()
 
     def on_audio(self, message):
-        if self.sender() is not self.socket or not self.output or not 2 <= len(message) <= MAX_PACKET + 1:
+        if self.sender() is not self.socket or not self.output or not 2 <= len(message) <= MAX_PACKET + 17:
             return
         packet = bytes(message)
         slot = packet[0]
         if slot < VOICE_LIMIT:
+            sequence = None
+            expires = None
+            if self.protocol == 2:
+                if self.clock_offset is None:
+                    return
+                try:
+                    session, sequence, captured, audio = unpack(packet[1:])
+                except ValueError:
+                    return
+                if not -.10 <= time.monotonic() + self.clock_offset - captured <= MAX_AGE:
+                    return
+                expires = captured - self.clock_offset + MAX_AGE
+                if self.peer_sessions.get(slot) != session:
+                    self.peer_sessions[slot] = session
+                    self.frames.pop(slot, None)
+                    self.codec.reset_peer(slot)
+            else:
+                audio = packet[1:]
             buffer = self.frames.get(slot)
             if buffer is None:
                 buffer = self.frames[slot] = VoiceBuffer()
-            buffer.put(time.monotonic(), packet[1:])
+            buffer.put(time.monotonic(), audio, sequence, expires)
 
     def play_frame(self):
+        if self.pending_output and self.output:
+            written = self.output.write(self.pending_output)
+            if written > 0:
+                self.pending_output = self.pending_output[written:]
+            if self.pending_output:
+                return
         if not self.output or self.sink.bytesFree() < self.output_format.bytesForDuration(20000):
             return
         import audioop
@@ -545,20 +701,25 @@ class RoomVoice(QWidget):
         for slot, buffer in self.frames.items():
             packet = buffer.take(now)
             if packet is not None:
+                if buffer.needs_reset:
+                    self.codec.reset_peer(slot)
+                    buffer.needs_reset = False
                 pcm = self.codec.decode(slot, packet)
                 if pcm:
                     frames.append(pcm)
-        mixed = bytes(SAMPLES * 2)
-        for pcm in frames:
-            mixed = audioop.add(mixed, audioop.mul(pcm, 2, 1 / len(frames)), 2)
-        mixed, self.output_rate_state = audioop.ratecv(
-            mixed, 2, 1, RATE, self.output_format.sampleRate(), self.output_rate_state)
+        mixed = mix_pcm(frames)
         gain = self.output_volume.value() / UNITY_VOLUME
         if gain != 1.0:
             mixed = audioop.mul(mixed, 2, gain)
+        reference = mixed
+        mixed, self.output_rate_state = audioop.ratecv(
+            mixed, 2, 1, RATE, self.output_format.sampleRate(), self.output_rate_state)
         mixed = self.pcm16_to_device(self.output_channels(mixed, self.output_format), self.output_format)
         if self.sink.bytesFree() >= len(mixed):
-            self.output.write(mixed)
+            written = self.output.write(mixed)
+            if written > 0 and self.processor:
+                self.processor.playback(reference)
+            self.pending_output = mixed[max(0, written):]
 
     def stop(self, message=''):
         if self.ready:
@@ -570,6 +731,12 @@ class RoomVoice(QWidget):
         self.deadline.stop()
         self.retry.stop()
         self.health_timer.stop()
+        self.device_timer.stop()
+        self.clock_offset = self.clock_request = None
+        self.clock_rtt = float('inf')
+        self.peer_sessions.clear()
+        self.output_attempts = 0
+        self.pending_output = b''
         self.stop_capture()
         if self.socket:
             socket, self.socket = self.socket, None

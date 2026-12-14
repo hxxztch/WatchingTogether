@@ -286,7 +286,7 @@ class Server:
                             if self.hosted and mtype == "create_room":
                                 self.owner_token = member.token
                             cursor = room.chat_seq
-                        voice = {"voice_ticket": self.voice.issue(member)} if self.voice else {}
+                        voice = {"voice_ticket": self.voice.issue(member), "voice_protocol": 2} if self.voice else {}
                         peer.send({"type": "room_created" if mtype == "create_room" else "room_joined",
                                    "room": room.code, "name": member.name,
                                    "token": member.token, "protocol": 2,

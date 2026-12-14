@@ -32,6 +32,31 @@ async def send(ws, kind, **kw):
 
 
 class HostingTests(unittest.IsolatedAsyncioTestCase):
+    async def test_voice_v2_clock_expiry_and_legacy_bridge(self):
+        from app.voice_protocol import pack, unpack
+        owner = await self.socket(self.host.host_path)
+        await send(owner, 'create_room', name='owner')
+        room = await receive(owner, 'room_created')
+        self.assertEqual(room['voice_protocol'], 2)
+        guest = await self.socket(self.host.guest_path)
+        await send(guest, 'join_room', name='guest', room=room['room'])
+        joined = await receive(guest, 'room_joined')
+        async with connect(self.base + self.host.host_path + '/voice') as modern, \
+                connect(self.base + self.host.guest_path + '/voice') as legacy:
+            await modern.send(json.dumps({'ticket': room['voice_ticket'], 'protocol': 2}))
+            self.assertEqual(json.loads(await modern.recv())['protocol'], 2)
+            await legacy.send(joined['voice_ticket'])
+            self.assertEqual(await legacy.recv(), 'ready')
+            await modern.send(json.dumps({'type': 'clock', 'nonce': 123}))
+            clock = json.loads(await modern.recv())
+            self.assertEqual(clock['nonce'], 123)
+            await modern.send(pack(1, 0, clock['time'] - 1, b'expired'))
+            await modern.send(pack(1, 1, clock['time'], b'current'))
+            self.assertEqual((await asyncio.wait_for(legacy.recv(), 3))[1:], b'current')
+            await legacy.send(b'legacy audio')
+            packet = await asyncio.wait_for(modern.recv(), 3)
+            self.assertEqual(unpack(packet[1:])[3], b'legacy audio')
+
     async def test_voice_is_authenticated_and_stops_on_leave(self):
         owner = await self.socket(self.host.host_path)
         await send(owner, 'create_room', name='owner')

@@ -43,6 +43,13 @@ def run(report_path, server_url=None):
         finally:
             codec.close()
         result['checks'].append('bundled Opus codec, Qt audio and voice socket')
+        from app.voice_processing import SpeechProcessor
+        processor = SpeechProcessor()
+        try:
+            assert len(processor.process(bytes(SAMPLES * 2))) == SAMPLES * 2
+        finally:
+            processor.close()
+        result['checks'].append('bundled SpeexDSP speech processing')
         from app.runtime import configure_qt_tls
         from PySide6.QtNetwork import QSslSocket
         assert configure_qt_tls(), 'Windows TLS backend unavailable'
@@ -194,6 +201,10 @@ def run(report_path, server_url=None):
             finally:
                 for window in windows:
                     window.close()
+                wait_for(lambda: all(not window._rooms.stopping_hosts for window in windows))
+                for window in windows:
+                    if not window._closing:
+                        window.close()
                     if window._player._player:
                         window._player._player.terminate()
         assert not errors, errors

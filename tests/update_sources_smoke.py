@@ -79,6 +79,12 @@ def main():
             elif path.endswith('full.002'):
                 content = b'x' * len(chunks[1]) if state['bad'] else chunks[1]
                 requested = self.headers.get('Range')
+                if state['interrupt'] == 'exhaust' and requested:
+                    ranges.append(requested)
+                    self.send_response(503)
+                    self.send_header('Content-Length', '0')
+                    self.end_headers()
+                    return
                 if requested:
                     ranges.append(requested)
                     if state['interrupt'] != 'restart':
@@ -167,7 +173,26 @@ def main():
                 assert page._target.read_bytes() == data and not page._partial.exists()
                 assert ('续传范围' in page.status.text() if mode == 'bad_range'
                         else page.status.text().startswith('下载完成')), (mode, page.status.text())
+            # Retry exhaustion retains progress; a new SettingsPage simulates restart.
+            ranges.clear()
+            state['interrupt'] = 'exhaust'
+            page.download_update()
+            wait(lambda: not page._downloading)
+            partial = page._partial
+            assert partial.exists() and partial.read_bytes() == chunks[0] + chunks[1][:5]
+            page.stop()
+            page.close()
+            page = SettingsPage()
             state['interrupt'] = None
+            page.show()
+            page.check_updates()
+            wait(lambda: page._check_reply is None)
+            start = len(calls)
+            page.download_update()
+            wait(lambda: not page._downloading)
+            assert page._target.read_bytes() == data and not partial.exists()
+            assert not any(call.endswith('full.001') for call in calls[start:])
+            assert ranges[-1] == 'bytes=5-'
             state['bad'] = True
             page.download_update()
             wait(lambda: not page._downloading)

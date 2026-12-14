@@ -60,7 +60,7 @@ class Opus:
                 return b''
             self.decoders[slot] = decoder
         out = c.create_string_buffer(SAMPLES * 2)
-        count = self.lib.opus_decode(self.decoders[slot], packet, len(packet), out, SAMPLES, 0)
+        count = self.lib.opus_decode(self.decoders[slot], packet or None, len(packet or b''), out, SAMPLES, 0)
         return out.raw if count == SAMPLES else b''
 
     def reset_peer(self, slot):
