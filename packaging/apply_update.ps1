@@ -33,7 +33,7 @@ $updateLock = $null
 
 function Assert-InstallationIdle {
     $running = @(Get-Process | Where-Object {
-        try { $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -ieq $installRoot } catch { $false }
+        try { $_.Path -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($_.Path)) -ieq $installRoot } catch { $false }
     })
     if ($running.Count) {
         throw 'Close all clients in this installation before updating'
@@ -207,7 +207,7 @@ try {
         $ToVersion = $state.to_version
         if ($Recover) {
             $running = @(Get-Process | Where-Object {
-                $_.Path -and [IO.Path]::GetDirectoryName($_.Path) -ieq $installRoot
+                $_.Path -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($_.Path)) -ieq $installRoot
             })
             if ($running.Count) { throw 'Close all clients in this installation before recovery' }
         }
