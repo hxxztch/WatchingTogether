@@ -128,6 +128,10 @@ using System.Diagnostics;
 using System.Threading;
 public static class UpdatedClient {
     public static void Main() {
+        if (Environment.GetEnvironmentVariable("WT_TEST_REPLY") == "hang") {
+            Thread.Sleep(22000);
+            return;
+        }
         if (Environment.GetEnvironmentVariable("WT_TEST_REPLY") == "yes") {
             File.WriteAllText(Environment.GetEnvironmentVariable("WATCHING_TOGETHER_UPDATE_READY"),
                 Process.GetCurrentProcess().Id + " beta0.1.4");
@@ -163,22 +167,34 @@ public static class UpdatedClient {
                     (original, 'yes', False, False),
                     (original, 'yes', True, True),
                     (delta, 'yes', True, True),
+                    (original, 'hang', True, False),
             )):
                 with self.subTest(reply=reply, correct=correct, download=download.name):
                     install = root / ('install' + str(index))
                     install.mkdir()
                     (install / 'change.txt').write_bytes(b'old')
+                    if not download.exists():
+                        download.write_bytes(new_zip.read_bytes())
                     digest = hashlib.sha256(download.read_bytes()).hexdigest() if correct else '0' * 64
                     result = subprocess.run(ps + [str(ROOT / 'packaging/apply_update.ps1'),
                         '-InstallDir', str(install), '-DeltaZip', str(delta if download == delta else staging),
                         '-FromVersion', 'beta0.1.3', '-ToVersion', 'beta0.1.4',
                         '-DownloadedZip', str(download), '-DownloadedDigest', 'sha256:' + digest],
-                        env=dict(os.environ, WT_TEST_REPLY=reply), **args)
+                        env=dict(os.environ, WT_TEST_REPLY=reply, TEMP=str(root), TMP=str(root)), **args)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual((install / 'change.txt').read_bytes(), b'new')
+                    self.assertEqual((install / 'change.txt').read_bytes(), b'old' if reply == 'no' else b'new')
+                    if reply == 'no':
+                        self.assertFalse((install / '超时空会夜机beta0.1.4.exe').exists())
+                    recovery = [install / '.wt-update'] if (install / '.wt-update').exists() else []
+                    if reply == 'hang':
+                        self.assertEqual(len(recovery), 1)
+                        self.assertEqual((recovery[0] / 'backup/change.txt').read_bytes(), b'old')
+                        self.assertTrue((recovery[0] / 'manifest.json').exists())
+                    else:
+                        self.assertFalse(recovery)
                     self.assertEqual(download.exists(), not remove)
                     self.assertEqual(unrelated.read_bytes(), b'keep')
-                    if reply == 'yes':
+                    if reply in ('yes', 'hang'):
                         # Let the short confirmation fixture release its EXE on Windows.
                         time.sleep(2)
 

@@ -98,6 +98,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Portable client verification failed' }
           python packaging/build_integrated.py archive --output dist/beta-archives
           if ($LASTEXITCODE -ne 0) { throw 'Portable archive failed' }
+          python packaging/build_current_repair.py dist/beta-archives
+          if ($LASTEXITCODE -ne 0) { throw 'Repair helper build failed' }
       - name: Build deltas from previous beta releases
         if: needs.plan.outputs.build == 'true'
         shell: pwsh

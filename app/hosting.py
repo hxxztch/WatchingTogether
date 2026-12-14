@@ -85,7 +85,7 @@ class EmbeddedHost(QThread):
                 await asyncio.sleep(.15)
         self._loop = None
 
-    def stop(self):
+    def stop(self, timeout_ms=4000):
         self._stopping.set()
         loop = self._loop
         if loop and not loop.is_closed():
@@ -93,4 +93,4 @@ class EmbeddedHost(QThread):
                 loop.call_soon_threadsafe(self._shutdown.set)
             except RuntimeError:
                 pass
-        return self.wait(4000)
+        return self.wait(timeout_ms)

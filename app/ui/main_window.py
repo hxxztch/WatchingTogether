@@ -1,5 +1,5 @@
 """Main application window."""
-import os as _os, sys, logging, subprocess, shutil, re, json, urllib.request
+import os as _os, sys, logging
 from PySide6.QtWidgets import (
     QMainWindow, QWidget, QHBoxLayout, QVBoxLayout, QSplitter, QMessageBox,
     QApplication, QLabel, QPushButton, QFileDialog,
@@ -53,6 +53,10 @@ class MainWindow(QMainWindow):
         self._quality_generation = 0
         self._quality_busy = False
         self._quality_result.connect(self._finish_quality_change)
+        from app.media_task import MediaTask
+        self._media_task = MediaTask(self)
+        self._media_task.completed.connect(self._finish_load_url)
+        self._media_task.failed.connect(lambda message: self._room_panel.set_status(message, '#b36b4a'))
         self._my_name = ""
         self._syncing = False
 
@@ -585,106 +589,7 @@ class MainWindow(QMainWindow):
         if self._room_code:
             self._network.send({"type": "load", "path": path})
 
-    def _resolve_bilibili(self, url):
-        """Resolve a Bilibili video URL using the unified stream fetcher.
-
-        Uses DASH by default so that the initial load and quality switches share
-        the same playback path.  Falls back to FLV only when DASH is unavailable.
-        """
-        bvid_match = re.search(r"BV[a-zA-Z0-9]{10}", url)
-        if not bvid_match:
-            return None
-        bvid = bvid_match.group()
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Referer": "https://www.bilibili.com/",
-        }
-        try:
-            req = urllib.request.Request(
-                f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}",
-                headers=headers,
-            )
-            resp = json.loads(urllib.request.urlopen(req, timeout=15).read().decode("utf-8"))
-            if resp.get("code") != 0:
-                return None
-            data = resp["data"]
-            avid, cid = data["aid"], data["cid"]
-            pages = data.get("pages", [])
-            page_list = [
-                (p.get("page", i + 1), p.get("part", "P" + str(i + 1)))
-                for i, p in enumerate(pages)
-            ]
-
-            video_url, audio_url, actual_qn, quality_map = self._fetch_bilibili_streams(
-                avid, cid, 120, headers
-            )
-            if not video_url:
-                return None
-
-            current_desc = quality_map.get(str(actual_qn), str(actual_qn) + "P")
-
-            self._bili_info = {
-                "title": data.get("title", bvid),
-                "bvid": bvid,
-                "avid": avid,
-                "cid": cid,
-                "headers": headers,
-                "quality_map": quality_map,
-                "current_qn": actual_qn,
-                "pages": page_list,
-            }
-
-            return {
-                "title": data.get("title", bvid),
-                "video_url": video_url,
-                "audio_url": audio_url,
-                "quality_map": quality_map,
-                "current_qn": str(actual_qn),
-                "current_desc": current_desc,
-                "pages": page_list,
-            }
-        except Exception:
-            return None
-
-
-    def _resolve_ytdlp(self, url):
-        """Use yt-dlp to resolve a site URL to a direct media URL."""
-        if any(url.lower().endswith(e) for e in ('.mp4', '.mkv', '.avi', '.m3u8', '.flv', '.webm', '.mov')):
-            return None
-        ytdlp = shutil.which('yt-dlp')
-        if ytdlp:
-            try:
-                # Hide console window on Windows
-                si = None
-                if hasattr(subprocess, 'STARTUPINFO'):
-                    si = subprocess.STARTUPINFO()
-                    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                flags = 0x08000000 if _os.name == 'nt' else 0  # CREATE_NO_WINDOW
-                r = subprocess.run(
-                    [ytdlp, '-f', 'best[ext=mp4]/best', '--dump-single-json', '--no-playlist', '--no-warnings', url],
-                    capture_output=True, text=True, timeout=60,
-                    startupinfo=si, creationflags=flags
-                )
-                if r.returncode == 0 and r.stdout.strip():
-                    info = json.loads(r.stdout)
-                    self._resolved_title = info.get('title') or ''
-                    return info.get('url') or (info.get('requested_formats') or [{}])[0].get('url')
-            except Exception as e:
-                pass
-        # Try Python module (fallback)
-        try:
-            from yt_dlp import YoutubeDL
-            with YoutubeDL({'quiet': True, 'no_warnings': True, 'format': 'best'}) as ydl:
-                info = ydl.extract_info(url, download=False)
-                if info:
-                    self._resolved_title = info.get('title') or ''
-                    u = info.get('url') or (info.get('requested_formats') or [{}])[0].get('url')
-                    return u
-        except:
-            pass
-        return None
-
-    def _on_load_url(self, url):
+    def _on_load_url(self, url, quality=120):
         record_action("media.open", source="url")
         """Load from URL.  B站 videos use unified DASH-first path."""
         from urllib.parse import urlsplit, unquote
@@ -695,7 +600,18 @@ class MainWindow(QMainWindow):
         self._invalidate_quality_request()
         self._bili_info = None
         self._controls.set_audio_tracks([], -1)
-        bili = self._resolve_bilibili(url)
+        from app.config import load as load_config
+        from app.media_resolver import MediaResolver
+        self._room_panel.set_status('正在解析网页视频…')
+        self._media_task.start(url, MediaResolver(load_config().get('bili_cookie', ''), quality).resolve)
+
+    def _finish_load_url(self, url, result):
+        if self._closing:
+            return
+        from urllib.parse import urlsplit, unquote
+        parsed = urlsplit(url)
+        fallback_title = unquote(parsed.path.rstrip('/').split('/')[-1]) or parsed.hostname or '网页视频'
+        bili, resolved, self._bili_info, self._resolved_title = result
         if bili:
             self._controls.set_media_title(bili.get('title') or fallback_title, 'bilibili')
             audio_url = bili.get("audio_url", "")
@@ -711,11 +627,10 @@ class MainWindow(QMainWindow):
             self._controls.set_video_quality(current_desc, qmap)
             pages = bili.get("pages", [])
             if pages and len(pages) > 1:
-                self._controls.set_pages(pages, 0)
+                self._controls.set_pages(pages, bili.get("page_index", 0))
             else:
                 self._controls.set_pages([], 0)
         else:
-            resolved = self._resolve_ytdlp(url)
             if resolved:
                 self._controls.set_media_title(self._resolved_title or fallback_title, '网页视频')
                 self._room_panel.set_status("解析成功", "#4CAF50")
@@ -746,6 +661,7 @@ class MainWindow(QMainWindow):
             self._controls.set_video_quality(label, None)
 
     def _invalidate_quality_request(self):
+        self._media_task.cancel()
         self._quality_generation += 1
         self._quality_busy = False
         self._controls.set_quality_busy(False)
@@ -838,52 +754,7 @@ class MainWindow(QMainWindow):
             return
         page_num, page_title = pages[page_idx - 1]
 
-        new_cid = None
-        try:
-            headers = bi["headers"]
-            req = urllib.request.Request(
-                f"https://api.bilibili.com/x/web-interface/view?bvid={bi['bvid']}",
-                headers=headers,
-            )
-            resp = json.loads(urllib.request.urlopen(req, timeout=15).read().decode("utf-8"))
-            if resp.get("code") == 0:
-                for p in resp["data"].get("pages", []):
-                    if p.get("page") == page_num:
-                        new_cid = p.get("cid")
-                        break
-        except Exception:
-            pass
-        if not new_cid:
-            self._room_panel.set_status("分P切换失败", "#f44336")
-            return
-
-        try:
-            video_url, audio_url, actual_qn, quality_map = self._fetch_bilibili_streams(
-                bi["avid"], new_cid, bi["current_qn"], bi["headers"]
-            )
-            if not video_url:
-                self._room_panel.set_status("分P切换失败", "#f44336")
-                return
-
-            if audio_url:
-                self._player.load_dash(video_url, audio_url, resume_play=True, seek_pos=0)
-            else:
-                self._player.replace_flv(video_url, 0, True)
-
-            bi["cid"] = new_cid
-            self._controls.set_media_title((bi.get('title') or bi['bvid']) + ' · ' + page_title, 'bilibili')
-            bi["current_qn"] = actual_qn
-            if quality_map:
-                bi["quality_map"] = quality_map
-            current_desc = bi["quality_map"].get(str(actual_qn), str(actual_qn) + "P")
-            self._controls.set_video_quality(current_desc, bi["quality_map"])
-            self._room_panel.set_status("切换到: " + page_title, "#4CAF50")
-            if self._room_code and video_url:
-                self._network.send({"type": "load", "path": video_url})
-        except Exception as e:
-            self._room_panel.set_status("分P切换失败: " + str(e)[:30], "#f44336")
-            logging.error("Page switch error: %s", e)
-
+        self._on_load_url(f"https://www.bilibili.com/video/{bi['bvid']}?p={page_num}", bi["current_qn"])
 
     def _on_position(self, pos):
         if self._closing:
@@ -1155,12 +1026,17 @@ class MainWindow(QMainWindow):
             self._room_panel.set_status('字幕移除失败，请稍后重试。', '#b36b4a')
 
     def closeEvent(self, event):
+        self._rooms.cancel()
+        if self._rooms.stopping_hosts:
+            event.ignore()
+            self._room_panel.set_status('正在等待房主服务退出…')
+            QTimer.singleShot(200, self.close)
+            return
         self._sharing.stop()
         record_action("client.close")
         self._closing = True
         self._shell.settings.stop()
         self._shell.sticker_manager.shutdown()
-        self._rooms.cancel()
         self._shell.timer.stop()
         self._pip.timer.stop()
         self._pip.hide()

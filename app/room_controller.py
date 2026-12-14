@@ -22,6 +22,7 @@ class RoomController(QObject):
         super().__init__(owner)
         self.owner = owner
         self.host = None
+        self.stopping_hosts = set()
         self.tunnel = None
         self.integrated = False
         self.pending = None
@@ -177,8 +178,10 @@ class RoomController(QObject):
         self.pending = None
         if self.host:
             host, self.host = self.host, None
-            host.stop()
-            host.deleteLater()
+            self.stopping_hosts.add(host)
+            host.finished.connect(lambda h=host: self._host_stopped(h))
+            if host.stop(timeout_ms=0):
+                self._host_stopped(host)
         if self.tunnel:
             tunnel, self.tunnel = self.tunnel, None
             tunnel.stop()
@@ -209,3 +212,8 @@ class RoomController(QObject):
             dialog, self.loading = self.loading, None
             dialog.finish()
             dialog.deleteLater()
+
+    def _host_stopped(self, host):
+        if host in self.stopping_hosts:
+            self.stopping_hosts.remove(host)
+            host.deleteLater()
