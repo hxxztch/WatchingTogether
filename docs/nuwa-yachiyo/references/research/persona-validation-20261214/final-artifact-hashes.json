@@ -1,0 +1,8 @@
+{
+  "app/ai_persona.py": "01729ef214e8b3b006767a758e341d18790a7bb973d481befc2894862925d458",
+  "app/ai_dialogue_examples.py": "15e54221b6f232bc5f754f76fc645d7f28ac9b58d2e7a2b6eb4a02ba8984f232",
+  "assets/ai/yachiyo_knowledge.json": "7a710be11c61a1ec20e64ef1586e6d2b7bcfd32a15dd53f03873d8b0ac9329a3",
+  "docs/nuwa-yachiyo/SKILL.md": "952564ff4e86229e0060bfa1610565953d54df0aa70450fc56251d764c9cd5a5",
+  "docs/nuwa-yachiyo/references/casebook.md": "fe0b2c8070195bd34ffd2fbfd2fbe09608e409b157d7a581ebd03273055ed5d7",
+  "docs/nuwa-yachiyo/references/voice.md": "b315931d5da8473a37571bbc5c18456fd5586e5abf9442f8ca11fa05c3b525e0"
+}

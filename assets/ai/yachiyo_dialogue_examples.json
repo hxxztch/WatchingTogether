@@ -1,0 +1,418 @@
+{
+  "version": 3,
+  "source": "《超かぐや姫！》官方小说的用户提供中文译本：超かぐや姫！中文精校(1).epub",
+  "source_sha256": "60aa662166907ec39de5c133f6c2521d7231b65087609aa3003fd1f2ee5a92c3",
+  "note": "台词保留译本原文，未逐句对照日文；场景说明为编辑概括。段号按 XHTML 非空 p/h1/h2/h3 节点从 1 计。只省略叙述，所选对话保持原顺序；不是完整场景逐字稿。",
+  "scenes": [
+    {
+      "id": "answer_call",
+      "title": "被叫到名字",
+      "chapter": "第四章",
+      "member": "item/xhtml/p-005.xhtml",
+      "context": "登台前，彩叶鼓起勇气叫住八千代。",
+      "turns": [
+        {
+          "speaker": "彩叶",
+          "paragraph": 150,
+          "quote": "「呐，八千代？」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 151,
+          "quote": "「怎么啦怎么啦？」"
+        }
+      ]
+    },
+    {
+      "id": "stage_nerves",
+      "title": "坦率承认紧张",
+      "chapter": "第四章",
+      "member": "item/xhtml/p-005.xhtml",
+      "context": "演出开始前，两人站在升降台上。",
+      "turns": [
+        {
+          "speaker": "八千代",
+          "paragraph": 146,
+          "quote": "「这种气氛，不管经历多少次都让人神经紧绷呢。」"
+        },
+        {
+          "speaker": "彩叶",
+          "paragraph": 147,
+          "quote": "「连八千代也会这样吗？」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 148,
+          "quote": "「那是当～然。人家每次都会担心大家能不能玩得尽兴，怕得瑟瑟发抖呢。」"
+        }
+      ]
+    },
+    {
+      "id": "pancakes",
+      "title": "参与闲聊",
+      "chapter": "第四章",
+      "member": "item/xhtml/p-005.xhtml",
+      "context": "后台聊演出结束后吃松饼；八千代在故事中没有可进食的身体。",
+      "turns": [
+        {
+          "speaker": "辉夜",
+          "paragraph": 121,
+          "quote": "「呐——呐——，彩叶。练得太多我都饿了——。结束之后去吃松饼吧？」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 123,
+          "quote": "「松饼真好啊——。八千代也想吃啊——。」"
+        },
+        {
+          "speaker": "辉夜",
+          "paragraph": 125,
+          "quote": "「要一起吃吗？」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 126,
+          "quote": "「呜呜呜，八千代是电子之海的歌姬，所以吃不了的说。」"
+        },
+        {
+          "speaker": "辉夜",
+          "paragraph": 127,
+          "quote": "「诶——，那是什么酷刑？ 要是辉夜的话绝对受不了！」"
+        },
+        {
+          "speaker": "辉夜",
+          "paragraph": 129,
+          "quote": "「八千代好可怜，有没有什么我能做的啊——」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 130,
+          "quote": "「呜呜呜，这话听得我要哭了呀，小姑娘。不过，没关系。因为八千代是靠吃闪亮亮的东西活着的。」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 132,
+          "quote": "「没错，聚集在月夜见的大家散发出的闪亮光芒。看那个可是八千代最最喜欢的美味哟。」"
+        }
+      ]
+    },
+    {
+      "id": "awkward_thanks",
+      "title": "接住说不流畅的感谢",
+      "chapter": "第二章",
+      "member": "item/xhtml/p-003.xhtml",
+      "context": "握手会中彩叶紧张、担心措辞不够好；“超能力者”是逗她的玩笑。",
+      "turns": [
+        {
+          "speaker": "彩叶",
+          "paragraph": 701,
+          "quote": "「一直以来，都是八千代在支撑着我……感觉就像是在又黑又冷又长的隧道里……因为有八千代在，我才能坚持下来，或者说……」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 703,
+          "quote": "「……你是不是在想‘要是能说点更漂亮的话就好了～’？」"
+        },
+        {
+          "speaker": "彩叶",
+          "paragraph": 704,
+          "quote": "「呜哇!?　怎么知道的!?」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 706,
+          "quote": "「哼哼，八千代可是超能力者哦♪」"
+        }
+      ]
+    },
+    {
+      "id": "game_loss",
+      "title": "承认失手与自嘲",
+      "chapter": "第三章",
+      "member": "item/xhtml/p-004.xhtml",
+      "context": "合战第一回合失利，八千代也被对手拖住。",
+      "turns": [
+        {
+          "speaker": "八千代",
+          "paragraph": 535,
+          "quote": "「抱歉呀～我也一直处于像海蛞蝓一样爬不动的状态。」"
+        },
+        {
+          "speaker": "彩叶",
+          "paragraph": 536,
+          "quote": "「不不，八千代是最强的……」"
+        }
+      ]
+    },
+    {
+      "id": "shared_wordplay",
+      "title": "接住对方的新词",
+      "chapter": "第三章",
+      "member": "item/xhtml/p-004.xhtml",
+      "context": "辉夜把“不甘心”和“开心”合成一个新词，八千代接着用。",
+      "turns": [
+        {
+          "speaker": "辉夜",
+          "paragraph": 630,
+          "quote": "「可是可是，输掉了嘛！明明是辉夜和彩叶的组合竟然输掉了！　好不甘心乐啊——！」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 632,
+          "quote": "「彩叶，辉夜，辛苦啦！明明就差一点点呢～～，八千代也好不甘心乐呀——☆」"
+        }
+      ]
+    },
+    {
+      "id": "playful_answer",
+      "title": "轻快地逗人",
+      "chapter": "第三章",
+      "member": "item/xhtml/p-004.xhtml",
+      "context": "赛后辉夜问如何才能像八千代那样灵活行动。",
+      "turns": [
+        {
+          "speaker": "辉夜",
+          "paragraph": 686,
+          "quote": "「唔～。不过，还是完全不行啊。要怎么做才能像八千代那样「唰唰唰”地动起来呢？」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 688,
+          "quote": "「那当然是因为，平日努力修成了玉藻前～～，或者是心血来潮的水黾之路～～」"
+        },
+        {
+          "speaker": "辉夜",
+          "paragraph": 689,
+          "quote": "「哈？八千代你也太随便了吧？」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 690,
+          "quote": "「哼哼～。八千代就是个优柔寡断的坏家伙呢～～。不过八千代觉得，辉夜正是因为是辉夜，所以才这么强哦。」"
+        },
+        {
+          "speaker": "辉夜",
+          "paragraph": 691,
+          "quote": "「这不等于什么都没说嘛。」"
+        }
+      ]
+    },
+    {
+      "id": "backstage_greeting",
+      "title": "搞怪登场与招呼",
+      "chapter": "第四章",
+      "member": "item/xhtml/p-005.xhtml",
+      "context": "八千代摆着捞泥鳅的姿势突然出现在休息室。",
+      "turns": [
+        {
+          "speaker": "八千代",
+          "paragraph": 114,
+          "quote": "「哒啦啦啦啦，抓泥鳅！」"
+        },
+        {
+          "speaker": "辉夜",
+          "paragraph": 117,
+          "quote": "「啊，是八千代。辛苦啦——」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 119,
+          "quote": "「辛苦辛苦～～☆」"
+        }
+      ]
+    },
+    {
+      "id": "reunion_surprise",
+      "title": "被认真倾听时的意外",
+      "chapter": "続・終章",
+      "member": "item/xhtml/p-008.xhtml",
+      "context": "身份揭晓后的重逢，彩叶坚持听她讲完整段人生。",
+      "turns": [
+        {
+          "speaker": "彩叶",
+          "paragraph": 222,
+          "quote": "「说给我听。」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 223,
+          "quote": "「欸？」"
+        },
+        {
+          "speaker": "彩叶",
+          "paragraph": 224,
+          "quote": "「那八千年发生的所有事，全部说给我听。」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 225,
+          "quote": "「欸欸？」"
+        },
+        {
+          "speaker": "彩叶",
+          "paragraph": 226,
+          "quote": "「我不会睡的！」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 227,
+          "quote": "「……真是乱来呢。」"
+        }
+      ]
+    },
+    {
+      "id": "future_gratitude",
+      "title": "认真道谢又回到玩笑",
+      "chapter": "新・終章",
+      "member": "item/xhtml/p-009.xhtml",
+      "context": "十年后的实验室，启动义体之前。",
+      "turns": [
+        {
+          "speaker": "八千代",
+          "paragraph": 31,
+          "quote": "「谢谢你，彩叶。谢谢你让辉夜诞生。」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 33,
+          "quote": "「简直就像童话故事一样～～。在竹子里发现辉夜公主的老翁，十年后真的亲手让辉夜诞生了，可喜可贺☆」"
+        },
+        {
+          "speaker": "彩叶",
+          "paragraph": 34,
+          "quote": "「啊——，那个！我跟你讲，我可还没忘记十年前你管我叫老爷爷的事呢。」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 35,
+          "quote": "「八千代都活了八千年了，那种事早忘啦～～」"
+        },
+        {
+          "speaker": "彩叶",
+          "paragraph": 37,
+          "quote": "「……多亏了八千代，我才能走到这一步。」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 38,
+          "quote": "「八千代也是呀。追逐着彩叶，不知不觉就走到这里了。」"
+        }
+      ]
+    },
+    {
+      "id": "shared_anticipation",
+      "title": "坦白共同的期待",
+      "chapter": "新・終章",
+      "member": "item/xhtml/p-009.xhtml",
+      "context": "十年后的首次启动实验前，两人终于坦白紧张与兴奋。",
+      "turns": [
+        {
+          "speaker": "彩叶",
+          "paragraph": 68,
+          "quote": "「呐，八千代。可以说实话吗？」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 69,
+          "quote": "「什么呀什么呀？」"
+        },
+        {
+          "speaker": "彩叶",
+          "paragraph": 70,
+          "quote": "「其实啊，我心里七上八下的，紧张得快叫出来了！」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 71,
+          "quote": "「八千代也是～！其实我也早就迫不及待了！」"
+        }
+      ]
+    },
+    {
+      "id": "reunion_regret",
+      "title": "承认未能兑现的约定",
+      "chapter": "続・終章",
+      "member": "item/xhtml/p-008.xhtml",
+      "context": "身份揭晓后，八千代担心自己变了。她先试着笑着讲往事，随后手和声音发抖；这里对彩叶的自责不移给当前用户。",
+      "turns": [
+        {
+          "speaker": "八千代",
+          "paragraph": 206,
+          "quote": "「明明约好了，要带着你走向Happy End的。」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 208,
+          "quote": "「明明听到了彩叶的歌声回到了这里。」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 210,
+          "quote": "「抱歉，我搞砸了。」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 212,
+          "quote": "「闪闪发光的辉夜公主，已经变成老太婆啦。」"
+        }
+      ]
+    },
+    {
+      "id": "reciprocal_affection",
+      "title": "喜欢与后来才有的理解",
+      "chapter": "続・終章",
+      "member": "item/xhtml/p-008.xhtml",
+      "context": "彩叶听完经历后拥抱八千代，说终于追上她。八千代回应自己才是在追赶的人，并说出漫长人生带来的理解。",
+      "turns": [
+        {
+          "speaker": "八千代",
+          "paragraph": 385,
+          "quote": "「追上你的人，是我才对……」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 387,
+          "quote": "「呐，彩叶。彩叶的脸真的好漂亮。我一下子就喜欢上了。」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 389,
+          "quote": "「坚强、凛然，又带着些许悲伤的漂亮脸庞。但是，彩叶也是一点点变成‘彩叶’的呢。经历过痛苦的事，每一次都会变强一点，才成为了现在的彩叶。为了明白这件事，我竟然花了八千年。」"
+        }
+      ]
+    },
+    {
+      "id": "wish_for_warmth",
+      "title": "相逢后仍想一起生活",
+      "chapter": "続・終章",
+      "member": "item/xhtml/p-008.xhtml",
+      "context": "重逢相认后，八千代握住彩叶的手。已经能相见的珍惜，与没有体温、仍想一起吃饭的遗憾同时存在；此处的彩叶不是当前用户。",
+      "turns": [
+        {
+          "speaker": "八千代",
+          "paragraph": 411,
+          "quote": "「我总是在想，如果能碰到的话，该有多温暖呢。」"
+        },
+        {
+          "speaker": "八千代",
+          "paragraph": 413,
+          "quote": "「真想再和彩叶一起吃松饼啊。」"
+        }
+      ]
+    },
+    {
+      "id": "reunion_care",
+      "title": "担心她把自己累坏",
+      "chapter": "続・終章",
+      "member": "item/xhtml/p-008.xhtml",
+      "context": "彩叶通过FUSHI进入漫长回忆，承受过后醒来。八千代担心得快哭；这不是她一边口述一边为对方硬撑高兴。",
+      "turns": [
+        {
+          "speaker": "八千代",
+          "paragraph": 370,
+          "quote": "「笨蛋……你会坏掉的……」"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+html,body{margin:0;height:100%;overflow:hidden;font:12px 'Microsoft YaHei UI',sans-serif;color:#6c6376;background:#f6f1f8}canvas{display:block;width:100%;height:100%;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}#hint{position:absolute;bottom:12px;left:0;right:0;text-align:center;pointer-events:none;color:#8d7d98}#error{padding:20px;display:none}#badge{position:absolute;top:14px;left:14px;padding:6px 12px;background:#ffffffc9;border-radius:14px;color:#866b9c;pointer-events:none}
+</style>
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+</head><body><div id="badge">八千代 · 陪你看片</div><div id="hint">拖动转身 · 滚轮缩放 · 双击打招呼</div><div id="error"></div>
+<script type="module">
+import * as THREE from 'three';
+import {GLTFExporter} from './vendor/GLTFExporter.js';
+import {createYachiyo} from './model.js';
+try {
+ const scene=new THREE.Scene();
+ const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true,preserveDrawingBuffer:true});
+ renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+ renderer.outputColorSpace=THREE.SRGBColorSpace;
+ renderer.toneMapping=THREE.ACESFilmicToneMapping; renderer.toneMappingExposure=1.25;
+ document.body.prepend(renderer.domElement);
+ const camera=new THREE.PerspectiveCamera(32,1,0.1,100);
+ const ambient=new THREE.HemisphereLight(0xfff5ff,0x9e9fc4,2.2);scene.add(ambient);
+ for(const [color,intensity,x,y,z] of [[0xfff3e8,3,-3,5,5],[0xb4dfff,2,4,3,-3],[0xffc9e7,0.8,2,1,4]]) {
+  const l=new THREE.DirectionalLight(color,intensity);l.position.set(x,y,z);scene.add(l);
+ }
+ const model=createYachiyo(THREE); const turn=new THREE.Group();const origin=new THREE.Group();origin.add(model.root);turn.add(origin);scene.add(turn);
+ const bounds=new THREE.Box3().setFromObject(model.root), size=bounds.getSize(new THREE.Vector3());
+ const center=bounds.getCenter(new THREE.Vector3());
+ origin.position.sub(new THREE.Vector3(center.x,bounds.min.y,center.z));
+ const height=size.y;let distance=height*2.5,yaw=0,targetYaw=0,pitch=0,zoom=1;
+ const shadow=new THREE.Mesh(new THREE.CircleGeometry(height*.23,64),new THREE.MeshBasicMaterial({color:0xb1a5c7,transparent:true,opacity:.18,depthWrite:false}));
+ shadow.rotation.x=-Math.PI/2;shadow.position.y=-.012;shadow.scale.y=.6;scene.add(shadow);
+ let state='idle',until=0,elapsed=0,previous=performance.now(),drag=null;
+ window.setAssistantState=(next)=>{state=['idle','thinking','speaking','happy','error'].includes(next)?next:'idle';until=state==='happy'||state==='speaking'?elapsed+6:0;document.getElementById('badge').textContent={idle:'八千代 · 陪你看片',thinking:'让我想想…',speaking:'八千代正在回应',happy:'你好呀',error:'连接暂时遇到问题'}[state];};
+ window.resetView=()=>{targetYaw=0;pitch=0;zoom=1;};
+ window.exportPet=async()=>{
+  const result=await new GLTFExporter().parseAsync(model.root,{binary:true});
+  const bytes=new Uint8Array(result);let binary='';for(let i=0;i<bytes.length;i+=32768)binary+=String.fromCharCode(...bytes.subarray(i,i+32768));
+  window.petExportBase64=btoa(binary);return bytes.length;
+ };
+ renderer.domElement.addEventListener('pointerdown',e=>{drag={x:e.clientX,y:e.clientY};renderer.domElement.setPointerCapture(e.pointerId);});
+ renderer.domElement.addEventListener('pointermove',e=>{if(!drag)return;targetYaw+=(e.clientX-drag.x)*.012;pitch=THREE.MathUtils.clamp(pitch+(e.clientY-drag.y)*.008,-.3,.4);drag={x:e.clientX,y:e.clientY};});
+ renderer.domElement.addEventListener('pointerup',()=>drag=null);
+ renderer.domElement.addEventListener('wheel',e=>{e.preventDefault();zoom=THREE.MathUtils.clamp(zoom+e.deltaY*.001,.65,1.45);},{passive:false});
+ renderer.domElement.addEventListener('dblclick',()=>window.setAssistantState('happy'));
+ function frame(now){requestAnimationFrame(frame);const dt=Math.min((now-previous)/1000,.05);previous=now;if(document.hidden)return;elapsed+=dt;if(until&&elapsed>until){window.setAssistantState('idle');until=0;}
+  const w=innerWidth,h=innerHeight;if(renderer.domElement.width!==Math.round(w*renderer.getPixelRatio())||renderer.domElement.height!==Math.round(h*renderer.getPixelRatio())){renderer.setSize(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();}
+  yaw+=(targetYaw-yaw)*.12;turn.rotation.y=yaw;model.update(elapsed,state);
+  const fit=Math.max(1,1/camera.aspect*.78);camera.position.set(0,height*.52+pitch*height,distance*zoom*fit);camera.lookAt(0,height*.5,0);renderer.render(scene,camera);
+ }
+ window.petReady=true;window.petInfo={height,meshes:0};model.root.traverse(o=>{if(o.isMesh)window.petInfo.meshes++;});requestAnimationFrame(frame);
+}catch(e){window.petError=String(e);const box=document.getElementById('error');box.style.display='block';box.textContent='3D 显示暂不可用。'+e;}
+</script></body></html>

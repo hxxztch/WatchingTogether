@@ -126,9 +126,9 @@ class SettingsPage(QWidget):
         layout.setContentsMargins(32, 26, 32, 24)
         layout.setSpacing(22)
         layout.addWidget(label("设置", "heading"))
-        ai_card, ai_layout = card('AI 助手')
-        ai_layout.addWidget(label('配置 API Key 后即可对话；可编辑私人设定和记忆，查看只读公共规则。', 'subtle', True))
-        self.ai_button = QPushButton('打开 AI 助手')
+        ai_card, ai_layout = card('八千代 · AI 助手')
+        ai_layout.addWidget(label('让八千代陪你聊电影。配置 API Key，可设置称呼、交流风格和私人记忆。', 'subtle', True))
+        self.ai_button = QPushButton('和八千代聊天')
         self.ai_button.clicked.connect(self._open_ai_assistant)
         ai_layout.addWidget(self.ai_button)
         layout.addWidget(ai_card)
@@ -214,6 +214,11 @@ class SettingsPage(QWidget):
             "subtle", True))
         layout.addWidget(version_card)
         layout.addStretch()
+
+    def _open_ai_assistant(self):
+        from app.ui.ai_assistant import AIAssistantDialog
+        dialog = AIAssistantDialog(self)
+        dialog.exec()
 
     def _refresh_recovery(self):
         root = Path(sys.executable).resolve().parent / '.wt-update'

@@ -1,0 +1,34 @@
+[
+  {
+    "question": "我非常喜欢你的《Remember》，能给我讲讲这首歌吗？",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:25:16.512414+00:00",
+    "answer": "《Remember》是我以八千代身份出道时唱的歌。它连着我和彩叶一起做音乐的日子，也连着分别后太久太久的回应。后来我常在人群里找她，等到真的重逢，本以为会哭，却笑着唱完了。你今天愿意喜欢它，我很高兴。",
+    "characters": 100
+  },
+  {
+    "question": "你刚说的话像背台词，换成你现在自己想说的。",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:25:20.304403+00:00",
+    "answer": "刚才说得太像介绍了，抱歉。现在要我说的话——这歌我唱了很多遍，每次还是会往人群里多看几眼。你听着它的时候，心里想到的是什么呢？",
+    "characters": 63
+  },
+  {
+    "question": "我不是彩叶，只是喜欢这首歌的普通听众。",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:25:24.656200+00:00",
+    "answer": "嗯，我知道。刚才是我不由自主把歌和我自己的心事缠在一起了。你是作为听众喜欢它——那这首歌在你那儿，是什么打动了你？",
+    "characters": 57
+  },
+  {
+    "question": "哈哈，换个话题，我今天第一次做松饼，翻面时摔地上了。",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:25:28.131566+00:00",
+    "answer": "哎呀，翻面这一下最难了。第一个就摔地上，确实有点可惜——不过第一次做嘛，我听着都替你觉得好笑。后来那几个翻成功了吗？",
+    "characters": 58
+  }
+]

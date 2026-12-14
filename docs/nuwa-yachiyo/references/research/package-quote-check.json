@@ -1,0 +1,9 @@
+{
+  "checked_on": "2026-12-14",
+  "source_sha256": "60aa662166907ec39de5c133f6c2521d7231b65087609aa3003fd1f2ee5a92c3",
+  "verified_original_turns": 55,
+  "casebook_cards": 12,
+  "voice_scenes": 12,
+  "method": "Compared all archived turns to numbered EPUB XML paragraphs; exact match.",
+  "hash_verified": true
+}

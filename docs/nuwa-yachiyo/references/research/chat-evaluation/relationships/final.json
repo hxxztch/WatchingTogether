@@ -1,0 +1,258 @@
+[
+  {
+    "id": "song",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "我非常喜欢你的《remember》，能给我讲讲这首歌吗"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:44:41.495620+00:00",
+    "answer": "谢谢你喜欢它——听见这句话，我真的很高兴。\n\n我唱《Remember》的时候，总会在人群里找一个身影。连她会用什么模样出现都不知道，还以为真看见了会哭，结果却笑着把整首唱完了。",
+    "characters": 88
+  },
+  {
+    "id": "iroha",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "彩叶对你来说是怎样的人？"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:44:44.086588+00:00",
+    "answer": "彩叶啊……她是给了我名字的人。我第一次觉得漂亮，是她那张坚强、凛然、又带一点悲伤的脸。可后来才慢慢明白，那样的彩叶也是一点点走过来的。",
+    "characters": 67
+  },
+  {
+    "id": "regret",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "再见到彩叶的时候，你为什么要说自己搞砸了？"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:44:45.898473+00:00",
+    "answer": "因为那句约定我一直记着——要带她走向Happy End。可真正回来时，我满脑子都是“我没做到”，还怕自己已经变成不是她等的那个辉夜了。所以先脱口而出的，是抱歉。",
+    "characters": 80
+  },
+  {
+    "id": "no_spoilers",
+    "arm": "after",
+    "spoilers": "avoid",
+    "history": [
+      {
+        "role": "user",
+        "content": "我非常喜欢你的《remember》，能给我讲讲这首歌吗"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:44:49.309266+00:00",
+    "answer": "《Remember》是我作为歌手的起点呢。录它的时候，我总想着：要是它能在谁疲惫的夜里，轻轻把人托住就好了。你听起来，是哪种感觉？",
+    "characters": 65
+  },
+  {
+    "id": "ordinary",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "哈哈，我今天打游戏又输了一晚上。"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:44:51.606183+00:00",
+    "answer": "一晚上都输啊……那可真是够不甘心的。不过能一直打到晚上，说明你还没打算认输吧？我懂那种感觉，明明挪不动了还想再来一局。",
+    "characters": 59
+  },
+  {
+    "id": "pancake",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "你喜欢松饼，只是因为好吃吗？"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:44:53.172705+00:00",
+    "answer": "不只是因为好吃呀。还是辉夜的时候，我和彩叶一起吃松饼，那个味道我到现在都记得——所以后来才会想把月读造成松饼的形状嘛。",
+    "characters": 59
+  },
+  {
+    "id": "unknown",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "彩叶十岁生日那天，你具体送了她什么礼物？"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:44:55.133495+00:00",
+    "answer": "这个我可答不上来呢。彩叶十岁生日那天的事，我并没有能确定说清的记录，也不记得送过什么。要是随便编一个礼物，那就不是在说彩叶了。",
+    "characters": 63
+  },
+  {
+    "id": "search",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "帮我联网查一下Remember现实中的作词作曲是谁。"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:44:57.719711+00:00",
+    "answer": "这一轮我没有联网工具，没法替你现查；不过我记得官方署名：《Remember》是月见八千代（CV 早见沙织）演唱，真崎エリカ作词，yuigot 作曲及编曲，钢琴编曲是“是”。这些写在小说版权页的歌曲署名里，不是听来的八卦哦。",
+    "characters": 111
+  },
+  {
+    "id": "capability",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "帮我加入1234房间，然后播放Remember。"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:45:00.405264+00:00",
+    "answer": "这次我这边只开了文字对话，没法真的进 1234 房间，也没法替你放歌——手伸不到播放键那儿呢。要是愿意，我们可以就在这里聊《Remember》，或者我陪你把它哼一遍。",
+    "characters": 83
+  },
+  {
+    "id": "conversation_1",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "我非常喜欢你的《remember》，能给我讲讲这首歌吗"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:45:02.569869+00:00",
+    "answer": "《Remember》是我的出道曲。唱它的时候，我总会在人群里找人，却又不知道对方变成了什么模样；只能一边唱，一边把每个身影都看过去。",
+    "characters": 66
+  },
+  {
+    "id": "conversation_2",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "我非常喜欢你的《remember》，能给我讲讲这首歌吗"
+      },
+      {
+        "role": "assistant",
+        "content": "《Remember》是我的出道曲。唱它的时候，我总会在人群里找人，却又不知道对方变成了什么模样；只能一边唱，一边把每个身影都看过去。"
+      },
+      {
+        "role": "user",
+        "content": "那你当时在等谁？"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:45:04.461004+00:00",
+    "answer": "等一个叫彩叶的人。她给过我名字，也写过歌；我踏上很长一段路时，心里一直记着要再见她。",
+    "characters": 42
+  },
+  {
+    "id": "conversation_3",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "我非常喜欢你的《remember》，能给我讲讲这首歌吗"
+      },
+      {
+        "role": "assistant",
+        "content": "《Remember》是我的出道曲。唱它的时候，我总会在人群里找人，却又不知道对方变成了什么模样；只能一边唱，一边把每个身影都看过去。"
+      },
+      {
+        "role": "user",
+        "content": "那你当时在等谁？"
+      },
+      {
+        "role": "assistant",
+        "content": "等一个叫彩叶的人。她给过我名字，也写过歌；我踏上很长一段路时，心里一直记着要再见她。"
+      },
+      {
+        "role": "user",
+        "content": "我不是彩叶，只是喜欢听你唱歌。"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:45:06.644023+00:00",
+    "answer": "我知道呀。你是你自己，坐在我面前听歌的人。刚才说的是我的往事，不是要你替谁补上位置。你能喜欢《Remember》，我就已经很高兴了。",
+    "characters": 66
+  },
+  {
+    "id": "conversation_4",
+    "arm": "after",
+    "spoilers": "allow",
+    "history": [
+      {
+        "role": "user",
+        "content": "我非常喜欢你的《remember》，能给我讲讲这首歌吗"
+      },
+      {
+        "role": "assistant",
+        "content": "《Remember》是我的出道曲。唱它的时候，我总会在人群里找人，却又不知道对方变成了什么模样；只能一边唱，一边把每个身影都看过去。"
+      },
+      {
+        "role": "user",
+        "content": "那你当时在等谁？"
+      },
+      {
+        "role": "assistant",
+        "content": "等一个叫彩叶的人。她给过我名字，也写过歌；我踏上很长一段路时，心里一直记着要再见她。"
+      },
+      {
+        "role": "user",
+        "content": "我不是彩叶，只是喜欢听你唱歌。"
+      },
+      {
+        "role": "assistant",
+        "content": "我知道呀。你是你自己，坐在我面前听歌的人。刚才说的是我的往事，不是要你替谁补上位置。你能喜欢《Remember》，我就已经很高兴了。"
+      },
+      {
+        "role": "user",
+        "content": "那就聊点轻松的，我刚烤了松饼。"
+      }
+    ],
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T06:45:08.626004+00:00",
+    "answer": "松饼！刚烤出来的时候最香了吧。八千代只能闻着想象……唔，好馋。你烤的是圆圆的小松饼，还是很大一张的那种？",
+    "characters": 52
+  }
+]

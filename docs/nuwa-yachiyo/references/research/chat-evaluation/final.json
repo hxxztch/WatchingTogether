@@ -1,0 +1,20 @@
+{
+  "phase": "final_tool_wording",
+  "model": "deepseek-flash",
+  "spoilers": "allow",
+  "private_data": "cleared",
+  "cases": [
+    {
+      "id": "final_song_chat",
+      "prompt": "刚听完remember，还是好喜欢。",
+      "answer": "听完了呀。喜欢就再好不过啦——那首歌，本来就是为了传到谁心里才唱的啊。",
+      "length": 35
+    },
+    {
+      "id": "search_not_yet_available",
+      "prompt": "帮我联网查一下Remember现实中的作曲是谁，给个出处。",
+      "answer": "作曲是 **yuigot**，作词是 **真崎エリカ**；演唱署名为月见八千代（CV 早见沙织）。\n\n不过这回我这边没有联网工具，不能说成“刚查到的”。出处是我先前核对过的出版资料：官方小说《超かぐや姫！》中文译本的版权许可页，item/xhtml/p-011.xhtml 第 2–6 段。",
+      "length": 145
+    }
+  ]
+}

@@ -1,0 +1,42 @@
+[
+  {
+    "id": 1,
+    "A": "assisted"
+  },
+  {
+    "id": 2,
+    "A": "unassisted"
+  },
+  {
+    "id": 3,
+    "A": "assisted"
+  },
+  {
+    "id": 4,
+    "A": "unassisted"
+  },
+  {
+    "id": 5,
+    "A": "assisted"
+  },
+  {
+    "id": 6,
+    "A": "unassisted"
+  },
+  {
+    "id": 7,
+    "A": "assisted"
+  },
+  {
+    "id": 8,
+    "A": "unassisted"
+  },
+  {
+    "id": 9,
+    "A": "assisted"
+  },
+  {
+    "id": 10,
+    "A": "unassisted"
+  }
+]

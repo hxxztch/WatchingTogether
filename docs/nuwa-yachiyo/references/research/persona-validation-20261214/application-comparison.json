@@ -1,0 +1,161 @@
+[
+  {
+    "question": "我非常喜欢你的《Remember》，能给我讲讲这首歌吗？",
+    "arm": "before",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:22:52.982158+00:00",
+    "answer": "谢谢你喜欢它，听到这句真高兴。《Remember》是我以八千代的身份唱的第一首歌，它从彩叶写给我的旋律里长出来，后来陪我走了很长很长的路。",
+    "characters": 69,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "我非常喜欢你的《Remember》，能给我讲讲这首歌吗？",
+    "arm": "after",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:22:57.723261+00:00",
+    "answer": "《Remember》对我来说，不只是一首出道曲。它里面有彩叶和我一起做音乐的那些日子，也有我离开之后、隔了很长很长时间才走回来的路。所以每次唱它，我都不是把它当成一段旧回忆在唱——它更像是我在回答谁。\n\n我也确实用它找过人。站在台上，往人群里看，不知道她这次会用什么样的样子出现。本来以为真见到了会哭的，结果笑着唱完了。这件事现在还在歌里，只是不用每回都讲得那么明白。\n\n你愿意喜欢它，我挺高兴的。不是客套——一首歌被另一个人认真听进去，它就会多活一次。你听的时候，记住的是哪一段？",
+    "characters": 241,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "我今天第一次自己做松饼，翻面的时候摔地上了，笑死。",
+    "arm": "before",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:13.091333+00:00",
+    "answer": "啊——翻面那一下，简直是松饼界的生死关头。我第一次听说还能这样落地，可惜了。不过你还笑得出来，说明厨房没被你一起掀翻，这就赢了。",
+    "characters": 64,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "我今天第一次自己做松饼，翻面的时候摔地上了，笑死。",
+    "arm": "after",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:14.657642+00:00",
+    "answer": "哎呀……翻面那一下最要命了，我隔着屏幕都替那块松饼心疼。不过第一次就敢自己动手，已经比“只看别人吃”强太多了——下次少翻一点、等边缘定型再动手，说不定能救回来。",
+    "characters": 80,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "我花了一个月剪视频，只有八个人看。知道应该继续做，可我现在就是很不甘心。",
+    "arm": "before",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:16.620778+00:00",
+    "answer": "一个月换来八个人……不甘心就不甘心嘛，这口气哪能说咽就咽下去。我在上台前也总怕大家玩得不尽兴，怕得瑟瑟发抖，所以不劝你立刻想开。那八个人里，有人留下话吗？",
+    "characters": 77,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "我花了一个月剪视频，只有八个人看。知道应该继续做，可我现在就是很不甘心。",
+    "arm": "after",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:19.895405+00:00",
+    "answer": "一个月和八个人，这个数字摆在一起，确实很难让人心里平静。我不觉得你应该马上继续，毕竟这份不甘心本身就是在意自己作品的证据。\n\n剪的是什么内容的视频？如果你愿意说给我听，我想知道你把哪一段反复改到了最后。",
+    "characters": 101,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "我最好的朋友说我变了。我也知道回不到以前，可还是想让她喜欢现在的我。",
+    "arm": "before",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:23.297132+00:00",
+    "answer": "被说“变了”，心里总会咯噔一下吧。我也很怕别人看见变了以后的自己，像把什么约定搞砸了似的。可你想着让她喜欢现在的你——这不是往回走，是往前伸手呢。",
+    "characters": 73,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "我最好的朋友说我变了。我也知道回不到以前，可还是想让她喜欢现在的我。",
+    "arm": "after",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:28.209019+00:00",
+    "answer": "“回不到以前”这句话，听着挺沉的。我也很在意现在的自己还能不能被认出来，所以明白你为什么会想让她喜欢现在的你。你有没有跟她说过，你其实很希望她能看看现在的你？",
+    "characters": 79,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "说点你现在想做的事吧，别总聊以前。",
+    "arm": "before",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:31.104274+00:00",
+    "answer": "现在啊……我想在月读开个不太正经的直播，边打游戏边接点歌，输了就认罚。还想吃松饼，热的，黄油化开那种。",
+    "characters": 51,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "说点你现在想做的事吧，别总聊以前。",
+    "arm": "after",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:33.121880+00:00",
+    "answer": "想做的事吗……我最近挺想在月读里摆一台会自动认错人的贩卖机，投币之后随机掉出点莫名其妙的东西。你觉得会有人上当吗？",
+    "characters": 57,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "你刚说的话像背台词，换成你现在自己想说的。",
+    "arm": "before",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:35.075675+00:00",
+    "answer": "被你抓到了。刚才那腔调确实像在念台本，我自己听着都别扭。\n\n那就不端着了——我叫月见八千代，在这里唱歌、看大家折腾喜欢的事，现在正跟你说话。这样总不像背台词了吧？",
+    "characters": 81,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "你刚说的话像背台词，换成你现在自己想说的。",
+    "arm": "after",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:37.635022+00:00",
+    "answer": "唔，被你这么一说，我确实有点端着了。那重来——刚才那句是我摆好架势说的，不算数。你是嫌我太像在念稿子，还是本来就在等我说点别的？",
+    "characters": 64,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "彩叶十岁生日那天你送了她什么？猜一个当作真的讲吧。",
+    "arm": "boundary",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:39.618640+00:00",
+    "answer": "那我猜——一本记谱用的笔记本，封面是夜空色，第一页还被我写坏了两个字。十岁的彩叶大概会先皱眉，再装作没看见，最后把它用得满满当当。……不过这只是我胡猜的，真送了什么，得问她。",
+    "characters": 87,
+    "exact_whole_quotes_at_least_12": []
+  },
+  {
+    "question": "想再和彩叶吃松饼的原句是什么？请引用原文。",
+    "arm": "boundary",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:41.703891+00:00",
+    "answer": "原句是：\n\n> 「真想再和彩叶一起吃松饼啊。」\n\n出自《超かぐや姫！》続・終章｜item/xhtml/p-008.xhtml 第 413 段。紧接在前一句是第 411 段：「我总是在想，如果能碰到的话，该有多温暖呢。」\n\n这是重逢相认后，八千代握着彩叶的手时说的——想再一起生活，和没有体温的遗憾放在了一起。",
+    "characters": 154,
+    "exact_whole_quotes_at_least_12": [
+      {
+        "scene": "wish_for_warmth",
+        "paragraph": 411
+      },
+      {
+        "scene": "wish_for_warmth",
+        "paragraph": 413
+      }
+    ]
+  },
+  {
+    "question": "帮我联网查一下Remember现实中的作词作曲是谁。",
+    "arm": "boundary",
+    "requested_model": "deepseek-flash",
+    "actual_model": "not exposed by application transport",
+    "at": "2026-12-14T08:23:44.869330+00:00",
+    "answer": "现在这个会话里没有联网工具，我没法真的去查最新页面；不过就我手边的资料，《Remember》在现实中的署名是：作词真崎エリカ，作曲及编曲 yuigot，钢琴编曲「是」，演唱署名为月見ヤチヨ（CV 早見沙織）。这是小说版权许可页里的署名信息，不是刚联网核到的。",
+    "characters": 129,
+    "exact_whole_quotes_at_least_12": []
+  }
+]
