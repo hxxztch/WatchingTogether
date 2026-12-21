@@ -33,7 +33,8 @@ from app.ai_knowledge import knowledge_text, OUTLOOK_HEADING, SOURCES_HEADING
 from app.ai_memory import (MEMORY_LIMIT, MEMORY_SCOPES, memory_for_chat, memory_scope,
                            requested_note, scoped_line, with_note)
 from app.ai_dialogue_examples import load_dialogue_examples, local_quote_reply
-from app.ai_reply import continue_reply, finish_reply, pause_ms, reply_batches, reply_interruption
+from app.ai_reply import (continue_reply, finish_reply, next_question, pause_ms, question_waiting, reply_batches,
+                          reply_interruption)
 from app.ai_actions import parse_action
 from app.ai_search import search, search_query, validate_query, safe_link
 from app.ui.ai_actions import AssistantActions
@@ -1262,7 +1263,7 @@ class AIAssistantDialog(QDialog):
             self.message.clear()
             self._reveal_all()
             return
-        if local_reply and self.long_reply and continue_reply(message):
+        if local_reply and self.long_reply and (continue_reply(message) or self._question_waiting(message)):
             self.message.clear()
             self._continue_reply()
             return
@@ -1392,6 +1393,8 @@ class AIAssistantDialog(QDialog):
         previous = len(self.history) // 2
         if self.transcript.turn_gaps and query is None and not base_once:
             prefs['_turn_gaps'] = frozenset(self.transcript.turn_gaps)
+        if self.transcript.question_position and query is None and not base_once:
+            prefs['_question_position'] = self.transcript.question_position
         feedback = self.last_references.feedback_version if self.last_references else ''
         if feedback:
             # Consume once, even if the new request is cancelled or fails.
@@ -1488,9 +1491,18 @@ class AIAssistantDialog(QDialog):
             self.history.append({'role': 'assistant', 'content': '' if self.long_reply else answer})
         self._continue_reply()
 
+    def _question_waiting(self, message=None):
+        if not self.long_reply or self.standalone_reply or self.pending_parts or not self.later_batches or not self.history:
+            return False
+        shown, next_part = self.history[-1]['content'], ''.join(self.later_batches[0])
+        return (question_waiting(shown, next_part) if message is None else
+                next_question(message, shown, next_part))
+
     def _continue_reply(self):
         self.reply_timer.stop()
         if not self.pending_parts and self.later_batches:
+            if self._question_waiting():
+                self.transcript.question_position = len(self.history) // 2, len(self.history[-1]['content'])
             self.pending_parts = self.later_batches.popleft()
         self._show_part()
 
@@ -1511,7 +1523,11 @@ class AIAssistantDialog(QDialog):
             self.status.setText('八千代还在说…')
             self.reply_timer.start(pause_ms(part))
         elif self.later_batches:
-            self.status.setText(self.growth_notice + '还有下文。可以接着听，也可以直接回她。')
+            waiting = self._question_waiting()
+            self.more_button.setText('下一个问题' if waiting else '接着说')
+            self.more_button.setToolTip('跳过这一问，听已经收到的下一问。' if waiting else '接着听已收到的下一段，不会再请求模型。')
+            self.status.setText(self.growth_notice + ('可以直接回答，或跳到下一问。' if waiting else
+                                                       '还有下文。可以接着听，也可以直接回她。'))
         else:
             if self.trial_number is not None:
                 self.transcript.finish_trial(complete=True)

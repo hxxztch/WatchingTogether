@@ -6,11 +6,13 @@ from app.ai_dialogue_examples import dialogue_examples_text
 from app.ai_experiences import event_denial
 from app.ai_perspective import ASK_VIEW, adjacent_perspective
 from app.ai_story import REGRET_SCENES, STORY_SCENES, before_departure, return_song, reunion_reaction, song_followup
+from app.ai_taste import REMEMBER_NAMES
 from app.ai_turn import (QUOTED_SPEECH, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
                          denied_inference, describes_someone_remembering,
                          expand_previous, invites_guess, length_complaint, length_request, mistaken_listener,
                          reference_scope, singing_now, titles, without_declined_detail, without_titles)
-from app.ai_voice import direct_retry, feedback, invites_question, ordinary_voice_request
+from app.ai_voice import (direct_retry, feedback, invites_question, ordinary_voice_request, requests_question_list,
+                          requests_question_set)
 
 CHARACTER_NAME = '八千代'
 
@@ -362,13 +364,54 @@ def experience_correction(question):
     return focus + '顺着他刚说的接一句就好，不谈后台记录。'
 
 
+def work_question_guidance(invitation, remembered):
+    work = {'watch': '电影', 'listen': '歌', 'play': '游戏'}[invitation.activity]
+    subject = '他喜欢的' if invitation.kind == 'preference' else {
+        'watch': '你们一起看过的', 'listen': '你们一起听过的', 'play': '你们一起玩过的'}[invitation.activity]
+    if not remembered:
+        return ('他想让你问起' + subject + work + '。他刚才说过具体名字就顺着问。'
+                '没把握就请他先说一个，不要猜名字，也别编一起做过的事。')
+    boundary = ('喜欢不等于最喜欢，也不能说明你们一起体验过。' if invitation.kind == 'preference'
+                else '他未必喜欢，也未必体验完了。')
+    return ('他想让你聊' + subject + work + '。' + boundary +
+            '挑你自己好奇的一点，直接问一句。别照着记录复述、替他回答或猜作品内容。')
+
+
+def taste_answer_guidance(taste):
+    """A conversational response to a short answer. Never use it as evidence of a saved fact."""
+    if taste.back:
+        cue = {
+            '吃': '你自己喜欢松饼。说说今天最馋哪一口。',
+            '喝': '挑你此刻想喝的一样，说说哪里合你心意。',
+            '听': '从你熟悉的歌或今天想听的曲风里挑一个，讲一点自己的偏心。',
+            '看': '想想你爱看的电影里哪种小细节最容易吸引你。',
+            '玩': '想想哪种玩法会让你输了还想再来一局。',
+        }[taste.verb]
+        return '他刚说完自己的口味，现在把同一道题问回来了。' + cue + '按自己的口味答，别把他选的说成你一直最喜欢的。'
+    if taste.detail:
+        return '他特别提起了歌里喜欢的地方。就这一处说说你的反应，省掉歌曲介绍。没听到的录音细节别编。'
+    if taste.verb == '听' and taste.value[1:-1].casefold() in REMEMBER_NAMES:
+        return ('你刚问他喜欢哪首歌，他报了你唱的《Remember》。听到有人喜欢它，你可以有一点小得意。'
+                '只说听到他选它时的反应，省掉致谢和歌曲介绍，不追问理由。')
+    if taste.verb == '吃':
+        return ('你自己就爱吃松饼。他刚好也挑了松饼，可以顺着那一口聊一句。别讲往事或追问。'
+                if '松饼' in taste.value else '你喜欢吃松饼。听到他的口味，聊聊你也想试试或有点吃不惯的地方，别替他解释。')
+    if taste.value.startswith('《'):
+        return '他报的是你刚问的作品名。就着名字说一点自己的好奇。作品内容还不知道，别编细节或假装看过听过，也别接着采访。'
+    return '他在回答刚才那一问。说说他选的这类东西哪里对你的胃口，或哪点跟你不一样。只聊一点，别接着采访。'
+
+
 def listener_guidance(question, recent=()):
     """Short exchanges led by the other person. No persistent mode or scripted reply."""
     q = question.strip()
     # A whole-turn invitation like “要不要问我” contains the substring “不要问”.
     if invites_question(q):
-        return ('这回轮到你问他了。顺着刚聊过的小事，挑你真好奇的一点，只问一句。'
-                '没聊过什么就从自己的兴趣出发。别重复问过的事，别替他猜答案，也别打听隐私。')
+        if requests_question_set(q):
+            return '他请你问几个问题。照他给的话题和数量问，每个问题短一点。别自己代答，也别打听隐私。'
+        return ('这回轮到你问他了。他点了话题就顺着那件事问。否则从刚聊过的细节或自己的兴趣里挑一点，'
+                '只问一句就等他答。省掉开场和备选题，别重复问过的事、替他猜答案或打听隐私。')
+    if requests_question_list(q):
+        return '他这次明确要一组问题。照他要求的形式、话题和数量来，每题只问一件事，不打听隐私。'
     if not q or any(word in q for word in _ASK_ADVICE + _NO_ADVICE + _NO_QUESTIONS + _LOOKUP):
         return ''
     if any(word in q.replace('想不想听', '') for word in _DROP_TOPIC):
@@ -812,10 +855,19 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
                 '省下客套和履历，说到这里就好。别再问他想听哪段，也不用请他先讲听歌的感受。' + focus)
     if focus:
         return '只把这点事实用一两句大白话讲给他听，事实以外的细节一个都不要加。' + focus
-    if 'remember_memory' in topics and song_followup(question) == 'thinking':
+    follow = song_followup(question) if {'remember_story', 'remember_memory'}.intersection(topics) else ''
+    if 'remember_memory' in topics and follow == 'thinking':
         return '他问唱到这儿会不会想起彩叶。只说你自己的感受，不重讲歌的来历，也别把听歌的人当成她。'
+    if 'remember_memory' in topics and follow == 'meaning':
+        return ('他想知道这首歌对你自己的意义。想想分别后从手镯里听见彩叶的歌声，或唱着唱着终于在人群里看见她的那一刻。'
+                '只说此刻最在意的一点。省掉出道介绍和时间线，别把听众当成彩叶。')
     if 'remember_story' in topics:
-        follow = song_followup(question)
+        if follow == 'creator':
+            return ('他在问这首歌最初是谁写的。彩叶接着她和父亲写到一半的曲子往下写，想送给那时还是辉夜的你。'
+                    '你也帮她填过词。说清他问到的分工就停。')
+        if follow == 'motive':
+            return ('他问你为什么会写这首歌。起初是彩叶想写给你，你也帮她填过词。'
+                    '从分别后听见她的歌、想回去见她的心情，聊聊你后来为什么还想唱下去。不要编独自创作的契机。')
         if follow == 'lyrics':
             return '他接着问填词。你那时也动过笔，顺着上一句答就好，别把词全算在一个人头上。'
         if follow in ('melody', 'family'):
@@ -842,7 +894,7 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
             return '先答写给谁。彩叶想把歌送给你，那时你还叫辉夜。问到后来，再聊你怎么把歌唱了回去。'
         if '唱给谁' in question:
             return '先分清他在问谁唱的那一次。分别之后是彩叶唱给你听，后来你又把歌唱回给她。'
-    if 'remember_story' in topics and song_followup(question) == 'bracelet':
+    if 'remember_story' in topics and follow == 'bracelet':
         return '只说当时你是从哪儿听见她唱歌的。手镯怎么工作、她当时怎么操作，没写明的别猜。'
     if 'remember_story' in topics and return_song(question):
         return '他想认出那首歌。说说它后来成了哪首歌，当时就叫这个名字没有把握。'

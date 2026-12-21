@@ -321,6 +321,10 @@ def focused_topics(topics):
 
 # These questions have no song title of their own. The caller must first
 # establish the subject from a user turn, never from the assistant's claim.
+_SONG_REF = r'(?:它|这首歌|那首歌)'
+_PERSONAL = r'(?:对你(?:自己)?(?:来说|而言)?|在你心里)'
+_MEANING = (r'[，, ]*(?:究竟|到底|又|真的)?(?:意味着什么|意味著什麼|有什么意义|什么意义|有多重要|'
+            r'多重要|重要吗|是什么(?:样的歌|样的存在)?|特别吗|有多特别)')
 _SONG_FRAGMENT = re.compile(
     r'(?:那|所以|然后|后来|当时|最后|可是|嗯嗯?|[，, ]){0,5}'
     r'(?:(?P<sender>(?:是|最初是)?(?:她|彩[叶葉])(?:当时|特意|专门)?给(?:你|辉夜)写的?)'
@@ -341,13 +345,21 @@ _SONG_FRAGMENT = re.compile(
     r'(?:是怎么回事|怎么传的|是干什么的|有什么用|传的|怎么了)?)'
     r'|(?P<duration>你(?:自己|当时|后来|一共|到底|总共){0,3}(?:改|变奏|改编)了?(?:多久|几次|多少次|多少年))'
     r'|(?P<heard>(?:她|彩[叶葉])(?:最后|后来|终于|真的|到底|也|有没有|能|有|早就){0,3}听(?:到|见|过)(?:了|过)?(?:它|这首歌)?)'
-    r'|(?P<feeling>(?:我)?(?:想听|想听听|说说|讲讲)?(?:你(?:自己)?的(?:感受|心情)|它对你(?:来说)?的?意义|它对你来说是什么))'
+    r'|(?P<meaning>(?:我想知道|想知道|你说)?'
+    rf'(?:(?:{_SONG_REF}[，, ]*{_PERSONAL}|{_PERSONAL}[，, ]*{_SONG_REF}){_MEANING}|'
+    rf'{_SONG_REF}(?:为什么|怎么)(?:对你(?:来说)?)?(?:这么|那么|如此)?(?:特别|重要)))'
+    rf'|(?P<creator>{_SONG_REF}?(?:最初|最早|原来|到底)?(?:是?谁(?:写|创作)的|'
+    r'(?:是|是不是)?你(?:当时|自己|亲手|一个人)?(?:写|创作)的))'
+    r'|(?P<motive>(?:你(?:当时|那时)?(?:为什么|怎么会)|为什么你(?:当时|那时)?)'
+    rf'(?:想要?|要|会)?写(?:下|了)?{_SONG_REF})'
+    r'|(?P<feeling>(?:我)?(?:想听|想听听|说说|讲讲)?(?:你(?:自己)?的(?:感受|心情)|它对你(?:来说)?的?意义))'
     r'|(?P<next>(?:我|还)?想听(?:你讲|下去)?|你?(?:接着|继续|往下)[说讲]?|你[讲说]就好|'
     r'再[说讲]点(?:别的)?细节|(?:这首歌)?(?:后来|然后)|还有(?:别的)?))'
     r'[的呢啊呀嘛吗吧啦了哦？?。！!～~… ]*')
 
 
 def song_followup(text):
-    text = re.sub(r'《(?:remember|リメンバー)》', '这首歌', text.strip(), flags=re.I)
+    text = re.sub(r'《(?:remember|リメンバー)》|(?<![a-z0-9])(?:remember|リメンバー)(?![a-z0-9])',
+                  '这首歌', text.strip(), flags=re.I)
     match = _SONG_FRAGMENT.fullmatch(text)
     return match.lastgroup if match else ''

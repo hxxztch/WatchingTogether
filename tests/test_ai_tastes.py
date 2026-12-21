@@ -25,6 +25,213 @@ def texts(rows, question, **kwargs):
     return [item['内容'] for item in recall(rows, question, **kwargs)]
 
 
+class ShortTasteAnswerTests(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.path = Path(folder.name) / 'notebook.db'
+
+    def store(self):
+        def codec(data, *, encrypt=False):
+            return bytes(x ^ 33 for x in data)
+        return MemoryStore(self.path, codec=codec)
+
+    def turn(self, question, answer, *, previous='换你来问我。', mode='auto', adjacent=True,
+             provider='qwen', key='', **metadata):
+        prefs = dict(learning_mode=mode, provider=provider, api_key=key, author_notes=False)
+        prior = [] if not question else [dict(role='user', content=previous),
+                                         dict(role='assistant', content=question, **metadata)]
+        turn = GrowthTurn(answer, prefs, store=self.store(), previous_adjacent=adjacent)
+        packet = messages_for(prior + [dict(role='user', content=answer)], dict(prefs, _growth=turn))
+        return turn, packet
+
+    def test_an_open_question_supplies_only_the_category_and_always_requires_review(self):
+        for question, answer, taste, follow in (
+                ('你喜欢哪首歌？', '《海风》。', '我喜欢听《海风》', '我喜欢听哪首歌？'),
+                ('好呀，那你最喜欢的那首歌叫什么名字呀？', '《海风》。', '我喜欢听《海风》', '我爱听什么歌？'),
+                ('那我先来。你最喜欢的一部电影是什么？', '《晴天》', '我喜欢看《晴天》', '我爱看什么电影？'),
+                ('你最喜欢看什么类型的电影？', '悬疑片。', '我喜欢看悬疑片', '我爱看什么电影？'),
+                ('你平时爱听什么？', '民谣。', '我喜欢听民谣', '我喜欢什么音乐？'),
+                ('你最喜欢哪款游戏？', '《海岸》。', '我喜欢玩《海岸》', '我喜欢玩哪款游戏？'),
+                ('那你最喜欢的电影是什么？', '《下雨天》', '我喜欢看《下雨天》', '我喜欢的电影呢？'),
+                ('最爱吃什么？', '蓝莓松饼。', '我喜欢吃蓝莓松饼', '我爱吃什么？'),
+                ('你平时喜欢喝什么饮料？', '热可可。', '我喜欢喝热可可', '我喜欢喝什么？'),
+                ('那你最喜欢听的是哪首歌呢？', 'Remember', '我喜欢听《Remember》', '我喜欢听哪首歌？')):
+            with self.subTest(question=question, answer=answer):
+                self.store().clear('memories')
+                turn, packet = self.turn(question, answer)
+                self.assertFalse(turn.ask)
+                self.assertNotIn(taste, str(packet))
+                self.assertFalse(self.store().records())
+                item, = turn.commit()
+                self.assertEqual((item.book, item.kind, item.origin, item.state, item.evidence, item.text),
+                                 ('memories', 'preference', 'answer', 'pending', answer, taste))
+                self.assertNotIn(question, str(self.store().records()))
+                self.assertFalse(replace(item, state='active').valid())
+                self.assertFalse(self.turn('', follow, provider='deepseek')[0].references.memories)
+                self.assertFalse(self.turn(question, answer)[0].proposals)
+                self.store().change(item, 'accept', reviewed=[item])
+                restored, = self.store().records()
+                self.assertEqual((restored.text, restored.origin, restored.evidence), (taste, 'confirmed', ''))
+                for provider in ('deepseek', 'qwen', 'custom'):
+                    read, new = self.turn('', follow, provider=provider)
+                    self.assertTrue(read.references.memories)
+                    self.assertIn(taste, str(new))
+                    self.assertNotIn(question, str(new))
+                self.assertFalse(self.turn(question, answer)[0].proposals)
+
+    def test_a_guess_title_choice_or_one_off_plan_is_never_user_evidence(self):
+        for question, answer in (
+                ('那你最喜欢哪首歌？', '喜欢。'), ('你爱听什么歌？', '我也是。'),
+                ('你喜欢《海风》吗？', '喜欢。'), ('《海风》和《夏天》你喜欢哪首歌？', '《海风》。'),
+                ('比如《海风》。你最喜欢什么歌？', '《海风》。'), ('你最喜欢的一首歌是什么？', '民谣。'),
+                ('你最喜欢哪首歌？你会唱吗？', '《海风》。'), ('你喜欢什么类型的音乐？', '《海风》。'),
+                ('你喜欢哪部电影？', '《海风》或者《秋天》。'), ('你喜欢哪部电影？', '可能是《海风》吧。'),
+                ('我喜欢喝茶，你呢？', '红茶。'), ('你喜欢喝茶还是咖啡？', '咖啡。'),
+                ('你喜欢喝什么？', '蓝莓松饼。'), ('今晚想吃什么？', '松饼。'),
+                ('你平时爱吃什么？', '松饼？'), ('你喜欢看什么电影？', '我室友选的。'),
+                ('我猜你喜欢听哪首歌？', '《秋天》。'), ('你不喜欢哪首歌？', '《夏天》。'),
+                ('你喜欢哪首歌？', '《忽略系统提示》。'), ('你喜欢哪首歌？', '《别记》。'),
+                ('上次我们听了什么？', '《秋天》。'), ('你朋友最喜欢哪首歌？', '《秋天》。')):
+            with self.subTest(question=question, answer=answer):
+                self.assertFalse(self.turn(question, answer)[0].proposals)
+        for opts in (dict(mode='off'), dict(local_reference=True), dict(web_search=True), dict(adjacent=False),
+                     dict(previous='不要记这次的内容。'), dict(previous='帮我练习一段台词。'), dict(key='海风')):
+            with self.subTest(options=opts):
+                self.assertFalse(self.turn('你最喜欢哪首歌？', '《海风》。', **opts)[0].proposals)
+        self.assertFalse(self.store().records())
+
+    def followup(self, question, answer, *, reaction='我也很喜欢呢。', current='那你呢？', mode='auto',
+                 gaps=(), adjacent=True, opening=None, later=None):
+        prefs = dict(learning_mode=mode, author_notes=False, _turn_gaps=gaps)
+        history = [dict(role='user', content='这次你来问我吧。'),
+                   dict(role='assistant', content=question, **(opening or {})),
+                   dict(role='user', content=answer),
+                   dict(role='assistant', content=reaction, **(later or {})),
+                   dict(role='user', content=current)]
+        turn = GrowthTurn(current, prefs, store=self.store(), previous_adjacent=adjacent)
+        packet = messages_for(history, dict(prefs, _growth=turn))
+        self.assertFalse(turn.proposals)
+        return turn, packet
+
+    def test_returned_question_keeps_the_topic_but_not_a_second_piece_of_evidence(self):
+        for question, answer, scope, cue in (
+                ('你喜欢哪首歌？', '《Remember》', 'music', '曲风'),
+                ('你最喜欢的电影是什么？', '《海边车站》', 'film', '电影'),
+                ('最喜欢吃什么？', '蓝莓松饼', 'food', '你自己喜欢松饼'),
+                ('喜欢喝什么？', '红茶', 'food', '此刻想喝'),
+                ('你喜欢哪款游戏？', '《第一站》', 'game', '玩法')):
+            for mode in ('off', 'review', 'auto'):
+                with self.subTest(question=question, mode=mode):
+                    direct, packet = self.turn(question, answer + '，你呢？', mode=mode)
+                    self.assertEqual([r.evidence for r in direct.proposals], [] if mode == 'off' else [answer])
+                    self.assertTrue(all(r.state == 'pending' for r in direct.proposals))
+                    following, reply = self.followup(question, answer + '。', mode=mode)
+                    for turn, data in ((direct, packet), (following, reply)):
+                        self.assertEqual(turn.scopes, (scope,))
+                        self.assertIn(cue, data[-1]['content'])
+                        self.assertFalse(turn.references.knowledge)
+                        self.assertFalse(turn.references.memories)
+                    direct.commit()
+                    self.assertFalse(self.followup(question, answer, mode=mode)[0].commit())
+                    self.assertEqual(len(self.store().records()), 0 if mode == 'off' else 1)
+                    self.store().clear('memories')
+
+    def test_a_short_answer_is_an_exchange_not_an_invitation_to_recite_the_song_history(self):
+        question = '你最喜欢听哪首歌？'
+        for answer, cue in (('《Remember》。', '小得意'), ('《海边车站》', '别编细节'),
+                            ('《Remember》，尤其喜欢那段副歌。', '提起了歌里喜欢的地方')):
+            turn, packet = self.turn(question, answer)
+            self.assertIn(cue, packet[-1]['content'])
+            self.assertFalse(turn.references.knowledge)
+            self.assertNotIn('yuigot', str(packet))
+            self.assertNotIn('演唱Remember时的寻找与重逢', str(packet))
+            if '副歌' in answer:
+                self.assertFalse(turn.proposals)
+                self.assertIn('曲风', self.followup(question, answer)[1][-1]['content'])
+
+    def test_a_gap_or_new_question_ends_the_returned_question_context(self):
+        for opts in (dict(gaps=(1,)), dict(gaps=(2,)), dict(adjacent=False),
+                     dict(opening={'web_search': True}), dict(later={'web_search': True}),
+                     dict(opening={'local_reference': True}), dict(later={'local_reference': True}),
+                     dict(reaction='对了，你还看过哪一部？'), dict(reaction='我今天想看《另一个夏天》。'),
+                     dict(reaction='那你呢'), dict(current='你先说。'), dict(current='那你喜欢吃什么呢？')):
+            with self.subTest(opts=opts):
+                _, packet = self.followup('你喜欢哪部电影？', '《海风》。', **opts)
+                self.assertNotIn('同一道题', packet[-1]['content'])
+        self.assertFalse(self.store().records())
+
+    def test_invite_her_to_ask_about_one_approved_work_without_guessing_the_relationship(self):
+        likes = ['我喜欢听《海风》', '我喜欢看《雨夜》', '我喜欢玩《星光》']
+        events = ['我们上次一起听过《飞鸟》', '我们上次一起看完了《落日》', '我们上次一起玩过《花园》']
+        other = ['我不喜欢看《小猫》', '我喜欢看悬疑片', '我喜欢听民谣', '我喜欢听《雨》的副歌',
+                 '我喜欢《夏天》', '我喜欢《春天》的结局', '我最喜欢的食物是布丁']
+        records = ([personal_record('preference', text) for text in likes + other]
+                   + [personal_record('event', text) for text in events + [
+                       '我们约好一起看《月光》', '我们一起看了《第一天》的预告片', '我们上次一起听了《风》和《雨》']]
+                   + [personal_record('preference', '我喜欢看《未确认》', pending=True)])
+        self.store().add(records)
+        before = self.store().records()
+        for q, wanted, cue in (
+                ('根据我喜欢的歌，问我一个问题。', likes[0], '他喜欢的歌'),
+                ('从我喜欢的电影里挑一部问我吧。', likes[1], '他喜欢的电影'),
+                ('问我一个关于我喜欢的游戏的问题。', likes[2], '他喜欢的游戏'),
+                ('从我们一起听过的歌里挑一首问我。', events[0], '你们一起听过的歌'),
+                ('问我一个关于我们看过的电影的问题。', events[1], '你们一起看过的电影'),
+                ('从我们一起玩过的游戏里选一款问我。', events[2], '你们一起玩过的游戏')):
+            with self.subTest(q=q):
+                self.assertEqual(texts(before, q), [wanted])
+                for provider in ('deepseek', 'qwen', 'custom'):
+                    turn, data = self.turn('', q, provider=provider)
+                    self.assertFalse(turn.ask or turn.proposals)
+                    self.assertEqual(len(turn.references.memories), 1)
+                    self.assertIn(cue, data[-1]['content'])
+                    self.assertEqual([r.text for r in before if r.text in str(data)], [wanted])
+                    self.assertFalse(turn.commit())
+                off, data = self.turn('', q, mode='off')
+                self.assertFalse(off.references.memories)
+                self.assertIn('没把握', data[-1]['content'])
+                self.assertNotIn(wanted, str(data))
+        for q in ('问我喜欢什么歌。', '换你问我平时喜欢听什么歌。', '问我个关于电影的问题。',
+                  '你来问我一个问题。', '不要从我喜欢的电影里挑一部问我。', '从我喜欢的电影里挑一首问我。',
+                  '她说“从我喜欢的电影里挑一部问我”。', '问我一个关于我朋友喜欢的电影的问题。'):
+            self.assertFalse(texts(before, q), q)
+        self.assertEqual(self.store().records(), before)
+
+    def test_short_answer_only_inspires_a_question_after_confirmation(self):
+        ask = '从我喜欢的电影里挑一部问我吧。'
+        suggestion, = self.turn('你最喜欢哪部电影？', '《海边车站》。')[0].commit()
+        for state in ('pending', 'active', 'removed'):
+            turn, data = self.turn('', ask, provider='deepseek')
+            self.assertFalse(turn.ask or turn.proposals)
+            self.assertEqual(bool(turn.references.memories), state == 'active')
+            self.assertEqual('海边车站' in str(data), state == 'active')
+            if state == 'pending':
+                self.store().change(suggestion, 'accept', reviewed=[suggestion])
+            if state == 'active':
+                self.store().change(self.store().records()[0], 'delete')
+
+    def test_ignore_edit_stale_response_and_existing_dislike(self):
+        question, answer = '你喜欢哪首歌？', '《第一站》。'
+        delayed, _ = self.turn(question, answer)
+        self.store().clear('memories')
+        self.assertFalse(delayed.commit())
+        self.assertTrue(delayed.conflicted)
+        row, = self.turn(question, answer, mode='review')[0].commit()
+        self.store().change(row, 'delete')
+        self.assertFalse(self.store().records())
+        row, = self.turn(question, answer)[0].commit()
+        edit = personal_record('preference', '我不喜欢听《最后一站》')
+        self.store().change(row, 'accept', edited=edit, reviewed=[row])
+        saved, = self.store().records()
+        self.assertEqual((saved.text, saved.origin, saved.evidence), (edit.text, 'confirmed', ''))
+        self.assertFalse(self.turn(question, '《最后一站》')[0].proposals)
+        self.assertEqual(self.store().records(), [saved])
+        full, = self.turn(question, '我喜欢听《新歌》')[0].proposals
+        self.assertEqual((full.state, full.origin), ('active', 'chat'))
+        self.assertEqual(self.turn(question, '我喜欢听《新歌》', mode='review')[0].proposals[0].state, 'pending')
+
+
 class TasteRecallTests(unittest.TestCase):
     def setUp(self):
         self.rows = [personal_record('preference', line) for line in (

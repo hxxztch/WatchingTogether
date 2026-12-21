@@ -26,6 +26,9 @@ class ChatTranscript(QTextEdit):
         # Local operations, one-off trials and cancelled requests leave no pair
         # in model history. Keep only the turn numbers they interrupted.
         self.turn_gaps = set()
+        # Local turn number and character offset only. The complete delivered
+        # reply remains a single message in history and in author review.
+        self.question_position = None
         self._latest_turn = 0
         self._trials = {}
         self._pending_trial = None

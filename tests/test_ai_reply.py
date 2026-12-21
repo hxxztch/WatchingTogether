@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 from app.ai_assistant import complete, messages_for
 from app.ai_growth import GrowthTurn
-from app.ai_reply import (continue_reply, finish_reply, pause_ms, reply_batches, reply_interruption,
+from app.ai_reply import (continue_reply, finish_reply, next_question, pause_ms, reply_batches, reply_interruption,
                           reply_parts, spoken_text)
 
 
@@ -14,6 +14,38 @@ class ReplyTests(unittest.TestCase):
     scene = ('那场戏我最喜欢的是开头，大家刚坐下就开始抢话了。',
              '谁知道最吵的那个一碰见喜欢的人连招呼都不敢打。',
              '我还等着她下次见面能先开口，电影居然就这么结束了。')
+
+    def test_wait_after_one_independent_question_even_in_a_short_reply(self):
+        parts = ['你上次去电影院是什么时候？\n', '看的是哪部？', '后来又看过吗？']
+        answer = ''.join(parts)
+        for text in ('刚下班。', '今天你先问。', '你来问我，别一句话问三个啊。', '一次只问我一个问题，别连问。',
+                     '她说“问我三个问题”。', '我喜欢《你问我三个问题》。', '这次换你问吧，以后聊歌时多说几句。'):
+            with self.subTest(text=text):
+                for expand in (True, False):
+                    self.assertEqual(reply_batches(answer, text, more_room=expand), [[s] for s in parts])
+        for text in ('问我三个问题吧。', '这次你问我三个关于电影的问题吧。', '你给我列出三个问题。',
+                     '来玩快问快答。', '一次发完。', '翻译这句话。', '帮我写一份采访提纲。'):
+            batches = reply_batches(answer, text)
+            self.assertEqual(len(batches), 1, text)
+            self.assertEqual(''.join(batches[0]), answer)
+        for text in ('你想先看电影？还是先去吃饭？', '你知道吗？你能想象吗？那个人竟然是她。',
+                     '我吗？我喜欢松饼。你吃过吗？', '“你叫什么？你住哪儿？”我才不会那样问呢。',
+                     '我刚刚在看《你好吗？》和《真的是你吗？》。', '真的吗？！你也去过？',
+                     '1. 你想看哪部？\n2. 明天再看吗？'):
+            self.assertEqual(len(reply_batches(text)), 1, text)
+        self.assertEqual(reply_batches('你会弹琴吗？或者更喜欢唱歌？会跳舞吗？'),
+                         [['你会弹琴吗？', '或者更喜欢唱歌？'], ['会跳舞吗？']])
+
+    def test_only_an_existing_adjacent_question_can_be_advanced_locally(self):
+        first, second, third = '你听过哪一首？', '还记得旋律吗？', '你想唱吗？'
+        for control in ('再问我一个吧。', '下一个问题', '继续问。', '下一问！', '八千代，接着问吧。'):
+            self.assertTrue(next_question(control, first, second), control)
+            self.assertTrue(next_question(control, first + second, third), control)
+            self.assertFalse(next_question(control, first, '我也喜欢。'))
+            self.assertFalse(next_question(control, '我喜欢这首歌。', second))
+        for text in ('我当然会，继续问。', '再问一个关于电影的问题', '继续播放', '那下一个问题是什么？',
+                     '不要继续问', '她说“再问一个吧”。'):
+            self.assertFalse(next_question(text, first, second), text)
 
     def test_ordinary_chat_can_pause_after_a_complete_thought_under_120_chars(self):
         first, second, third = self.scene

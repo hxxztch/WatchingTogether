@@ -82,6 +82,8 @@ class Record:
                      self.kind == 'preference' and self.key.startswith('taste/') and len(self.targets.split()) == 1)
                 and (not self.reference or (self.kind == 'preference' and self.origin == 'reference'
                                              and self.state == 'pending' and self.evidence))
+                and (self.origin != 'answer' or (self.kind == 'preference' and self.state == 'pending'
+                      and self.key.startswith('taste/') and self.evidence and not self.targets))
                 and (self.origin != 'dispute' or (self.kind in ('preference', 'event') and self.state == 'pending'
                                                  and not self.enabled and len(self.targets.split()) == 1
                                                  and not self.family))
@@ -531,6 +533,10 @@ class MemoryStore:
                             and old.enabled == item.enabled)
                 origin = 'reset' if reset else 'approval' if approved else 'confirmed'
                 item = replace(item, changed=_now(), state='active', origin=origin, reference='')
+                if old.origin == 'answer':
+                    # The accepted edit is the user's decision. Discard the fragment,
+                    # which might even name a different work after correction.
+                    item = replace(item, evidence='')
                 rows = self._merge(rows, item)
             elif action != 'delete':
                 raise ValueError('Unknown action')

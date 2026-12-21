@@ -7,13 +7,14 @@ from app.ai_baseline import baseline, habit_settings, refined_habits, validated_
 from app.ai_experiences import (disowned, event_correction, experience_question, negated_claim,
                                 possible_shared_event, prose, reported_event)
 from app.ai_habit_context import scoped_clauses, voice_scopes
-from app.ai_learning import (adjacent_preference, character_praise, current_nickname, eligible, explicit_habits, nickname_changes,
+from app.ai_learning import (adjacent_preference, answer_suggestion, character_praise, current_nickname,
+                             eligible, explicit_habits, nickname_changes,
                              feedback_clause, habit_record, other_company, personal_record, praise_only, proposals_for,
                              recall, reported_or_temporary, safe_personal, scope_suggestion, sharing_tastes)
 from app.ai_memory_requests import memory_request, temporary_scope
 from app.ai_memory_store import MemoryStore, StoreConflict, StoreError
 from app.ai_personal_context import private_field
-from app.ai_taste import PERSONAL_TASTE, asks_instead_of_tells, reconsidered
+from app.ai_taste import PERSONAL_TASTE, asks_instead_of_tells, reconsidered, work_invitation
 from app.ai_turn import active_request, denied_inference, describes_omission, mistaken_listener
 from app.ai_voice import (HABIT_LABELS, HABIT_NAMES, LISTEN_FIRST, consecutive_questions, current_habits, describe_turn,
                           for_this_turn, keep_style,
@@ -76,7 +77,8 @@ def _nomination_kind(part, evidence):
 
 
 def _possible_kinds(text):
-    if not (4 <= len(text) <= 160 and not reported_or_temporary(text) and not other_company(text) and not praise_only(text)
+    if not (4 <= len(text) <= 160 and not work_invitation(text)
+            and not reported_or_temporary(text) and not other_company(text) and not praise_only(text)
             and not disowned(text) and not reported_event(text) and not denied_inference(text)
             and not event_correction(text) and not negated_claim(text)
             and not experience_question(text) and not keep_style(text) and not vague_manner(text)
@@ -224,7 +226,7 @@ class GrowthTurn:
     def skip_nomination(self):
         self._kinds = frozenset()
 
-    def voice(self, history, question, previous=(), *, subject=None, story_context=None, scene=None):
+    def voice(self, history, question, previous=(), *, subject=None, story_context=None, scene=None, taste=None):
         # Replaying old feedback after the owner has rejected it would undo a review.
         changes = session_changes(history) if self.store is None else explicit_habits(question)
         _, current = separate_turn_habit(question)
@@ -233,7 +235,8 @@ class GrowthTurn:
             changes[once[0]] = once[1]
         # The user can ask for a rephrase in a different style. Resolve the
         # topic from the original question and the change from this turn only.
-        self.scopes = voice_scopes(subject or question, previous, story_context=story_context, scene=scene)
+        self.scopes = (taste.scope,) if taste else voice_scopes(
+            subject or question, previous, story_context=story_context, scene=scene)
         self.applied = habit_settings(self.records, base=self.base, scopes=self.scopes, changes=changes)
         # A named song can remain the subject over several follow-ups. Use
         # the same bounded user context as public knowledge, not the shorter
@@ -302,7 +305,7 @@ class GrowthTurn:
         self.skip_nomination()
         return True
 
-    def link_previous_turn(self, history):
+    def link_previous_turn(self, history, *, taste=None):
         previous = self._previous_user(history)
         if not previous:
             return
@@ -310,6 +313,11 @@ class GrowthTurn:
             once = temporary_habit(previous)
             if once and eligible(previous, self.key):
                 self.proposals.append(habit_record(*once, pending=True, origin='approval', evidence=self.message))
+        elif not self.proposals and taste:
+            suggestion = answer_suggestion(taste, self.message, previous, self.records, self.key)
+            if suggestion:
+                self.proposals.append(suggestion)
+                self.skip_nomination()
         elif len(self.proposals) == 1:
             self.proposals[0] = adjacent_preference(self.proposals[0], self.message, previous,
                                                     history[-2]['content'], self.records, self.key)

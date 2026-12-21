@@ -6,7 +6,7 @@ from app.ai_dialogue_examples import original_dialogue_requested
 from app.ai_knowledge import wants_sources
 from app.ai_overlap import OVERLAP_LENGTH, WHOLE_LINE, compact, spans
 from app.ai_reply import (AUTO_DELIVERY_LIMIT, CHAT_LENGTH, _sentences, _whole_reply, asks_for_approval,
-                          gesture_note, multipart_question)
+                          gesture_note, multipart_question, question_groups)
 from app.ai_turn import (QUOTED_SPEECH, active_request, assigned_pair, length_request, opening_key,
                          requests_verbatim, without_titles)
 from app.ai_voice import story_handoff
@@ -16,6 +16,7 @@ FEATURES = {
     'opening': '重复开头',
     'long': f'闲聊超过 {AUTO_DELIVERY_LIMIT} 字',
     'several': f'超过 {CHAT_LENGTH} 字且至少三句',
+    'question_run': '接连问了几件事',
     'handoff': '请她讲，她又问我',
     'approval': '重答后问说得怎么样',
     'credits': '主动提制作信息',
@@ -100,9 +101,12 @@ def reply_clues(question, answer, *, retry=False):
         clues.append('long')
     # Count the saved answer, independently of how much a client shows at
     # once. A list, a quote or a requested multi-part reply is not a monologue.
-    if (len(answer.strip()) > CHAT_LENGTH and not _whole_reply(answer, question)
+    whole = _whole_reply(answer, question)
+    if (len(answer.strip()) > CHAT_LENGTH and not whole
             and not multipart_question(question) and len(_sentences(answer.strip(), minimum=1)) >= 3):
         clues.append('several')
+    if not whole and question_groups(answer, question):
+        clues.append('question_run')
     if story_handoff(question, answer):
         clues.append('handoff')
     if asks_for_approval(question, answer, retry=retry):

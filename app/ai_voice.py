@@ -4,7 +4,7 @@ import re
 from app.ai_experiences import clauses, disowned
 from app.ai_habit_context import SCOPES, UNASSIGNED, scoped_clauses, voice_scopes
 from app.ai_knowledge import invited_history, wants_sources
-from app.ai_taste import separate_requests
+from app.ai_taste import separate_requests, work_invitation
 from app.ai_turn import (CREDIT_TERM, LIST_CREDITS, PAIRS, QUOTED_SPEECH, active_request, asked_back, before_example,
                          delivery_complaint, indirect_or_temporary, invites_guess,
                          length_complaint, length_request, masked_wording, mistaken_listener, requests_verbatim,
@@ -12,6 +12,7 @@ from app.ai_turn import (CREDIT_TERM, LIST_CREDITS, PAIRS, QUOTED_SPEECH, active
 
 HABIT_NAMES = {
     'no_questions': '少用反问和连续追问',
+    'one_question': '每次只问一个问题',
     'brief': '平常一次只说一句',
     'present': '闲聊时少讲角色往事',
     'first_person': '用“我”自称',
@@ -69,6 +70,7 @@ def setting_changes(current, candidate):
 # turn an arbitrary message, quoted text or search result into an instruction.
 _HINTS = {
     'no_questions': '把自己的反应说出来就停，别接问题，也别让他接着讲。',
+    'one_question': '如果有想问的，只问一件事，等他回答。平常接着聊就好。',
     'brief': '他喜欢一次只听一句。选最想说的那一点，一句就停。',
     'present': '他想聊眼前的生活。只谈这件事和你此刻的想法，别引到过去的人和事。',
     'first_person': '说自己时直接用我。',
@@ -82,6 +84,7 @@ _HINTS = {
 }
 _REFINED = {
     'no_questions': '他不想总被问回去。如果想追问，就说你听到这里的第一反应，到这里停。',
+    'one_question': '真想知道时，选最想知道的一件问完就停。别把几个问题用逗号串在一起。',
     'brief': '这次只发一句，选最有意思的半句话也行。不把几句用逗号串在一起。',
     'present': '只接眼前的细节。让以前的经历影响你的判断，别把故事讲出来。',
     'first_person': '说自己用“我”，能自然省掉主语就省掉。',
@@ -198,6 +201,22 @@ _PAIR_CRITIQUE = re.compile(r'(?:你…我…|我…你…)[，,。 ]*(?:这[么
                             r'(?:真的|实在|有点|太|很|好){0,3}(?:别扭|生硬|不自然|像个?机器人)[啊呀了吧。！!]*')
 _RESET = ('恢复默认语气', '恢复原来的说话方式', '还是按原来的方式聊', '之前的聊天偏好作废')
 _ASK_AGAIN = re.compile(r'你?可以(?:再|继续)?(?:反问|追问|问)我(?:问题)?了?[吧呀啊啦哦～~]*')
+QUESTION_BURST = (r'(?:一次性?|一口气|一下子?|一句话|连续|接连)(?:连问|问)了?我?'
+                  r'(?:那么多|这么多|太多|好几|一堆|一串|两|三|[2-9])个?问题')
+_SINGLE_QUESTION = re.compile(
+    r'(?:(?:每次|一次|一回|一轮)?(?:只|就|最多)?问我?一个问题|问题一个一个(?:地)?问|一个问题一个问题(?:地)?问|'
+    r'(?:别|不要)(?:再|总是?|老是?)?' + QUESTION_BURST + r')(?:就行|就好|就够了?)?')
+_ALLOW_SEVERAL = re.compile(
+    r'(?:不用|不必)(?:再|每次|一次)?只问我?一个问题了?|'
+    r'(?:可以|允许你)(?:一次性?|一口气|连续)(?:多问|问)我?(?:几个|多个|好几个)问题了?')
+
+
+def _question_pace(command):
+    if _SINGLE_QUESTION.fullmatch(command):
+        return True
+    if _ALLOW_SEVERAL.fullmatch(command):
+        return False
+    return None
 _CHECK_PERMISSION = re.compile(r'\s*(?:[?？]|[，,]\s*(?:对吗|对吧|对不对|是吗|是吧|是不是|真的|难道|可以吗|行吗))')
 _SKIP = ('原话', '原文', '原句', '台词', '造句', '我说过', '怎么回', '怎么答')
 
@@ -317,8 +336,12 @@ def _request(sentence, scope, evidence):
             rest = rest[1:] if rest.startswith('就') else rest[2:]
     # A question about reverting a preference must never reset every stored habit.
     command = rest.rstrip('吧呀啊啦哦～~')
+    pace = _question_pace(command)
     if command in _RESET:
         yield 'reset', False
+    elif pace is not None and (scope or _ONGOING.search(evidence)):
+        # “问我一个问题” by itself hands over this turn, not future ones.
+        yield 'one_question', pace
     elif (scope or _ONGOING.search(evidence)) and (_delayed_answer(rest) or command in (
             '直接说重点', '开门见山', '直奔主题', '直接说正事', '直接回答正题')):
         yield 'direct', True
@@ -428,6 +451,8 @@ def _critique(message):
             signals['natural'] = True
         if asked_back(message, repeated=True) or any(w in message for w in ('你又在反问', '别每次都用问题结尾')):
             signals['no_questions'] = True
+        if re.fullmatch(r'你(?:总是?|老是?|每次都|怎么又|又在)' + QUESTION_BURST + r'[了啊呀呢]*', message):
+            signals['one_question'] = True
         if length_complaint(message) or any(w in message for w in ('你每次说得太长', '你说得太长了', '以后简短点', '回复短一些')):
             signals['brief'] = True
     return signals
@@ -540,6 +565,9 @@ def temporary_habit(text):
     # Only accept one self-contained directive. Prefix matches such as
     # “别反问我今天看了什么” cannot become a permanent speaking preference.
     simple = request.rstrip('吧呀啦啊哦')
+    pace = _question_pace(simple)
+    if pace is not None and (simple.startswith(('别', '不要')) or not pace):
+        return 'one_question', pace
     if simple in _BRIEF:
         return 'brief', True
     if _MORE_NATURAL.fullmatch(simple):
@@ -600,28 +628,71 @@ def voice_preferences(history, question, *, learned=(), defaults=None):
     """Current explicit requests take precedence over defaults and prior habits."""
     stored = {key: True for key in learned}
     initial = stored if defaults is None else {key: True for key in defaults}
-    applied = resolve_habits(initial, stored, session_changes(history), voice_scopes(question))
-    return for_this_turn(applied, question)
+    _, current = separate_turn_habit(question)
+    applied = resolve_habits(initial, stored, session_changes(history), voice_scopes(current))
+    return for_this_turn(applied, current)
 
 
+_INVITE_LEAD = (r'(?:八千代[，,、 ]*)?(?:(?:那|要不|好吧|嗯|就?这一次|就?这次|这回|这一回|现在|今天|接下来|'
+                r'换|轮到|我来回答|我来答)[，, ]*){0,4}')
+_INVITE_END = r'[啊呀吧吗嘛呢哦啦～~。！？!? ]*'
+_ONE_AT_A_TIME = (r'(?:[，,。 ]*(?:(?:别|不要)(?:一次|一口气|一下子?|一句话)?'
+                  r'(?:连问|问(?:好多|好几|两|三|那么多|这么多)个?(?:问题)?)|一次一个(?:问题)?)[啊呀吧。！!]*)?')
+_PRIVATE_TOPIC = re.compile(r'密码|证件|手机号|电话号码|银行卡|信用卡|身份证|家庭住址|验证码|密钥|隐私|口令|邀请链接|api[ _-]?key', re.I)
+_ASK_SET = re.compile(
+    _INVITE_LEAD + r'(?:我想让你|请你?|你|麻烦你)?(?:可以|来|先|直接|一次性?|一口气|同时|连续|一起){0,3}'
+    r'(?:问我|向我提)(?:几|两|[二三四五六七八九十]|[2-9]|10|一组)个?(?:关于[^，,。！？?!]{1,12}的)?问题' + _INVITE_END)
+_QUESTION_LIST = re.compile(
+    _INVITE_LEAD + r'(?:请你?|你|麻烦你?|帮我|替我|给我|能不能|能否|可以|先|来|一起|再|一次性?|一口气){0,4}'
+    r'(?:(?:问我?|提|出|列出?|给我|写|想|准备|设计)(?:几个|一组|一套|一串|一堆|[两二三四五六七八九十2-9]+[个道条句]?)'
+    r'(?:不同的|关于[^，,。！？?!]{1,12}的)?(?:问题|面试题|提问|题目|题|问句)|'
+    r'(?:写|列出?|给我|准备|生成|做|设计)(?:一份|一个)?(?:问题清单|问卷|调查表|采访提纲)|'
+    r'(?:来玩|玩个?|来一轮)?快问快答|(?:连问|问我?)[两二三四五六七八九十2-9]+(?:个|句|次|道))'
+    + _INVITE_END)
 _ASK_INVITE = re.compile(
-    r'(?:八千代[，,、 ]*)?(?:(?:那|要不|好吧|嗯|这次|这回|现在|今天|接下来|换|轮到|我来回答|我来答)[，, ]*){0,4}'
+    _INVITE_LEAD +
     r'(?:你(?:有没有|有)?(?:什么问题|什么|啥)?想问(?:我什么|我|什么|啥)的?(?:问题)?|'
     r'你对我(?:今天|最近)?(?:有|有没有)什么(?:好奇|想知道)的?(?:事|地方)?|'
-    r'你?(?:也|先|来|要不要|能不能|可以|主动|随便|再|继续){0,3}'
-    r'(?:(?:反问|追问|问问?)我(?:点什么|些什么|什么|点啥|一?些问题|问题|一?个(?:你想知道的|关于[^，,。！？?!]{1,12}的)?(?:问题)?)?|'
+    r'你?(?:倒是|也|先|来|要不要|能不能|可以|主动|随便|再|继续){0,3}'
+    r'(?:(?:反问|追问|问问?)我(?:点什么|些什么|什么|点啥|一句|一?些问题|问题|一?个(?:你想知道的)?(?:问题)?|'
+    r'(?:一?个)?关于[^，,。！？?!]{1,12}的问题|(?:平时|最|想|喜欢|爱|最近|今天|昨天|刚才){1,3}'
+    r'(?:看|听|吃|玩)?了?(?:什么(?:电影|歌|游戏)?|哪一?(?:部电影|首歌|款游戏)))?|'
     r'问一个你想知道的(?:问题)?)|你(?:来|先|继续)?提问|'
     r'你?(?:再问一?个(?:问题)?|继续问)|'
-    r'你(?:来)?问(?:一个|个问题|吧|了|[，, ]*我(?:来)?回?答))'
-    r'[啊呀吧吗嘛呢哦啦～~。！？!? ]*(?:[，, ]*我(?:来)?回?答[啊呀吧啦。！! ]*)?')
+    r'你(?:先|来|先来)问|你(?:来)?问(?:一个|个问题|吧|了|[，, ]*我(?:来)?回?答)|'
+    r'你?(?:一次)?只问我?一(?:个问题|句)(?:就好|就行)?|'
+    r'(?:请|让)?你(?:先|来|先来|可以|可以来)?采访我(?:一下)?|采访我一下)'
+    + _INVITE_END + r'(?:[，, ]*我(?:来)?回?答[啊呀吧啦。！! ]*)?' + _ONE_AT_A_TIME)
+_TAKE_TURNS_INVITE = re.compile(
+    _INVITE_LEAD + r'(?=我们|咱们|我想|想和你|跟我|和我|陪我|先|来|一起|玩|一问一答[，,。 ]*你先)'
+    r'(?:我们|咱们|我想和你|想和你|我想跟你|跟我|和我|陪我)?(?:先|来|一起|想|玩|玩个|玩一轮|玩一次){0,3}'
+    r'(?:一问一答(?:的游戏)?|轮流(?:提问|问问题))'
+    r'(?:吧|呀|啊)?(?:[，,。！! ]*(?:这次|换)?你(?:先|来|先来)(?:问我?|提问)?)?' + _INVITE_END)
+
+
+def requests_question_set(question):
+    """One clear request for several questions, not an enduring invitation."""
+    text = question.strip()
+    return bool(len(text) <= 90 and not _PRIVATE_TOPIC.search(text) and not disowned(text)
+                and not any(c in text for c in '“「『"‘《') and _ASK_SET.fullmatch(text))
+
+
+def requests_question_list(question):
+    """A direct invitation, questionnaire or requested list can require several questions at once."""
+    if requests_question_set(question):
+        return True
+    plain = QUOTED_SPEECH.sub('', without_titles(question))
+    return bool(len(plain) <= 100 and not _PRIVATE_TOPIC.search(plain) and not disowned(plain)
+                and _QUESTION_LIST.fullmatch(plain.strip()))
 
 
 def invites_question(question):
     """A direct hand-off for this reply only. Quoting or declining an invitation is not one."""
     text = question.strip()
-    if len(text) > 90 or disowned(text) or any(c in text for c in '“「『"‘《'):
+    if len(text) > 90 or disowned(text) or _PRIVATE_TOPIC.search(text) or any(c in text for c in '“「『"‘《'):
         return False
-    return bool(_ASK_INVITE.fullmatch(text) or _ASK_AGAIN.fullmatch(text.strip(' 。！!')))
+    return bool(work_invitation(text) or _ASK_INVITE.fullmatch(text) or _TAKE_TURNS_INVITE.fullmatch(text)
+                or _ASK_SET.fullmatch(text) or _ASK_AGAIN.fullmatch(text.strip(' 。！!')))
 
 
 _TAKING_TURNS = re.compile(r'轮流(?:来|讲|说|聊|提?问|猜|答)|一问一答|你问我答|互相提问|猜谜|猜一猜|考考我|问答游戏|采访我|'
@@ -689,8 +760,13 @@ def for_this_turn(applied, question, *, subject=None, previous=()):
             active.add('brief')
         elif delivery:
             active.discard('brief')
-    if not requests.get('no_questions') and invites_question(question):
+    several = requests_question_list(question)
+    if not requests.get('no_questions') and (invites_question(question) or several):
         active.discard('no_questions')
+    if 'no_questions' in active or several:
+        active.discard('one_question')
+    if several and length_request(question) != 'brief':
+        active.discard('brief')
     if 'no_assumptions' in active and not requests.get('no_assumptions') and invites_guess(question):
         active.discard('no_assumptions')
     if 'present' in active and not requests.get('present') and invited_history(subject or question, previous):

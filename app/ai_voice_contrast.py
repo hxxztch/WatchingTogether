@@ -6,8 +6,9 @@ from app.ai_habit_context import SCOPES
 from app.ai_reply import _sentences, _whole_reply, reply_batches, spoken_text
 from app.ai_review_patterns import FEATURES, reply_clues
 from app.ai_tuning import habit_states
-from app.ai_turn import length_request, opening_key
-from app.ai_voice import HABIT_LABELS, split_key
+from app.ai_turn import active_request, length_request, opening_key
+from app.ai_voice import (HABIT_LABELS, invites_question, requests_question_list, separate_turn_habit,
+                          split_key)
 
 
 # A link is only a place to look in the tuning window. It has no direction,
@@ -15,6 +16,7 @@ from app.ai_voice import HABIT_LABELS, split_key
 _FEATURES = {
     'long': (FEATURES['long'], 'brief'),
     'several': (FEATURES['several'], 'brief'),
+    'question_run': (FEATURES['question_run'], 'one_question'),
     'handoff': ('把话题交回听众', 'direct'),
     'approval': ('重答后征求评价', 'no_questions'),
     'credits': ('主动提制作信息', 'no_credits'),
@@ -23,6 +25,7 @@ _FEATURES = {
     'thanks': ('开头道谢', 'direct'),
     'debut': ('先介绍出道曲', 'direct'),
     'question': ('问句收尾', 'no_questions'),
+    'invited': ('应邀提问', None),
 }
 _THANKS = re.compile(r'^(?:很|好|非常|真的|真是|太)?(?:谢谢|感谢)(?:你|您|喜欢|[，,。！!呀啊哦～~ ])')
 
@@ -51,7 +54,8 @@ def describe_voice(question, text, *, retry=False):
     if opening_key(text) == '介绍出道曲':
         features.append('debut')
     if text.endswith(('?', '？')):
-        features.append('question')
+        _, current = separate_turn_habit(active_request(question))
+        features.append('invited' if invites_question(current) or requests_question_list(current) else 'question')
     return VoiceShape(len(text), len(_sentences(text, minimum=1)), tuple(features), False)
 
 
@@ -60,7 +64,7 @@ def contrast_habits(left, right):
     if left.whole or right.whole:
         return ()
     changed = set(left.features).symmetric_difference(right.features)
-    keys = [habit for clue, (_, habit) in _FEATURES.items() if clue in changed]
+    keys = [habit for clue, (_, habit) in _FEATURES.items() if habit and clue in changed]
     if left.sentences != right.sentences:
         keys.append('brief')
     return tuple(dict.fromkeys(keys))

@@ -45,6 +45,54 @@ class HabitTimingTests(unittest.TestCase):
         packet = messages_for((previous or []) + [user(text)], dict(prefs, _growth=growth))
         return growth, json.dumps(packet, ensure_ascii=False)
 
+    def test_question_pace_is_not_a_ban_and_yields_to_an_explicit_list(self):
+        one, none = voice_hint({'one_question'}), voice_hint({'no_questions'})
+        for n, message in enumerate(ordered('以后一次只问我一个问题', '这次问我三个关于音乐的问题')):
+            name = 'questions%d' % n
+            turn, packet = self.turn(message, name=name)
+            self.assertNotIn(one, packet)
+            self.assertNotIn(none, packet)
+            self.assertIn('照他给的话题和数量问', packet)
+            item, = turn.commit()
+            self.assertEqual((item.book, item.key, item.enabled, item.evidence),
+                             ('habits', 'one_question', True, '以后一次只问我一个问题'))
+            for text in ('今天去看了电影。', '这次你问我。', '我写了一份采访提纲。', '她问我三个问题。'):
+                _, packet = self.turn(text, name=name, provider='deepseek')
+                self.assertIn(one, packet)
+                self.assertNotIn(none, packet)
+            self.turn('以后别总反问我。', name=name)[0].commit()
+            self.turn('平时只说一句。', name=name)[0].commit()
+            self.assertIn(none, self.turn('今天的风好大。', name=name)[1])
+            self.assertNotIn(one, self.turn('今天的风好大。', name=name)[1])
+            self.assertIn(one, self.turn('你先问，一次一个。', name=name)[1])
+            for q in ('列出三个问题。', '你问我一组问题吧。', '帮我写一份采访提纲。'):
+                turn, packet = self.turn(q, name=name, provider='custom')
+                self.assertFalse(turn.one_sentence)
+                self.assertNotIn(one, packet)
+                self.assertNotIn(none, packet)
+                self.assertFalse(turn.proposals)
+            self.assertIn(none, self.turn('刚吃完晚饭。', name=name)[1])
+
+    def test_one_question_per_turn_can_be_limited_released_or_just_once(self):
+        hint = voice_hint({'one_question'})
+        for q in ('你问吧，别一下子问那么多。', '一次只问我一个问题。', '这次不要一口气问我好几个问题。',
+                  '以后你可以问我一个问题吗？', '她说以后问题一个一个问。', '如果以后每次只问一个问题就好了。',
+                  '我在练习台词“以后一次只问我一个问题”。', '你问我什么电影最有意思？'):
+            self.assertFalse(proposals_for(q), q)
+        self.assertIn(hint, self.turn('这次不要一口气问我好几个问题。')[1])
+        self.assertNotIn(hint, self.turn('你问我。')[1])
+        item, = self.turn('聊电影时一次只问我一个问题。')[0].commit()
+        self.assertEqual((item.key, item.enabled), ('film/one_question', True))
+        self.assertIn(hint, self.turn('刚才看的电影把我笑坏了。')[1])
+        self.assertNotIn(hint, self.turn('你最爱喝什么？')[1])
+        self.assertEqual(explicit_habits('以后别一次问那么多问题。'), {'one_question': True})
+        self.assertEqual(explicit_habits('你总是一口气问好几个问题。'), {'one_question': True})
+        self.assertFalse(explicit_habits('我喜欢你总是一口气问好几个问题。'))
+        self.assertEqual(explicit_habits('以后不用每次只问我一个问题了。'), {'one_question': False})
+        self.assertEqual(explicit_habits('以后可以一次多问我几个问题。'), {'one_question': False})
+        praise, = proposals_for('我喜欢你一次只问我一个问题。')
+        self.assertEqual((praise.key, praise.origin, praise.enabled), ('one_question', 'approval', True))
+
     def test_standing_habit_and_explicit_exception_in_either_order(self):
         before = baseline()
         answer = '她先把歌留给了我。我把它唱了好多遍。等到她真的站在我面前，反倒有点紧张。'

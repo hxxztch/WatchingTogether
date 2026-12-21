@@ -118,6 +118,37 @@ class ConversationTests(unittest.TestCase):
                 self.assertNotIn('轮到你问他', prompt)
                 self.assertIn(voice_hint({'no_questions'}), prompt)
 
+    def test_inviting_one_question_never_gives_permission_to_run_an_interview(self):
+        old = pair('以后别总反问我。', '好。')
+        reminder = voice_hint({'no_questions'})
+        for q in ('这次你来采访我吧。', '今天先玩一问一答吧。', '这次你先问。', '这次问我关于电影的问题吧。',
+                  '这次你来问我想看什么电影。', '陪我玩一问一答吧，你先问。', '你来问我，别一句话问三个啊。',
+                  '这次可以主动问我一句。', '这一回你主动问问我。', '就这次，问我一个你想知道的问题。'):
+            with self.subTest(q=q):
+                prompt = guidance(old, q)
+                self.assertIn('只问一句就等他答', prompt)
+                self.assertNotIn(reminder, prompt)
+                self.assertFalse(proposals_for(q))
+                later = guidance(old + pair(q, '你喜欢热闹吗？'), '有时候。')
+                self.assertIn('别接着采访', later)
+                self.assertIn(reminder, later)
+        for q in ('我们玩一问一答吧，我先问。', '这次我来问，你来答。', '一问一答是什么？', '一问一答？',
+                  '你问我一个关于手机号的问题', '今天朋友说想和我玩一问一答。', '“你采访我吧”是句台词。',
+                  '这次不要一问一答。', '明天换你来采访我。', '我在看一个采访我爸的视频。'):
+            with self.subTest(q=q):
+                self.assertNotIn('轮到你问他', guidance(old, q))
+                self.assertIn(reminder, guidance(old, q))
+
+    def test_several_questions_are_a_separate_explicit_request(self):
+        q = '以后别总反问我。这次你问我三个关于音乐的问题吧。'
+        prompt = guidance([], q)
+        self.assertIn('照他给的话题和数量问', prompt)
+        self.assertNotIn('只问一句', prompt)
+        self.assertNotIn(voice_hint({'no_questions'}), prompt)
+        self.assertEqual([(r.key, r.enabled, r.evidence) for r in proposals_for(q)],
+                         [('no_questions', True, '以后别总反问我')])
+        self.assertIn(voice_hint({'no_questions'}), guidance(pair(q, '你会唱歌吗？'), '会。'))
+
     def test_listener_can_pass_turn_the_question_back_or_signal_repetition(self):
         previous = pair('换你问我一个问题。', '你喜欢哪部电影？')
         for q, cue in (('你先说吧。', '让你先答'), ('换我来问你', '轮到他来问'), ('我不想回答', '跳过这一问'),

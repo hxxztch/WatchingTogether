@@ -20,7 +20,7 @@ from app.ui.ai_forget import MemoryRemovalDialog
 _KINDS = {'preference': '偏好', 'event': '共同经历', 'habit': '交流习惯'}
 _CHECKS = {'preference': '偏好', 'event': '经历'}
 _ORIGINS = {'chat': '对话中明确提到', 'feedback': '对话中的直接反馈', 'model': '模型建议', 'approval': '你喜欢的说法',
-            'reference': '作品名待核对',
+            'reference': '作品名待核对', 'answer': '根据上一问补全的偏好',
             'confirmed': '手动确认', 'manual': '手动调整', 'reset': '恢复默认', 'correction': '对话中更正'}
 _TABS = ('偏好与经历', '交流习惯', '待确认', '已替换')
 _BOOKS = ('memories', 'habits')
@@ -385,6 +385,10 @@ class GrowthDialog(QDialog):
             meta += '   ·   已加强提醒'
         if r.recorded and r.recorded[:10] != r.changed[:10] and not r.targets:
             meta += '   ·   最初记录于 ' + r.recorded[:10]
+        if r.kind != 'habit':
+            self.detail.setToolTip('')
+            if r.topic:
+                meta += '   ·   ' + r.topic
         evidence = '\n当时的反馈　' + r.evidence if r.kind == 'habit' and r.evidence else ''
         if r.kind != 'habit' and not r.targets:
             reason = personal_issue(r.text)
@@ -394,12 +398,13 @@ class GrowthDialog(QDialog):
             evidence = '\n这条' + _CHECKS[r.kind] + '已暂停引用。到“待确认”选择保留或撤下，也可以在这里修改。'
         if r.origin == 'approval' and r.state == 'pending' and keep_style(r.evidence):
             evidence += '\n根据上一轮的临时要求提出，确认后才会长期使用。'
+        if r.origin == 'answer' and r.state == 'pending':
+            evidence += '\n你的回答　' + r.evidence + '\n请核对下方的完整说法，确认后才会用于回忆。'
         if r.origin == 'reference' and r.state == 'pending':
             source = next((event.text for event in self.records if event.uid == r.reference), '')
             evidence = ('\n前一句　' + source if source else '') + '\n原话　' + r.evidence
             evidence += '\n作品名取自前一句，请核对或修改后再确认。'
-            self.detail.setToolTip('')
-        self.detail.setText(meta + evidence + ('\n' + base if r.kind == 'habit' else ('   ·   ' + r.topic if r.topic else '')))
+        self.detail.setText(meta + evidence + ('\n' + base if r.kind == 'habit' else ''))
         self.editor.setPlainText(r.text if r.kind != 'habit' else '')
         self.editor.setReadOnly(r.state == 'replaced')
         scope, name = split_key(r.key)

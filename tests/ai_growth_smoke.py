@@ -279,7 +279,69 @@ def main():
                 assert taste.reference == event.uid and taste.text == '我喜欢《下雨天》'
             else:
                 assert not taste.reference and taste.text == '我喜欢它'
+
+            w.new_conversation()
+            db.clear('memories')
+            send('这次你问我一个问题。', '你平时喜欢听哪首歌？')
+            assert not w.transcript.question_position
+            separate(kind)
+            request = send('《海边车站》。')
+            assert '我喜欢听《海边车站》' not in str(request)
+            if kind != 'ordinary':
+                assert not db.records()
+            else:
+                row, = db.records()
+                assert row.origin == 'answer' and row.state == 'pending'
+                assert '待确认' in w.growth_button.text()
+                assert '海边车站'.encode() not in db.path.read_bytes()
+
+        def confirm_answer(panel):
+            panel.tabs.setCurrentIndex(2)
+            assert '根据上一问补全的偏好' in panel.detail.text()
+            assert '你的回答　《海边车站》。' in panel.detail.text()
+            assert '聊音乐时' in panel.detail.text().splitlines()[0] and not panel.detail.toolTip()
+            assert '你平时喜欢听哪首歌' not in panel.detail.text()
+            assert panel.editor.toPlainText() == '我喜欢听《海边车站》'
+            panel.editor.setPlainText('我喜欢听《海边月台》')
+            panel.apply_button.click()
+            assert not panel.rows
+
+        w.new_conversation()
+        assert '海边车站' not in str(send('我喜欢哪首歌？'))
+        modal(w.growth_button.click, GrowthDialog, confirm_answer)
+        w.new_conversation()
+        recall = str(send('我喜欢哪首歌？'))
+        assert '我喜欢听《海边月台》' in recall and '海边车站' not in recall
+        assert not db.records()[0].evidence
         db.clear('memories')
+        for advance in ('button', 'text', 'all'):
+            w.new_conversation()
+            assert not w.transcript.question_position
+            first, second, tail = '你最喜欢哪部电影？', '你最喜欢哪首歌？', '你喜欢喝什么？'
+            send('换你问我吧。', first + second + tail)
+            assert w.more_button.text() == '下一个问题'
+            with patch('app.ai_assistant._open_chat', side_effect=AssertionError('already received')):
+                if advance == 'button':
+                    w.more_button.click()
+                elif advance == 'text':
+                    w.message.setPlainText('下一问')
+                    w.send_button.click()
+                else:
+                    w.reveal_button.click()
+            request = send('《第一站》。', '这名字真好听。')
+            assert set(w.history[1]) == {'role', 'content'}
+            assert '_question_position' not in str(request)
+            if advance == 'all':
+                assert not w.transcript.question_position and not db.records()
+                continue
+            assert request[-2] == {'role': 'assistant', 'content': first + second}
+            assert tail not in str(request)
+            row, = db.records()
+            assert row.text == '我喜欢听《第一站》' and row.state == 'pending'
+            assert row.evidence == '《第一站》。'
+            assert '曲风' in send('那你呢？')[-1]['content']
+            assert db.records() == [row]
+            db.clear('memories')
         w.new_conversation()
         statement = '我喜欢你聊音乐时不主动报词曲作者'
         send(statement)

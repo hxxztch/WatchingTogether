@@ -73,7 +73,9 @@ _SONG_EVOLUTION = re.compile(
     r'(?:变成|成了|变为|写成|改成|唱成|演变)|(?:手镯|分别后).{0,16}(?:变成|成了|变为|唱成|演变)')
 _SONG_STORY_DETAILS = re.compile(
     r'彩[叶葉]|[辉輝]夜(?!姬)|手镯|分别后|故事|剧情|设定|原作|小说|变奏|创作过程|经历|来历|怎么写|'
-    r'由来|八千年|重逢|台下|当时|写给|送给|唱给|闭环|出道[时前后]|感受|心情')
+    r'由来|八千年|重逢|台下|当时|写给|送给|唱给|闭环|出道[时前后]|感受|心情|对你|在你心里')
+_CREDIT_DETAIL = re.compile(
+    r'词曲|署名|作词|作曲|谁(?:写|创作|唱)|编曲|演唱者|(?:现实[中里]?的?|实际|真正的?|原)作者')
 _WORK_TITLE = re.compile(r'《([^《》\r\n]{1,64})》')
 _WRONG_SONG = re.compile(
     r'(?:不是问|不问|不聊|别提|不是说)(?:这首歌?)?《(?:remember|リメンバー)》(?=[，,。；;])'
@@ -100,6 +102,11 @@ def _song_subject(text):
 def _song_role(scope):
     plain = QUOTED_SPEECH.sub('', without_titles(scope)).strip()
     return bool(_WRITING_ROLE.search(plain) or _ROLE_FOLLOWUP.fullmatch(plain))
+
+
+def _song_credit(scope):
+    """Only apply after a request for production data, with a known song as subject."""
+    return _song_role(scope) or bool(_CREDIT_DETAIL.search(QUOTED_SPEECH.sub('', without_titles(scope))))
 
 
 def _production_requested(question):
@@ -397,7 +404,8 @@ def missing_story_subject(question):
     q = question.strip().casefold()
     if '《' in q or _changed_subject(q) or _topic_ids(q):
         return False
-    if song_followup(q) in ('lyrics', 'melody', 'writing', 'recipient', 'heard', 'sender', 'duration'):
+    if song_followup(q) in ('lyrics', 'melody', 'writing', 'recipient', 'heard', 'sender', 'duration',
+                            'meaning', 'creator', 'motive'):
         return True
     reference = re.match(r'^(?:那|所以|然后|后来|可是|但是)?[，, ]*(?:[她他它]|[那这]首歌|[这那]件事|你们俩)', q)
     if not reference:
@@ -472,13 +480,14 @@ def _advance_topic(q, previous, last_question=''):
                 or ('现实' in scope and re.search(r'谁(?:写|谱|填|作|编|创作)', scope))):
             return {'remember', 'remember_story'}
         step = song_followup(scope)
+        if step == 'meaning':
+            return {'remember', 'remember_memory'}
         if step == 'next' and any(w in scope for w in ('后来', '然后')):
             # The next event may be the performance, after the years of variations.
             return {'remember', 'remember_story', 'remember_memory'}
         if step or _SONG_FOLLOWUP.fullmatch(scope) or _SONG_DETAIL.match(scope):
             return {'remember', 'remember_story'}
-    if (not explicit and 'remember' in previous and _production_requested(scope)
-            and any(w in scope for w in ('词曲', '署名', '作词', '作曲', '谁写', '谁唱', '编曲', '演唱者'))):
+    if not explicit and 'remember' in previous and _production_requested(scope) and _song_credit(scope):
         return {'remember', 'remember_memory'}
     if _STOPPED_SONG.search(q) or any(w in q for w in SONG_REFERENCES + SONG_PAUSE):
         return explicit | (previous & {'remember', 'remember_memory'})
@@ -641,9 +650,10 @@ def select_knowledge_entries(prefs, *, question='', context='', recent_replies='
         selected.add('remember_story')
     if 'remember' in selected and not production:
         scope = reference_scope(q)
-        if song_followup(scope) == 'thinking':
+        step = song_followup(scope)
+        if step in ('thinking', 'meaning'):
             selected.add('remember_memory')
-        if (song_followup(scope) in ('writing', 'finish', 'thinking')
+        if (step in ('writing', 'finish', 'thinking', 'creator', 'motive')
                 or _song_role(scope) or _STORY_WRITING.search(without_titles(scope))
                 or _SONG_EVOLUTION.search(without_titles(scope))):
             selected.add('remember_story')
@@ -657,7 +667,7 @@ def select_knowledge_entries(prefs, *, question='', context='', recent_replies='
         if 'remember' in selected:
             selected.add('production_remember')
             scope = reference_scope(q)
-            if _song_role(scope) and not _SONG_STORY_DETAILS.search(without_titles(scope)):
+            if _song_credit(scope) and not _SONG_STORY_DETAILS.search(without_titles(scope)):
                 # An explicit, narrow credit request does not need the fictional
                 # creation process, performance or reunion. The next turn can.
                 selected.difference_update(('remember', 'remember_memory', 'remember_story', 'remember_backstage'))

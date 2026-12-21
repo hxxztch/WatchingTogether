@@ -6,7 +6,7 @@ from app.ai_knowledge import wants_sources
 from app.ai_persona import reply_correction, rephrase_only, restatement_request, split_voice_feedback
 from app.ai_turn import (PAIRS as _PAIRS, QUOTED_SPEECH, active_request, length_request,
                          requests_verbatim, without_titles)
-from app.ai_voice import story_handoff
+from app.ai_voice import requests_question_list, separate_turn_habit, story_handoff
 
 
 AUTO_DELIVERY_LIMIT = 120
@@ -47,6 +47,9 @@ _STOP = re.compile(r'^(?:八千代[，,、 ]*)?(?:请|麻烦你)?(?:先)?'
                    r'(?:里|就好|就行|吧|啦|了)*[。！!，,、\s]*')
 _CONTINUE = re.compile(r'(?:八千代[，,、 ]*)?(?:你|请你|请)?(?:接着[说讲]|往下[说讲]|继续[说讲]?)'
                        r'[吧呀啊啦。！!…~～\s]*')
+_NEXT_QUESTION = re.compile(
+    r'(?:八千代[，,、 ]*)?(?:请你|请|你)?(?:继续问|接着问|再问(?:我)?一?个(?:问题)?|下一个问题|下一问)'
+    r'[吧啊呀啦。！!~～\s]*')
 _REMAINDER = r'(?:剩下的|余下的|后面的?|下文|后半段)(?:话|内容|回复)?'
 _FINISH = re.compile(
     r'(?:八千代[，,、 ]*)?(?:麻烦你?|请你?|你)?(?:直接|先)?(?:'
@@ -234,6 +237,49 @@ def multipart_question(question):
     return bool(_MULTIPLE.search(plain))
 
 
+_DIRECT_QUESTION = re.compile(r'你|吗|哪|什么|怎么|谁|几[次个点岁年天部首]|为什么|多久|多少|有没有|是不是|要不要|想不想|会不会')
+_CONTINUED_QUESTION = re.compile(r'^(?:还是|或(?:者)?是?|要不|换句话说|比如|也就是|我是说|更准确地说)')
+_REACTION_ONLY = re.compile(r'^(?:诶|咦|嗯|欸|啊|哈+|真的吗?|真的假的|是吗|我吗|你呢|你知道吗|你猜|怎么说呢|怎么说好呢)$')
+
+
+def question_groups(answer, question):
+    """Pause only between successive questions, never inside a quote or an answer to herself."""
+    if answer.count('？') + answer.count('?') < 2:
+        return ()
+    _, request = separate_turn_habit(active_request(question))
+    if requests_question_list(request) or multipart_question(request):
+        return ()
+    cuts, at, asking = [0], 0, False
+    for part in _sentences(answer, minimum=1):
+        text = part.strip()
+        if not text.endswith(('？', '?')):
+            asking = False
+        else:
+            plain = QUOTED_SPEECH.sub('', without_titles(text)).strip(' ？?！!~～…')
+            if not _CONTINUED_QUESTION.match(plain):
+                direct = bool(_DIRECT_QUESTION.search(plain) and not _REACTION_ONLY.fullmatch(plain))
+                if asking and direct:
+                    cuts.append(at)
+                asking = direct
+        at += len(part)
+    if len(cuts) == 1:
+        return ()
+    cuts.append(len(answer))
+    return tuple(answer[i:j] for i, j in zip(cuts, cuts[1:]))
+
+
+def question_waiting(shown, upcoming):
+    if not shown.rstrip().endswith(('？', '?')):
+        return False
+    groups = question_groups(shown + upcoming, '')
+    return bool(groups and groups[-1] == upcoming)
+
+
+def next_question(message, shown, upcoming):
+    """Only reuse an existing, adjacent question. A reply with an answer starts a real turn."""
+    return bool(_NEXT_QUESTION.fullmatch(message.strip()) and question_waiting(shown, upcoming))
+
+
 def reply_batches(answer, question='', *, one_sentence=False, retry=False, more_room=False):
     """Pause between short groups if an ordinary reply becomes a monologue."""
     if _whole_reply(answer, question):
@@ -242,6 +288,9 @@ def reply_batches(answer, question='', *, one_sentence=False, retry=False, more_
         # Keep every original character. A new turn can discard the unseen tail.
         return [[part] for part in _sentences(answer, minimum=1)]
     more_room = more_room or multipart_question(question)
+    groups = question_groups(answer, question)
+    if groups:
+        return [batch for group in groups for batch in _ordinary_batches(group, question, more_room)]
     # Let the listener react to her story before an unsolicited question or
     # an offer to continue. Keep both in full, including the original separator.
     if len(answer) > 12:

@@ -20,7 +20,7 @@ from app.ai_story import story_moments
 from app.ai_taste import (NAMED_SONG as _SONG, PERSONAL_TASTE, REMEMBER_KEYS, TASTE as _TASTE, asks_for_work_name,
                           asks_instead_of_tells, confirms_previous,
                           corrected_taste, direct_question, disputed_taste, focus_object, her_food_question, reconsidered, reported_taste,
-                          paired_tastes, preference_works, separate_requests, taste_lookup)
+                          paired_tastes, preference_works, separate_requests, taste_lookup, ungrounded_question, work_invitation)
 from app.ai_turn import (DELIVERY_TURN, LIKES_DELIVERY, PRAISE_SUPPORT, active_request, before_example, denied_inference,
                          NICKNAME as _NICKNAME, STOP_NICKNAME as _STOP_NAME,
                          described_delivery, describes_someone_remembering,
@@ -237,6 +237,8 @@ _FAVOR = re.compile(LIKES_DELIVERY.pattern + r'|'
 _PRAISED = {
     'brief': ('一次只说一句', '一次一句', '一句一句来', '不啰嗦', '说话简短'),
     'no_questions': ('没问回来', '没反问', '没有反问', '不反问', '不追问', '没再追问', '没有追问', '不会每句都反问'),
+    'one_question': ('一次只问一个问题', '一次只问我一个问题', '每次只问一个问题', '每次只问我一个问题',
+                     '一个问题一个问题地问', '没有一口气问好几个问题'),
     'no_assumptions': ('不替我下结论', '没替我下结论', '不急着替我下结论', '没急着替我下结论',
                        '不猜我的心思', '不揣测我的心思', '没替我脑补', '不猜别人的心思',
                        '别猜别人的心思', '不揣测别人的心思', '不替别人下结论'),
@@ -436,6 +438,22 @@ def adjacent_preference(item, message, previous, answer, records, key=''):
     return proposal if proposal.reference else item
 
 
+def answer_suggestion(taste, message, previous, records, key=''):
+    """An adjacent, open question can frame the answer. Never save the assistant's words."""
+    if (not taste.evidence or not message.strip().startswith(taste.evidence)
+            or not eligible(message, key) or not eligible(previous, key)
+            or not safe_personal(taste.preference, key)
+            or active_request(previous) != previous or disowned(previous)
+            or any(w in previous for w in ('假装', '假如', '扮演', '演一下', '测试', '练习', '举例', '翻译', '台词'))):
+        return None
+    item = personal_record('preference', taste.preference, pending=True, origin='answer')
+    # A fragment must not reverse a correction, restore a retired preference
+    # or add a second version of a decision already waiting for the user.
+    if not item.key.startswith('taste/') or any(r.subject == item.subject for r in records):
+        return None
+    return replace(item, evidence=taste.evidence)
+
+
 def _note_phrases(value):
     return {part for part, _ in clauses(separate_requests(value)) if part}
 
@@ -571,7 +589,7 @@ def proposals_for(message, key='', *, records=()):
     if not eligible(message, key):
         return []
     text = active_request(message).strip()
-    if disowned(text):
+    if disowned(text) or work_invitation(text):
         return []
     usual, _ = separate_turn_habit(text)
     if usual:
@@ -693,6 +711,8 @@ def proposals_for(message, key='', *, records=()):
 
 def sharing_tastes(message, proposals):
     """A plain statement of taste does not ask for a list of similar old preferences."""
+    if any(r.origin == 'answer' for r in proposals):
+        return True
     updates = {r.text for r in proposals if r.kind == 'preference' and r.key.startswith('taste/')}
     if not updates:
         return False
@@ -797,6 +817,18 @@ def _aspect(text):
     return {'结尾': '结局', '结尾部分': '结局', '结局部分': '结局'}.get(tail, tail)
 
 
+def _invited_work(row, invitation, scopes):
+    """A single confirmed title, with the requested relationship to the user."""
+    if row.kind != invitation.kind:
+        return False
+    if row.kind == 'preference':
+        return (len(preference_works(row.text, row.key)) == 1 and _dislikes(row) is False
+                and not _aspect(row.text) and bool(scopes.intersection(_topics(row.text))))
+    return (len(titles(row.text)) == 1 and activities(row.text) == {invitation.activity}
+            and not (clip_kind(row.text) or negated_claim(row.text) or other_company(row.text)
+                     or reported_event(row.text)))
+
+
 def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exclude=(), key='', selected=None):
     """Return a few relevant, approved data points. No prompts or notebook metadata."""
     follow = choice_followup(question, previous)
@@ -806,7 +838,10 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
             or outside_experience(question, previous)
             or any(w in question for w in _NO_RECALL)):
         return []
-    subject = follow or memory_subject(question, previous)
+    invitation = work_invitation(question)
+    if not invitation and ungrounded_question(question):
+        return []
+    subject = invitation.lookup if invitation else follow or memory_subject(question, previous)
     if not subject:
         return []
     if previous and (_her_own_answer(subject) or not eligible(subject, key) or other_company(subject)
@@ -878,6 +913,8 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
     for r in usable_records(records):
         if (r.book != 'memories' or not r.enabled
                 or r.key in exclude or r.subject in exclude or not safe_personal(r.text, key)):
+            continue
+        if invitation and not _invited_work(r, invitation, scopes):
             continue
         if r.kind == 'event' and r.origin == 'chat' and (
                 other_company(r.text) or reported_event(r.text) or (negated_claim(r.text) and not explicit_partial(r.text))):
@@ -978,6 +1015,8 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
         if score:
             ranked.append((score, r))
     ranked.sort(key=lambda pair: (pair[0], pair[1].first_recorded), reverse=True)
+    if invitation:
+        ranked = ranked[:1]
     if progress_question(subject) and actions in ({'watch'}, {'listen'}) and len(works) <= 1:
         # The words “上次” and “一起” should not let an older progress report
         # outrank a newer one. An edit preserves the original recording date.

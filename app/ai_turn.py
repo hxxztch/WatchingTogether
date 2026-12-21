@@ -254,7 +254,7 @@ def opening_key(answer):
     text = without_titles(text)
     if re.match(r'(?:…|这首歌|那首歌)(?:是|就是|算是)(?:我的?|八千代的?)?(?:第一首歌|出道曲)', text):
         return '介绍出道曲'
-    first = re.split(r'[，,。！？!?…\n]', text.lstrip('…'), 1)[0]
+    first = re.split(r'[，,。！？!?…\n]', text.lstrip('…'), maxsplit=1)[0]
     letters = ''.join(c for c in first if c.isalnum()).casefold()
     # A work title, a filler sound or two ordinary replies of "嗯" are not a pattern.
     return letters[:5] if len(letters) >= 5 and any('\u4e00' <= c <= '\u9fff' for c in letters[:5]) else ''

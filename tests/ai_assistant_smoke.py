@@ -335,6 +335,53 @@ def main():
         assert not dialog.more_button.isVisible()
         dialog.new_conversation()
 
+    def check_question_pause(dialog):
+        first, second, last = '你上次去电影院是什么时候？', '看的是哪部？', '后来又看过吗？'
+
+        def send(text):
+            dialog.message.setPlainText(text)
+            dialog.send_button.click()
+            wait_for_reply(dialog)
+
+        for action in ('advance', 'answer', 'search', 'change'):
+            dialog.new_conversation()
+            with patch('app.ui.ai_assistant.complete', return_value=first + second + last) as api:
+                send('这次你来采访我吧。')
+                assert dialog.history[-1]['content'] == first and dialog.more_button.isVisible()
+                assert dialog.more_button.text() == '下一个问题' and not dialog.transcript.question_position
+                assert not dialog.reply_timer.isActive() and not dialog.pending_parts
+                assert second not in dialog.transcript.toPlainText() and last not in str(dialog.history)
+                if action == 'advance':
+                    send('再问一个吧。')
+                    assert dialog.history[-1]['content'] == first + second
+                    assert dialog.transcript.question_position == (1, len(first))
+                    assert not dialog.reply_timer.isActive() and not dialog.message.toPlainText()
+                    send('下一个问题')
+                    assert len(dialog.history) == 2 and dialog.history[-1]['content'] == first + second + last
+                    assert dialog.transcript.question_position == (1, len(first + second))
+                    assert not dialog.more_button.isVisible()
+                elif action == 'search':
+                    dialog.search_once.setChecked(True)
+                    result = SearchReply('联网回答。', (Source(1, '资料', 'https://example.test/search'),))
+                    with patch('app.ui.ai_assistant.search', return_value=result) as search:
+                        send('继续问')
+                        search.assert_called_once()
+                        assert dialog.history[-1]['web_search']
+                else:
+                    reply = '是上周末。' if action == 'answer' else '再问一个关于音乐的问题吧。'
+                    with patch('app.ui.ai_assistant.complete', return_value='嗯。') as new:
+                        send(reply)
+                        new.assert_called_once()
+                        history = new.call_args.args[0]
+                        assert history[1]['content'] == first and history[2]['content'] == reply
+                        assert second not in str(history) and last not in str(history)
+                if action != 'advance':
+                    assert second not in str(dialog.history) + dialog.transcript.toPlainText()
+                    assert last not in str(dialog.history) + dialog.transcript.toPlainText()
+                assert not dialog.later_batches and not dialog.long_reply
+                api.assert_called_once()
+        dialog.new_conversation()
+
     def check_long_reply(dialog):
         opening = '猫一进来就坐在门口不肯走，店主只好拿了张小凳子给它。'
         second = '旁边明明还空着好几把椅子，它蹲着的偏偏是唯一的出口。'
@@ -1013,6 +1060,7 @@ def main():
         check_reply_delivery(dialog)
         check_copy_while_speaking(dialog)
         check_story_pause(dialog)
+        check_question_pause(dialog)
         check_long_reply(dialog)
         check_cancel_request(dialog)
         check_close_after_stop()

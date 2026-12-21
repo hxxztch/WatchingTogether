@@ -21,7 +21,7 @@ from app.ai_perspective import conversation_perspective
 from app.ai_private import FIELDS as PRIVATE_FIELDS, private_changes, read_profile
 from app.ai_reply import spoken_text
 from app.ai_story import STORY_SCENES
-from app.ai_taste import paired_tastes
+from app.ai_taste import paired_tastes, returning_taste, short_taste_answer, ungrounded_question, work_invitation
 from app.ai_turn import (active_request, correction_subject, length_request, mistaken_listener,
                          repeated_opening, requests_verbatim)
 from app.ai_voice import current_habits, describe_turn, keep_style, separate_turn_habit, vague_manner
@@ -33,8 +33,8 @@ from app.ai_persona import (INFERENCE_CORRECTION, LISTENER_CORRECTION, LISTENER_
                             correction_at, everyday_outlook,
                             experience_correction, implied_critique, listener_guidance,
                             persona_prompt, recording_subject, reply_correction, rephrase_only, restatement_request,
-                            search_followup, song_impression,
-                            STYLE_OPTIONS, TURN_REMINDER, turn_guidance)
+                            search_followup, song_impression, taste_answer_guidance,
+                            STYLE_OPTIONS, TURN_REMINDER, turn_guidance, work_question_guidance)
 from app.ai_knowledge import (CHAT_BASE_IDS, food_preference, knowledge_text, load_knowledge, select_knowledge_entries,
                               song_opening, story_focus, wants_sources)
 
@@ -223,6 +223,29 @@ def _neighbours(history, recent, prefs, growth, retry):
     return tuple(reversed(linked))
 
 
+def _taste_in_chat(history, neighbours, replies, question, position):
+    """Only complete turns in the ordinary chat can supply the type of a short answer."""
+    if not neighbours or not replies or replies[-1] != history[-2]['content']:
+        return None
+
+    def asked(turns_back=0):
+        reply = replies[-1 - turns_back]
+        if position:
+            number, offset = position
+            if (number == len(history) // 2 - turns_back and 0 < offset < len(reply)
+                    and reply[:offset].rstrip().endswith(('？', '?'))):
+                return reply[offset:]
+        return reply
+
+    answer = short_taste_answer(asked(), question)
+    if answer or len(neighbours) < 2 or len(replies) < 2:
+        return answer
+    # “那你呢” may follow a reaction. The original answer must still be the
+    # immediately preceding user message, not a rewritten or skipped turn.
+    if history[-3]['content'] == neighbours[-1] and history[-4]['content'] == replies[-2]:
+        return returning_taste(asked(1), neighbours[-1], replies[-1], question)
+
+
 def messages_for(history, prefs):
     return _prepare_turn(history, prefs)
 
@@ -331,9 +354,15 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     neighbours = _neighbours(history, recent_chat, prefs, growth, retry)
     scene = None
     voice = set()
+    taste = None
+    if (not (direct_quote or sourced or after_search or retry or correction or adjusting or usual or redirected)
+            and safe_to_keep(question, growth.key)):
+        # Her question identifies only the kind of answer and its speaking style.
+        # Never turn it into a keyword to fetch personal notes or author material.
+        taste = _taste_in_chat(history, neighbours, replies, question, prefs.get('_question_position'))
     if not (direct_quote or sourced):
         scene = conversation_perspective(load_knowledge(), lookup, neighbours)
-        enabled = growth.voice(history, request, recent_chat, subject=lookup, story_context=context, scene=scene)
+        enabled = growth.voice(history, request, recent_chat, subject=lookup, story_context=context, scene=scene, taste=taste)
         voice = current_habits(enabled, lookup, recent_chat, scopes=growth.scopes)
     growth.one_sentence = 'brief' in voice
     growth.more_room = False
@@ -343,7 +372,8 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     style_only = (not (direct_quote or sourced or correction or after_search)
                   and (adjusting or keep or vague_manner(question) or habit_note(question)))
     special_request = direct_quote or sourced or (correction and not retry)
-    listening = '' if special_request or style_only else listener_guidance(lookup, recent_chat)
+    listening = '' if special_request or style_only else (
+        taste_answer_guidance(taste) if taste else listener_guidance(lookup, recent_chat))
     event_reply = '' if direct_quote or sourced else experience_correction(question)
     if event_reply:
         listening = event_reply
@@ -402,7 +432,9 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     key = prefs.get('api_key', '').strip()
     name = private_field('user_name', prefs.get('user_name', '')[:80], key=key, skipped=skipped)
     preference = private_field('persona', prefs.get('persona', '')[:4000], key=key, skipped=skipped)
-    memory = memory_for_chat(prefs.get('memory', ''), '' if style_only else lookup, () if style_only else recent_chat,
+    invitation = work_invitation(lookup) if listening else None
+    general_only = style_only or (not invitation and ungrounded_question(lookup))
+    memory = memory_for_chat(prefs.get('memory', ''), '' if general_only else lookup, () if general_only else recent_chat,
                              key=key, skipped=skipped)
     refs.skipped_private = tuple(skipped)
     personal = {
@@ -416,7 +448,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     persona_only = bool(listening or impression or taste_check or 'present' in voice)
     edition_notes, remembered = [], []
     if not (direct_quote or sourced or recording or after_search) and (not style_only or keep):
-        growth.link_previous_turn(history)
+        growth.link_previous_turn(history, taste=taste)
     if not (direct_quote or sourced or recording or after_search or style_only):
         available = preview.notes if preview else None
         if references_only:
@@ -429,6 +461,8 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                                      knowledge_terms=knowledge_terms)
     if remembered:
         personal['与此刻有关的成长记录'] = remembered
+    if invitation:
+        listening = work_question_guidance(invitation, remembered)
     single = preview.selection if isinstance(preview, NoteTrial) else None
     if (not omit and not references_only and (prefs.get('author_notes') or single is not None) and question
             and not (direct_quote or sourced or recording or after_search or recalling or style_only)):

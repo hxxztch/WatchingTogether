@@ -1,12 +1,150 @@
 """Recognise a personal taste without swallowing an adjacent request."""
+from dataclasses import dataclass, replace
 import re
 
 from app.ai_experiences import prose
-from app.ai_turn import titles
+from app.ai_turn import titles, without_titles
 
 
 REMEMBER_NAMES = frozenset(('remember', 'リメンバー'))
 REMEMBER_KEYS = frozenset('taste/' + name for name in REMEMBER_NAMES)
+
+
+# An open question can identify a category. Its actual wording, choices or
+# examples must never supply the object of the user's preference.
+_QUESTION_LEAD = re.compile(r'^(?:好[呀啊吧哇]?|行[呀啊吧]?|嗯嗯?|那我(?:就)?先(?:来|问)|换我啦)[，,。！!~～\s]+')
+_TASTE_QUESTION = re.compile(
+    r'(?:那|所以|对了)?[，, ]*(?:你)?(?:平时|平常|一般|一直)?(?:最)?(?:喜欢|爱)'
+    r'(?:的|的是)?(?:(?:看(?:的|的是)?)?(?P<watch>哪一?部(?:电影|片子)|(?:什么|哪种|哪类|啥)(?:类型的?)?(?:电影|片子)|'
+    r'(?:那?一?部)?电影(?:是(?:什么|哪一?部)|叫什么(?:名字)?))|'
+    r'(?:听(?:的|的是)?)?(?P<listen>哪一?首(?:歌曲?|音乐)|(?:些什么|什么|哪种|哪类|啥)(?:类型的?)?(?:音乐|歌曲?)|'
+    r'(?:那?一?首)?歌曲?(?:是(?:什么|哪一?首)|叫什么(?:名字)?)|(?<=听)(?:什么|啥))|'
+    r'(?:玩(?:的|的是)?)?(?P<play>哪一?款游戏|(?:什么|哪种|哪类|啥)(?:类型的?)?游戏|'
+    r'(?:那?一?款)?游戏(?:是(?:什么|哪一?款)|叫什么(?:名字)?))|'
+    r'(?P<eat>吃(?:什么|啥)|吃?(?:什么|哪种|啥)(?:食物|甜品|甜点|点心|美食)|(?:吃的)?(?:食物|甜品|甜点|点心|美食)是什么)|'
+    r'(?P<drink>喝(?:什么|啥)|喝?(?:什么|哪种|啥)(?:饮料|饮品)|(?:喝的)?(?:饮料|饮品)是什么))'
+    r'[呢呀啊哇嘛？? ]*')
+_TASTE_VERB = {'watch': ('看', 'film'), 'listen': ('听', 'music'), 'play': ('玩', 'game'),
+               'eat': ('吃', 'food'), 'drink': ('喝', 'food')}
+_ASK_SAME_TASTE = r'(?:那|换)?(?:你|八千代)(?:自己|最喜欢的?)?呢[？?。！!呀啊~～ ]*'
+_BACK_TO_YOU = re.compile(r'[，,。！! ]+' + _ASK_SAME_TASTE + '$')
+_SONG_DETAIL = re.compile(
+    r'(?P<song>《[^《》\r\n]{1,40}》|remember|リメンバー)[，,。 ]+'
+    r'(?:我)?(?:尤其|特别|很|最|挺|真|就|真的|尤其是|我最){0,2}(?:喜欢|爱听|爱)'
+    r'(?:它的|那段|那个|那句|里面的|开头的|最后的|的){0,2}(?:副歌|前奏|间奏|尾奏|转音|高音|结尾|和声|歌词|旋律|那句)', re.I)
+_SHORT_ANSWER = {
+    'watch': re.compile(r'(?:喜剧|爱情|悬疑|科幻|动画|推理|动作|恐怖|惊悚|奇幻|冒险|剧情|纪录|文艺|战争|历史)(?:片|电影)?'),
+    'listen': re.compile(r'民谣|摇滚乐?|爵士乐?|古典(?:音乐|乐)|轻音乐|流行(?:音乐|乐|歌曲?)|纯音乐|钢琴曲|电子乐|说唱|蓝调|交响乐'),
+    'play': re.compile(r'(?:解谜|益智|策略|角色扮演|模拟经营|动作|冒险|竞速|休闲|合作|独立)游戏'),
+    'eat': re.compile(r'(?:原味|蓝莓|草莓|枫糖|蜂蜜|巧克力|奶油|抹茶|香草|芒果)?'
+                      r'(?:松饼|蛋糕|布丁|饼干|面包|冰淇淋)|寿司|披萨|拉面|火锅|饺子|炸鸡|巧克力|咖喱饭'),
+    'drink': re.compile(r'(?:冰|热|无糖|少糖)?(?:咖啡|拿铁|美式|奶茶|红茶|绿茶|乌龙茶|白茶|花茶|可乐|汽水|'
+                        r'柠檬水|气泡水|果汁|牛奶|豆浆|可可|白开水|水)'),
+}
+
+
+@dataclass(frozen=True)
+class TasteAnswer:
+    verb: str
+    scope: str
+    value: str
+    evidence: str
+    back: bool
+    detail: bool = False
+
+    @property
+    def preference(self):
+        return '我喜欢' + self.verb + self.value
+
+
+def short_taste_answer(question, answer):
+    """Only suggest a mild preference. No ranking, negative inference or yes/no completion."""
+    if len(question) > 72 or len(answer) > 64:
+        return None
+    ask = _TASTE_QUESTION.fullmatch(_QUESTION_LEAD.sub('', question.strip()))
+    if not ask:
+        return None
+    evidence = _BACK_TO_YOU.sub('', answer.strip())
+    back = evidence != answer.strip()
+    value = evidence.rstrip('。！!~～').strip()
+    category = ask.lastgroup
+    verb, scope = _TASTE_VERB[category]
+    # A complete statement goes through normal learning. A more specific
+    # compliment must not be flattened into a preference for the whole work.
+    detail = _SONG_DETAIL.fullmatch(value) if category == 'listen' else None
+    if detail:
+        value, evidence = detail['song'], ''
+    else:
+        stated = re.fullmatch(r'我(?:很|最|特别|挺)?喜欢' + verb + r'?(.+)', value)
+        if stated:
+            value, evidence = stated[1], ''
+    if category in ('watch', 'listen', 'play') and re.fullmatch(r'《[^《》\r\n]{1,56}》', value):
+        if ('类型' in question or any(w in question for w in ('哪类', '哪种'))
+                or not any(c.isalnum() for c in value)
+                or category != 'listen' and value[1:-1].casefold() in REMEMBER_NAMES):
+            return None
+    elif category == 'listen' and value.casefold() in REMEMBER_NAMES:
+        value = '《' + value + '》'
+    elif (not _SHORT_ANSWER[category].fullmatch(value)
+          or category in ('watch', 'listen', 'play') and re.search(r'部|首|款|叫什么', ask[category])):
+        return None
+    return TasteAnswer(verb, scope, value, evidence, back, bool(detail))
+
+
+def returning_taste(question, answer, reaction, current):
+    """Carry the open question across a single reaction. A follow-up is never new evidence."""
+    if (not re.fullmatch(_ASK_SAME_TASTE, current.strip()) or not reaction.strip() or len(reaction) > 96
+            or re.search(r'问你|换个话题|说起来|对了[，,]|[？?]|(?:吗|么|你呢|谁呢|哪.{0,8}呢|怎么.{0,6}呢)[。！! ]*$',
+                         without_titles(reaction))):
+        return None
+    prior = short_taste_answer(question, answer)
+    if not prior or prior.back or titles(reaction) - titles(answer):
+        return None
+    return replace(prior, back=True, evidence='')
+
+
+_WORK_KINDS = {'电影': ('watch', '部'), '影片': ('watch', '部'), '片子': ('watch', '部'),
+               '歌': ('listen', '首'), '歌曲': ('listen', '首'), '游戏': ('play', '款')}
+_WORK_SOURCE = (r'(?:(?P<like>我(?:平时|最|以前|一直)?(?:喜欢|爱)(?P<taste>[看听玩])?)|'
+                r'(?:我们俩?|咱们|咱俩|我俩|我和你|你和我)(?:之前|以前|上次)?(?:一起)?(?P<shared>[看听玩])(?:过|了)?)'
+                r'的(?P<noun>电影|影片|片子|歌曲?|游戏)')
+_ASK_ABOUT_WORK = re.compile(
+    r'(?:从|根据|围绕|就|拿|按|关于)' + _WORK_SOURCE +
+    r'(?:里|中|里面)?[，, ]*(?:挑|选)?(?:一(?P<unit>部|首|款))?[，, ]*(?:来|再|随便)?'
+    r'问我(?:一?个)?(?:问题)?')
+_ASK_ABOUT_WORK_FIRST = re.compile(r'问我(?:一?个)?关于' + _WORK_SOURCE + r'的问题')
+
+
+@dataclass(frozen=True)
+class WorkInvitation:
+    kind: str
+    activity: str
+    lookup: str
+
+
+def work_invitation(message):
+    """Derive a narrow lookup from an explicit invitation, never from her answer."""
+    if len(message) > 80:
+        return None
+    text = re.sub(r'^(?:八千代[，, ]*)?(?:这次|换你|请你?|你|可以|来){0,3}', '', message.strip())
+    text = text.rstrip('吧呀啊吗呢嘛。！？?!～~ ')
+    match = _ASK_ABOUT_WORK.fullmatch(text) or _ASK_ABOUT_WORK_FIRST.fullmatch(text)
+    if not match:
+        return None
+    activity, unit = _WORK_KINDS[match['noun']]
+    verb = _TASTE_VERB[activity][0]
+    if (match['taste'] or match['shared'] or verb) != verb or (match.groupdict().get('unit') or unit) != unit:
+        return None
+    if match['like']:
+        return WorkInvitation('preference', activity, '我喜欢' + verb + '哪' + unit + match['noun'] + '？')
+    return WorkInvitation('event', activity, '我们一起' + verb + '过什么' + match['noun'] + '？')
+
+
+def ungrounded_question(message):
+    """Don't turn a declined or unclear interview into a general taste lookup."""
+    plain = without_titles(message)
+    return bool(re.search(r'(?<!反)(?<!追)问我(?:一?个)?(?:关于|(?:最|平时)?喜欢|什么|哪|问题)|'
+                          r'(?:从|按|根据|围绕|关于)(?:我|咱).{1,32}问我', plain))
 
 
 def preference_works(text, key=''):

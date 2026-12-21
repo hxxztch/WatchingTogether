@@ -17,6 +17,19 @@ BASE = {'version': 4, 'habits': ['natural', 'own_opinion']}
 
 
 class ReadingTests(unittest.TestCase):
+    def test_only_unrequested_extra_questions_point_to_the_pacing_control(self):
+        question = '换你问我吧。'
+        once = describe_voice(question, '最爱听哪首歌？')
+        twice = describe_voice(question, '最爱听哪首歌？你会唱吗？')
+        self.assertIn('应邀提问', once.description())
+        self.assertNotIn('question', once.features)
+        self.assertNotIn('no_questions', contrast_habits(once, describe_voice(question, '好呀。')))
+        self.assertIn('接连问了几件事', twice.description())
+        self.assertIn('one_question', contrast_habits(once, twice))
+        self.assertNotIn('no_questions', contrast_habits(once, twice))
+        several = describe_voice('平时只说一句，但这次问我两个问题。', '最爱听哪首歌？你会唱吗？')
+        self.assertEqual(several.features, ('invited',))
+
     def test_swap_sides_gives_the_same_controls_neither_scores_nor_directions(self):
         left = describe_voice(SONG, '谢谢你喜欢呀。你想听哪一段？')
         right = describe_voice(SONG, '我倒是记得那时候的声音。')

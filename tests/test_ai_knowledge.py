@@ -294,7 +294,8 @@ class CharacterKnowledgeTests(unittest.TestCase):
         for prior in ([], switched):
             self.assertNotIn(credits, request('那现实里是谁作的曲？', prior))
         self.assertIn(credits, request('《Remember》现实里是谁作的曲？', switched))
-        for q in ('现实中《Remember》是谁谱的曲？', '那词曲呢？', '作词人呢？'):
+        for q in ('现实中《Remember》是谁谱的曲？', '那词曲呢？', '作词人呢？', '现实中的作者是谁？',
+                  '这首歌在现实中是谁写的？', '现实中作词作曲？', '现实中是谁创作的？'):
             selected = {e['id'] for e in select_knowledge_entries({}, question=q, context=opening)}
             self.assertEqual(selected - CHAT_BASE_IDS, {'production_remember'})
         mixed = '《Remember》现实中谁作曲，故事里又是谁写给你的？'
@@ -304,6 +305,37 @@ class CharacterKnowledgeTests(unittest.TestCase):
         story_only = request('那你给她填过词吗？', follow)
         self.assertNotIn(credits, story_only)
         self.assertIn(library['remember_story']['chat_text'], story_only)
+
+    def test_a_favorite_song_can_lead_to_feelings_authorship_or_motivation(self):
+        history = [dict(role='user', content='你来问吧。'), dict(role='assistant', content='你喜欢哪首歌？'),
+                   dict(role='user', content='《Remember》。'), dict(role='assistant', content='嘿，居然选了我的歌。')]
+
+        def follow(text, prior=history):
+            return messages_for([*prior, dict(role='user', content=text)], dict(learning_mode='off'))
+
+        for q in ('它对你意味着什么？', '对你来说，它有什么意义？', '《Remember》在你心里是什么样的歌？'):
+            with self.subTest(q=q):
+                packet = follow(q)
+                self.assertIn('演唱Remember时的寻找与重逢', packet[0]['content'])
+                self.assertNotIn('与父亲共同创作到一半', packet[0]['content'])
+                self.assertIn('对你自己的意义', packet[-1]['content'])
+                self.assertNotIn('yuigot', str(packet))
+        for q, cue in (('最初是谁写的？', '父亲写到一半'), ('是你一个人写的吗？', '帮她填过词'),
+                       ('你当时为什么写这首歌？', '想回去见她'), ('为什么你要写这首歌？', '想回去见她')):
+            with self.subTest(q=q):
+                packet = follow(q)
+                self.assertIn('与父亲共同创作到一半', packet[0]['content'])
+                self.assertIn(cue, packet[-1]['content'])
+                self.assertNotIn('yuigot', str(packet))
+        other = history + [dict(role='user', content='换首歌，聊《Remember Me》。'),
+                           dict(role='assistant', content='好啊。')]
+        for prior in ([], other, [dict(role='user', content='你来问。'),
+                                  dict(role='assistant', content='你喜欢《Remember》吗？')]):
+            for q in ('最初是谁写的？', '它对你意味着什么？', '现实中的作者是谁？'):
+                packet = follow(q, prior)
+                self.assertNotIn('演唱Remember时的寻找与重逢', packet[0]['content'])
+                self.assertNotIn('与父亲共同创作到一半', packet[0]['content'])
+                self.assertNotIn('yuigot', str(packet))
 
     def test_story_writing_does_not_turn_a_question_about_iroha_into_production_credits(self):
         library = {e['id']: e for e in load_knowledge()['entries']}

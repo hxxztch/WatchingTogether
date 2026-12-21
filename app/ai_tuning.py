@@ -11,7 +11,7 @@ from app.ai_memory import requested_note
 from app.ai_persona import rephrase_only, reply_correction, restatement_request
 from app.ai_turn import (active_request, before_example, correction_subject, indirect_or_temporary, masked_wording,
                          mistaken_listener, without_titles)
-from app.ai_voice import (HABIT_LABELS, HABIT_NAMES, review_style_only, scoped_key, setting_changes,
+from app.ai_voice import (HABIT_LABELS, HABIT_NAMES, QUESTION_BURST, review_style_only, scoped_key, setting_changes,
                           split_key, voice_hint)
 
 
@@ -222,6 +222,7 @@ _MISSES = {
                r'有(?:点|一股)?ai味儿?|(?:ai味|人机感|机器人感)(?:太|很|有点)?重|写了?动作描写|动作描写太多)',
     'brief': r'(?:一口气(?:说|讲|写|发)了?太多|(?:回复|说得|回答|这段)?太长|一大段|说太多|话太多|太啰嗦)',
     'no_questions': r'(?:问回来|反问我?|用问句结尾|追问(?:个不停)?|把问题(?:丢|抛|推)(?:回?给我|回来))',
+    'one_question': QUESTION_BURST,
     'no_assumptions': r'(?:替我下结论|猜我的心思|猜别人的心思|揣测别人的心思|替我脑补)',
     'own_opinion': r'(?:太顺着我|一味附和我?|没有自己的看法|没有主见)',
     'no_credits': r'(?:报(?:了)?(?:作词作曲|词曲作者|署名)|念(?:了)?(?:演职员表|制作名单))',
