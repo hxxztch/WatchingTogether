@@ -35,7 +35,7 @@ py -3.13 -m venv .venv
 
 ## 接下来从哪里读代码
 
-先看[提示词工程与长期开发计划](YACHIYO_PROMPT_WORKFLOW.md)和[接话实验记录](YACHIYO_PROMPT_TRIAL_002.md)。运行 `python -X utf8 tools/yachiyo_prompt_lab.py` 复核公开输入。L01、L09 已有模拟对照，等待作者试读。本机从 **成长记录 → 作者资料库 → 提示词试读** 进入，随后用 `--author` 查看本人留下的评价对应哪些题。其他电脑没有原作者库时可以重放公开题，无法看到私人试读。下一项用 L02 检查聊歌的日常场景。离线重放和阅读已有回答都不需要密钥。
+先看[提示词工程与长期开发计划](YACHIYO_PROMPT_WORKFLOW.md)和[接话实验记录](YACHIYO_PROMPT_TRIAL_002.md)。运行 `python -X utf8 tools/yachiyo_prompt_lab.py` 复核公开输入。L01、L09 已有模拟对照，等待作者试读。本机从 **成长记录 → 作者资料库 → 提示词试读** 进入，随后用 `--author` 查看本人留下的评价对应哪些题。其他电脑没有原作者库时可以重放公开题，无法看到私人试读。[听歌场景实验](YACHIYO_PROMPT_TRIAL_003.md)给出 L02、L08 的复测结果。作者库里可切换 `P1-002C` 和 `P1-003`，优先复查 X29、X45、X47。离线重放和阅读已有回答都不需要密钥。
 
 | 工作内容 | 入口 | 预期行为 |
 | --- | --- | --- |

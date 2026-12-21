@@ -1,6 +1,7 @@
 """Match a small public collection of situations. Never index the user's words."""
 import re
 
+from app.ai_story import names_remember
 from app.ai_taste import REMEMBER_NAMES
 from app.ai_turn import QUOTED_SPEECH, another_speaker, titles, without_titles
 
@@ -131,6 +132,42 @@ def perspectives(data):
             and all(isinstance(key, str) and key in known for key in row['basis'])]
 
 
+_SONG_USE = re.compile(
+    r'^(?:今天|这几天|最近|昨天|后来|然后|结果|现在|[，, ]){0,4}'
+    r'(?:(?:要说)?(?P<front>[这那]首?歌)[，, ]*)?'
+    r'(?:(?P<other>(?:我的?|我家)?(?:朋友|室友|同学|同事|妹妹|哥哥|姐姐|弟弟)|[他她])|我)'
+    r'(?:自己|今天|最近|还|竟然|又|刚刚?|昨天|也|都|每天){0,4}'
+    r'(?:(?:把|拿|用)?(?P<song>(?:你唱的|你的)?…|你(?:唱的|的|那首)歌|[这那]首?歌|它))?'
+    r'(?:的?(?:前奏|副歌|最后一句|开头))?'
+    r'(?:(?:拿来|拿去|用来|当[作成]?|[剪做换设弄改]成|设置?[成为]|用[作来])'
+    r'(?:了|当)?(?:手机|起床|来电|上课|下课)?(?:铃声?|彩铃|闹钟|闹铃|提示音|计时器|伴奏|背景音)'
+    r'|(?:拿来|用来)[\u4e00-\u9fff]{1,10}(?:计时|正好|刚好|正合适))')
+_ANOTHER_SONG = re.compile(r'翻唱|另一首|别的歌|换首|换一首|不是|别提|不聊|不说|不听|猜|假如|如果|比如')
+
+
+def song_user(question, adjacent):
+    """Who used her music? Only a preceding, contiguous listener remark can identify 'it'."""
+    if (not 5 <= len(question) <= 160 or QUOTED_SPEECH.search(question) or another_speaker(question)
+            or titles(question) - REMEMBER_NAMES or _ANOTHER_SONG.search(question)
+            or _SEPARATE.search(question) or _NEW_CONTEXT.search(question) or _OTHER_RECORDING.search(question)
+            or re.search(r'谁|哪|怎么|为什么|想问|想知道|请问|讲讲|故事|写的|故意|录音|记得|吗|[？?]', question)):
+        return ''
+    match = _SONG_USE.match(without_titles(question.strip()))
+    if not match or bool(match['front']) == bool(match['song']):
+        return ''
+    song = match['front'] or match['song']
+    if '…' in song:
+        if not names_remember(question):
+            return ''
+    elif not song.startswith('你'):
+        last = adjacent[-1] if adjacent else ''
+        if (not last or '没听' in last or _ANOTHER_SONG.search(last) or QUOTED_SPEECH.search(last) or another_speaker(last)
+                or titles(last) - REMEMBER_NAMES or _OTHER_RECORDING.search(last)
+                or not (names_remember(last) or re.search(r'你(?:的|唱的)(?:那首|这首)?歌|你那首歌', last))):
+            return ''
+    return 'other' if match['other'] else 'listener'
+
+
 def match_perspective(data, question):
     """Require independent evidence of both a situation and a detail that matters."""
     if not 4 <= len(question) <= 160:
@@ -151,8 +188,7 @@ def match_perspective(data, question):
             continue
         if row['id'] == 'song_in_day':
             named = titles(original)
-            if named - REMEMBER_NAMES or not (named or _SINGER.search(question)
-                                                or re.search(r'(?<![a-z])remember(?![a-z]|\s+me\b)|リメンバー', question, re.I)):
+            if named - REMEMBER_NAMES or not (names_remember(original) or _SINGER.search(question)):
                 continue
         if not _shared_by_speaker(row['id'], question, setting):
             continue
@@ -234,6 +270,9 @@ def conversation_perspective(data, question, recent=()):
         text = recent[-1].strip()
         recent = recent[:-1]
     row = match_perspective(data, text)
+    if not row and not indirect and song_user(text, recent) == 'listener':
+        row = next((p for p in perspectives(data) if p['id'] == 'song_in_day'
+                    and not any(word in text for word in p.get('exclude', '').split())), None)
     if not row and recent:
         first = recent[-1].strip()
         row = adjacent_perspective(data, first, text)

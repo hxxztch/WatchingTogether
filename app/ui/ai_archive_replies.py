@@ -191,13 +191,28 @@ class ArchiveRepliesDialog(QDialog):
         self.query.setAccessibleName('在原问题中搜索')
         self.query.setPlaceholderText('搜索题号、前文或原问题' if studies else '搜索原问题，例如 Remember')
         self.query.setClearButtonEnabled(True)
+        self.series = None
+        if studies:
+            batches = dict.fromkeys(entry.study.series for entry in self.reading.replies)
+            if len(batches) > 1:
+                # Newest batch first. A series names a pair of inputs, never a
+                # side, so choosing it does not give away the displayed order.
+                self.series = QComboBox()
+                self.series.setAccessibleName('按提示词试读批次筛选')
+                self.series.setMaximumWidth(185)
+                self.series.addItem('全部批次', '')
+                for batch in batches:
+                    self.series.addItem(batch, batch)
+                self.series.setCurrentIndex(1)
+                self.series.currentIndexChanged.connect(self.refresh)
         self.scope = QComboBox()
         self.scope.setAccessibleName('按选题、同题回答数量和评价进度筛选')
         for key, name in (('all', '全部问题'), ('multiple', '同题多种说法'), ('unread', '还有回答未评'),
                           ('rated', '已有评价'), ('context', '有原始前文')):
             self.scope.addItem(name, key)
         if self.starters:
-            self.scope.insertItem(1, f'先读这 {len(self.starters)} 题', 'starter')
+            subtitle = '每题先读一对' if studies else f'先读这 {len(self.starters)} 题'
+            self.scope.insertItem(1, subtitle, 'starter')
             self.scope.setToolTip('每道题先读第一次采样。' if studies else '先读几题按话题选取，和旧回答的评价无关。')
             if studies:
                 self.scope.setCurrentIndex(1)
@@ -210,6 +225,8 @@ class ArchiveRepliesDialog(QDialog):
         self.feature.setToolTip('只查本机。命中一条就保留同题的其他回答，显示出处时会标出命中项。'
                                 '选择对白重合时才读取已归档的小说对白索引。')
         filters.addWidget(self.query, 1)
+        if self.series is not None:
+            filters.addWidget(self.series)
         filters.addWidget(self.scope)
         filters.addWidget(self.feature)
         layout.addLayout(filters)
@@ -270,6 +287,7 @@ class ArchiveRepliesDialog(QDialog):
     def refresh(self, *_):
         query = self.query.text().strip().casefold()
         scope, feature = self.scope.currentData(), self.feature.currentData()
+        series = self.series.currentData() if self.series is not None else ''
         if feature == 'dialogue' and self.dialogue is None:
             matches = dialogue_overlaps(self.samples, load_dialogue_examples()['scenes'])
             self.dialogue = matches is not None
@@ -286,6 +304,8 @@ class ArchiveRepliesDialog(QDialog):
             entry = choices[0]
             label = searchable = question
             if self.studies:
+                if series and entry.study.series != series:
+                    continue
                 # Two requests can end in the same "I was asking you".
                 topic = entry.context[-1][0] if entry.context else entry.sample.question
                 label = f'{entry.study.case} · {topic}'

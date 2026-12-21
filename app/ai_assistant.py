@@ -463,7 +463,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     }
     topics = {e['id'] for e in entries}
     impression = ('' if not can_recall or recalling
-                  else song_impression(lookup, topics - CHAT_BASE_IDS, recent_chat))
+                  else song_impression(lookup, topics - CHAT_BASE_IDS, recent_chat, adjacent=neighbours))
     persona_only = bool(listening or impression or taste_check or 'present' in voice)
     edition_notes, remembered = [], []
     if not (direct_quote or sourced or recording or after_search) and (not style_only or keep):

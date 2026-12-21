@@ -737,13 +737,14 @@ def food_preference(question, context):
 
 def song_opening(entries, focus, *, question=''):
     """Give a casual invitation or a narrow follow-up just its own memory."""
-    if {e['id'] for e in entries} - CHAT_BASE_IDS - {'remember', 'remember_story', 'remember_memory'}:
+    follow = song_followup(question)
+    extra = {e['id'] for e in entries} - CHAT_BASE_IDS - {'remember', 'remember_story', 'remember_memory'}
+    if extra and not (follow == 'writing' and extra <= {'iroha', 'iroha_affection'}):
         return None
     story = next((e for e in entries if e['id'] == 'remember_story'), None)
     if not story or not story.get('chat_intro') or not story.get('recall') or wants_sources(question):
         return None
     base = [e for e in entries if e['id'] in CHAT_BASE_IDS]
-    follow = song_followup(question)
     if return_song(question):
         return base + [dict(story, chat_text=story['recall'])]
     if follow == 'bracelet':

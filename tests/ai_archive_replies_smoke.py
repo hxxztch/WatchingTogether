@@ -365,6 +365,25 @@ def main():
             lib.delete_sample(rated[0])
 
         modal(second.read_studies, ArchiveRepliesDialog, read_pairs)
+        more = [dict(row, case='X40') for row in rows if row['case'] == 'X28']
+        archive(lib, io.BytesIO(study_content('P1-song', more)), 'P1-song.json', STUDY_CATEGORY)
+        batches = ArchiveRepliesDialog(second, lib, studies=True)
+        batches.show()
+        app.processEvents()
+        assert batches.series.currentData() == 'P1-song'
+        assert batches.scope.currentData() == 'starter' and len(batches.visible) == 1
+        assert all(p.entry.study.case == 'X40' and p.source.isHidden() for p in batches.panels)
+        batches.series.setCurrentIndex(batches.series.findData('P1-demo'))
+        assert len(batches.visible) == 2
+        assert all(p.entry.study.series == 'P1-demo' and p.source.isHidden() for p in batches.panels)
+        batches.scope.setCurrentIndex(batches.scope.findData('all'))
+        batches.query.setText('X40')
+        assert not batches.visible and all(not p.entry for p in batches.panels)
+        batches.series.setCurrentIndex(0)
+        assert len(batches.visible) == 2
+        batches.query.clear()
+        assert len(batches.visible) == 6
+        batches.reject()
         second.reject()
         assert not lib.samples() and not lib.notes()
         assert not MemoryStore().records() and Preview.current() == original

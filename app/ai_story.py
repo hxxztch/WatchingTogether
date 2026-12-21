@@ -1,7 +1,8 @@
 """Narrow down a character name to a particular moment in the novel."""
 import re
 
-from app.ai_turn import QUOTED_SPEECH, without_titles
+from app.ai_taste import REMEMBER_NAMES
+from app.ai_turn import QUOTED_SPEECH, titles, without_titles
 
 # A common detail (e.g. a birthday or a hand) is insufficient on its own.
 # The first group names a person or occasion. The second identifies a detail.
@@ -321,7 +322,7 @@ def focused_topics(topics):
 
 # These questions have no song title of their own. The caller must first
 # establish the subject from a user turn, never from the assistant's claim.
-_SONG_REF = r'(?:它|这首歌|那首歌)'
+_SONG_REF = r'(?:它|[这那]首?歌)'
 _PERSONAL = r'(?:对你(?:自己)?(?:来说|而言)?|在你心里)'
 _MEANING = (r'[，, ]*(?:究竟|到底|又|真的)?(?:意味着什么|意味著什麼|有什么意义|什么意义|有多重要|'
             r'多重要|重要吗|是什么(?:样的歌|样的存在)?|特别吗|有多特别)')
@@ -335,7 +336,7 @@ _SONG_FRAGMENT = re.compile(
     r'(?:(?:是谁|谁|和她爸爸|跟她爸爸|自己|一起){0,2}(?:写|作|谱)(?:了|过|的)?)?)'
     r'|(?P<family>(?:她爸爸|她父亲|她的爸爸|她的父亲)(?:也|有|和她|跟她|一起|参与){0,4}'
     r'(?:写|谱|作|参与)(?:的|了|过|曲子|这首歌|这段旋律|曲){0,3})'
-    r'|(?P<writing>(?:这首歌)?(?:她|彩[叶葉])(?:是|又|最初|当时|从|在){0,3}(?:什么时候|哪天|哪一年|哪年)'
+    r'|(?P<writing>(?:(?:[这那]首?歌是?)?(?:她|彩[叶葉])|[这那]首?歌)(?:是|又|最初|当时|从|在){0,3}(?:什么时候|哪天|哪一年|哪年)'
     r'(?:才|就|开始|动手|把这首歌|给你){0,3}(?:写|创作|作曲)(?:好|完|下|的|了|这首歌|它|曲子|歌词){0,3})'
     r'|(?P<finish>(?:你|你们|它|这首歌|那首歌)?(?:最后|后来|最终|到底|是){0,3}(?:怎么|怎样|如何)'
     r'(?:才|把它|把这首歌|慢慢|一步步){0,3}(?:完成|写完|写好|改好|改完)(?:这首歌|它)?)'
@@ -358,8 +359,32 @@ _SONG_FRAGMENT = re.compile(
     r'[的呢啊呀嘛吗吧啦了哦？?。！!～~… ]*')
 
 
+_SONG_TITLE = re.compile(r'《\s*(?:remember|リメンバー)\s*》|'
+                         r'(?<![a-z0-9])(?:remember|リメンバー)(?![a-z0-9]|\s+me(?![a-z0-9]))', re.I)
+_ASK_SONG = re.compile(r'(?:那[，, ]*)?(?:我(?:其实|只是|只|就|还是|真正|是|更|本来){0,3}'
+                       r'(?:想(?:问问?|知道)|好奇|问)(?:的是)?|问的是|想问问?|请问|你知道|告诉我|我想听你说)[，,：: ]*')
+_USE_BEFORE_QUESTION = re.compile(
+    r'(?:(?:我|我?没(?:有)?|我不是)(?:把|拿|用)(?:你的)?(?:[这那]首?歌|它)(?:的?(?:前奏|副歌))?'
+    r'(?:当[成作]?|[做剪设换改]成|设置?[成为]|用[作来])了?(?:手机|来电)?(?:闹钟|铃声|闹铃|起床铃|提示音)|'
+    r'不是(?:在)?(?:说|问)(?:我(?:的)?)?(?:闹钟|铃声|闹铃|起床铃|提示音))[了啦而已 ]*[，,。 ]+')
+
+
+def names_remember(text):
+    """Treat this as her song only when no other work is being named."""
+    return not (titles(text) - REMEMBER_NAMES) and bool(_SONG_TITLE.search(QUOTED_SPEECH.sub(' ', text)))
+
+
 def song_followup(text):
-    text = re.sub(r'《(?:remember|リメンバー)》|(?<![a-z0-9])(?:remember|リメンバー)(?![a-z0-9])',
-                  '这首歌', text.strip(), flags=re.I)
+    text = _SONG_TITLE.sub('这首歌', text.strip())
     match = _SONG_FRAGMENT.fullmatch(text)
+    if not match and len(text) <= 160 and not QUOTED_SPEECH.search(text) and '《' not in text:
+        # The tail may switch from a use of the song to a question about it.
+        # Parse only a complete, narrow question. Leave the user's text intact.
+        before = _USE_BEFORE_QUESTION.match(text)
+        tail = text[before.end():] if before else text
+        ask = _ASK_SONG.match(tail)
+        if before or ask:
+            match = _SONG_FRAGMENT.fullmatch(tail[ask.end():] if ask else tail)
+            if match and match.lastgroup not in ('creator', 'writing', 'lyrics', 'melody', 'recipient', 'finish'):
+                return ''
     return match.lastgroup if match else ''

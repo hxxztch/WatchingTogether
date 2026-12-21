@@ -4,8 +4,9 @@ import re
 
 from app.ai_dialogue_examples import dialogue_examples_text
 from app.ai_experiences import event_denial
-from app.ai_perspective import ASK_VIEW, adjacent_perspective
-from app.ai_story import REGRET_SCENES, STORY_SCENES, before_departure, return_song, reunion_reaction, song_followup
+from app.ai_perspective import ASK_VIEW, adjacent_perspective, song_user
+from app.ai_story import (REGRET_SCENES, STORY_SCENES, before_departure, names_remember, return_song, reunion_reaction,
+                          song_followup)
 from app.ai_taste import REMEMBER_NAMES
 from app.ai_turn import (QUOTED_SPEECH, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
                          denied_inference, describes_someone_remembering,
@@ -675,7 +676,7 @@ _LISTENER_REPEAT = re.compile(
     r'(?P<back>[，,。 ]*(?:那)?你(?:呢|自己呢|还想唱|还喜欢唱|会不会腻|会唱腻|唱不腻)[吗呀啊？?。 ]*)?')
 
 
-def song_impression(question, subjects, recent=()):
+def song_impression(question, subjects, recent=(), *, adjacent=()):
     """A present reaction need not bring along the song's entire history."""
     if subjects - {'remember', 'remember_memory'}:
         return ''
@@ -690,14 +691,11 @@ def song_impression(question, subjects, recent=()):
     if singing_now(question, on_song='remember' in subjects or bool(recent and '你唱' in recent[-1])):
         return ('他问的是你现在唱这首歌的心情。按你此刻的兴致回答。'
                 '唱了很多次也可以想试试不同的唱法。不必回顾往事，也别虚构哪场演出的细节。')
+    if (not any(w in question for w in _TELL + _LOOKUP + _DROP_TOPIC)
+            and song_user(question, adjacent) == 'other'):
+        return '他在讲别人怎么用这首歌。只接这件小事，分清是谁在听，别猜他们的喜好或讲歌的来历。'
     if 'remember' not in subjects and not any(w in question for w in ('你的歌', '你唱的歌', '你的那首歌')):
         return ''
-    if ('remember' in subjects and not any(w in question for w in _TELL + _LOOKUP + _DROP_TOPIC)
-            and re.fullmatch(r'(?:我的?|我家)?(?:朋友|室友|同学|同事|妹妹|哥哥|姐姐|弟弟)(?:刚|今天|最近|还|也|又){0,3}'
-                             r'(?:把|拿)?.{0,32}(?:当[作成]?|设成|设置成|用[作来])(?:了|当)?(?:手机|起床|来电)?'
-                             r'(?:闹钟|铃声|闹铃)[了啊呀。！! ]*', question)
-            and not QUOTED_SPEECH.search(question)):
-        return '他在讲别人怎么用这首歌。只接这件小事，分清是谁在听，别猜他们的喜好或讲歌的来历。'
     if any(w in question for w in _TELL + _CHOICE + _OPINION + _PAST + _ASK_ADVICE + _LOOKUP +
            _NO_ADVICE + _NO_QUESTIONS + _DROP_TOPIC + (
                '？', '?', '吗', '谁', '怎么', '为什么', '哪', '想知道', '说说', '听说', '介绍', '帮我',
@@ -804,7 +802,8 @@ def recording_subject(text, recent, *, data):
             '录的时候', '录音时', '录制时', '特意留', '刻意留', '没忍住吗', '是不是没忍住')):
         return None
     subject = text
-    if recent and re.fullmatch(r'(?:所以[，, ]*)?(?:最后|开头|中间|副歌)?[这那]?(?:一下|下|一声|声|一句|个|一次|次)?(?:换气|颤音|笑声|尾音)?'
+    if recent and re.fullmatch(r'(?:所以[，, ]*)?(?:最后|开头|中间|副歌)?[这那]?(?:一下|下|一声|声|一句|个|一次|次)?'
+                               r'(?:换气|喘气|吸气|呼吸声|颤音|笑声|尾音)?'
                                r'(?:当时)?(?:你当时|是你|你|是不是你)?(?:是不是|是)?'
                                r'(?:故意(?:留(?:下来?)?)?|没忍住|录了几遍|[特刻]意留(?:下来?)?)的?[吗么呀啊呢。？！!? ]*', text):
         subject = recent[-1]
@@ -812,14 +811,16 @@ def recording_subject(text, recent, *, data):
             '我唱', '我的歌', '我录', '我自己', '我那首', '我翻唱', '重逢', '找到彩叶', '见到彩叶',
             '看到彩叶', '你想唱给', '给彩叶听', '“', '「', '"')):
         return None
+    if subject != text and ('翻唱' in subject or titles(subject) - REMEMBER_NAMES):
+        return None
     if subject != text and len(recent) >= 2:
         scene = adjacent_perspective(data, *recent[-2:])
         if scene and scene['id'] == 'heard_detail':
             return subject
     if any(w in subject for w in ('你的歌', '你唱', '你那首歌', '你录', '你副歌', '你的副歌', '你换气', '你在歌里')):
         return subject
-    if (any(w in subject.casefold() for w in ('remember', 'リメンバー'))
-            and any(w in subject for w in ('录', '唱', '音', '笑声', '歌声', '副歌', '换气'))):
+    if (names_remember(subject)
+            and any(w in subject for w in ('录', '唱', '音', '笑声', '歌声', '副歌', '换气', '喘气', '吸气', '呼吸声'))):
         return subject
     return None
 
