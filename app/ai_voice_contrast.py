@@ -3,7 +3,7 @@ from dataclasses import dataclass
 import re
 
 from app.ai_habit_context import SCOPES
-from app.ai_reply import _sentences, _whole_reply, reply_batches, spoken_text
+from app.ai_reply import _sentences, _whole_reply, delivery_batches, spoken_text
 from app.ai_review_patterns import FEATURES, reply_clues
 from app.ai_tuning import habit_states
 from app.ai_turn import active_request, length_request, opening_key
@@ -77,7 +77,7 @@ def playback_groups(question, text, mode, *, retry=False):
     if mode not in ('ordinary', 'sentence', 'expanded'):
         raise ValueError('请选择试读方式。')
     spoken = spoken_text(text, question)
-    batches = reply_batches(spoken, question, one_sentence=mode == 'sentence' or length_request(question) == 'brief',
+    batches = delivery_batches(spoken, question, one_sentence=mode == 'sentence' or length_request(question) == 'brief',
                             more_room=mode == 'expanded', retry=retry)
     return tuple(tuple(batch) for batch in batches)
 

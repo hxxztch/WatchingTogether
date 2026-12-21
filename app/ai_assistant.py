@@ -10,6 +10,7 @@ from app.ai_author import trial_notes
 from app.ai_baseline import MODES, author_workspace, mode_for, option_changes, option_for, refined_habits
 from app.ai_dialogue_examples import explains_last_quote, local_quote_reply, original_dialogue_requested
 from app.ai_edition import NoteTrial, public_text, released_notes, select_notes
+from app.ai_social import hurt_by_name, quiet_aside, social_turn
 from app.ai_experiences import choice_followup, experience_question, past_actions, progress_question
 from app.ai_growth import GrowthTurn, References
 from app.ai_learning import habit_note, other_company, personal_taste_question, safe_to_keep
@@ -314,7 +315,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     previous_questions, recent_chat, query = _prior_questions(history)
     check_archive = not preview and not references_only and not omit
     direct_quote = original_dialogue_requested(message, previous=previous_questions, check_archive=check_archive)
-    request = message if direct_quote else active_request(message)
+    request = message if direct_quote or quiet_aside(message) else active_request(message)
     usual, current = ('', request) if direct_quote else separate_turn_habit(request)
     preface, question = ('', current) if direct_quote else split_voice_feedback(current)
     # The title in “别讲《…》了” is a stop signal, never a retrieval term.
@@ -402,6 +403,11 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         growth.skip_nomination()
     if after_search and not (direct_quote or sourced or listening):
         listening = search_followup(question)
+    social = None if (special_request or style_only or event_reply or retry or after_search
+                      or moving_on or correction or redirected) else social_turn(question, neighbours)
+    if social:
+        listening = social.cue
+        growth.skip_nomination()
     recording = None if special_request or listening or style_only else recording_subject(
         lookup, neighbours, data=load_knowledge())
     if direct_quote or sourced or recording or after_search or style_only or moving_on:
@@ -460,8 +466,9 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     memory = memory_for_chat(prefs.get('memory', ''), '' if general_only else lookup, () if general_only else recent_chat,
                              key=key, skipped=skipped)
     refs.skipped_private = tuple(skipped)
+    avoid_name = bool(social and hurt_by_name(question))
     personal = {
-        '用户希望的称呼': growth.address(name, prefs.get('_name_revision')),
+        '用户希望的称呼': '' if avoid_name else growth.address(name, prefs.get('_name_revision')),
         '相处偏好': preference,
         '用户主动保存的记忆': memory,
     }
@@ -470,7 +477,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                   else song_impression(lookup, topics - CHAT_BASE_IDS, recent_chat, adjacent=neighbours))
     persona_only = bool(listening or impression or taste_check or 'present' in voice)
     edition_notes, remembered = [], []
-    if not (direct_quote or sourced or recording or after_search) and (not style_only or keep):
+    if not (direct_quote or sourced or recording or after_search or social) and (not style_only or keep):
         growth.link_previous_turn(history, taste=taste)
     if not (direct_quote or sourced or recording or after_search or style_only or moving_on):
         available = preview.notes if preview else None
@@ -480,7 +487,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                                      persona_only=persona_only, related=refs.similar_edition)
         refs.edition = tuple(item.title for item in edition_notes)
         knowledge_terms = [item.keywords() for item in edition_notes if item.kind == 'knowledge']
-        remembered = growth.memories(lookup if retry or usual else message, recent_chat, topics, named=bool(personal['用户希望的称呼']),
+        remembered = growth.memories(lookup if retry or usual else message, recent_chat, topics, named=avoid_name or bool(personal['用户希望的称呼']),
                                      knowledge_terms=knowledge_terms)
     if remembered:
         personal['与此刻有关的成长记录'] = remembered
@@ -516,6 +523,8 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
             topics.intersection_update(CHAT_BASE_IDS)
             if not outlook:
                 listening = impression
+    if social:
+        outlook = {'id': 'social', 'title': social.scene, 'outlook': social.character}
     if turns and turns[-1]['role'] == 'user' and not direct_quote:
         # Keep history and retrieval unchanged. Only the outgoing turn gets a cue.
         reaction = outlook.get('reaction') if retry and outlook else ''

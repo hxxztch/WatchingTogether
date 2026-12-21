@@ -65,6 +65,8 @@ def main():
                 app.processEvents()
                 assert time.monotonic() < end
                 time.sleep(.01)
+            while side.speech:
+                side.show_part()
             assert api.call_count == 1, panel.status.text()
             return json.loads(api.call_args.args[0].data)['messages']
 

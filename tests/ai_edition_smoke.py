@@ -62,6 +62,10 @@ def main():
             if time.monotonic() > end:
                 raise AssertionError('The offline transport timed out')
             time.sleep(.01)
+        while getattr(panel, 'destination', None) and panel.destination.speech:
+            panel.destination.show_part()
+        while getattr(panel, 'pending_parts', None):
+            panel._show_part()
         if failures:
             raise failures[0]
 
@@ -310,6 +314,7 @@ def main():
         with patch('app.ai_assistant._open_chat') as api:
             panel.message.setPlainText('继续')
             panel.right.send_button.click()
+            wait(panel)
             assert '帽子' in panel.right.history[-1]['content'] and '那盏灯' not in panel.right.transcript.toPlainText()
             panel.right.reveal.click()
             assert panel.right.history[-1]['content'] == reply_text and panel.evaluate.isEnabled()
@@ -791,6 +796,7 @@ def main():
             assert 'more_room' not in pane.history[-1]
             if not expand:
                 pane.more.click()
+                wait(parent)
                 assert pane.history[-1]['content'] == text + ending and not pane.pending
             pane.clear()
         for pane in parent.panes:

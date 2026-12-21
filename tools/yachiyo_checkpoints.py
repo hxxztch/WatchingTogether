@@ -25,7 +25,15 @@ FIXED = {
     'assets/ai/yachiyo_baseline.json', 'evaluations/yachiyo/cases.json',
     'tools/yachiyo_experience.py', 'tools/yachiyo_feedback.py',
 }
+LIVE_TOPICS = {
+    'X82': '初次见面，你是谁呀', 'X83': '在逃甜筒', 'X84': '不喜欢这个简称',
+    'X85': '亲昵的称呼', 'X86': '再问一次行不行', 'X87': '那我该怎么做',
+    'X88': '别再问了', 'X89': '可以继续聊吗', 'X91': '算了，你忙你的',
+    'X92': '一句反话', 'X93': '尊嘟假嘟', 'X94': '鸭梨山大', 'X95': '被尾音硬控',
+    'X96': '拆周边', 'X97': '给小鸟喂谷子', 'X101': '谐音名字',
+}
 TOPICS = {
+    **LIVE_TOPICS,
     'X61': '评论原来是广告', 'X64': '有人给我画了同人图', 'X63': '收到留言的是同事',
     'X65': '片尾的猫', 'X60': '留言不见了', 'X62': '空空的评论区',
     'X72': '群里来了消息', 'X75': '另一个群', 'X76': '只有她收到', 'X77': '妹妹先看完了', 'X78': '投稿之后',
@@ -180,8 +188,10 @@ def create(slot, focus, topics, with_samples):
     for key in topics:
         if key not in inputs or key not in deck:
             raise ValueError('题目不存在。')
-    payload = samples(inputs, deck, topics) if with_samples else {}
-    if with_samples and set(payload.get('answers', {})) != set(topics):
+    # Live-only questions have no archived pair yet. Never borrow a different prompt's answers.
+    studies = {key: name for key, name in topics.items() if key not in LIVE_TOPICS}
+    payload = samples(inputs, deck, studies) if with_samples and studies else {}
+    if with_samples and set(payload.get('answers', {})) != set(studies):
         raise ValueError('有话题没有与本版输入匹配的离线对照，先检查题目或明确只提供试聊。')
     meta = dict(slot=slot, commit=commit, focus=focus, topics=list(topics.items()),
                 inputs={code: inputs[code] for code in topics},

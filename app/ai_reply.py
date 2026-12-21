@@ -4,6 +4,7 @@ import re
 from app.ai_dialogue_examples import original_dialogue_requested
 from app.ai_knowledge import wants_sources
 from app.ai_persona import reply_correction, rephrase_only, restatement_request, split_voice_feedback
+from app.ai_social import hurt_by_name
 from app.ai_turn import (PAIRS as _PAIRS, QUOTED_SPEECH, active_request, length_request,
                          requests_verbatim, without_titles)
 from app.ai_voice import requests_question_list, separate_turn_habit, story_handoff
@@ -176,7 +177,7 @@ def spoken_text(answer, question=''):
     return result
 
 
-def _sentences(answer, *, minimum=4):
+def _sentences(answer, *, minimum=4, spoken=False):
     """Keep separators and whitespace intact so any unread suffix is exact."""
     stack = []
     parts = []
@@ -189,6 +190,8 @@ def _sentences(answer, *, minimum=4):
             stack.append(_PAIRS[char])
         elif (not stack and i + 1 < end
               and ((char in _END and answer[i + 1] not in _END + '…\r\n')
+                   or (spoken and char == '.' and answer[i + 1] in ' \t' and i > 0
+                       and answer[i - 1] != '.' and not re.search(r'\b(?:[A-Z]|Dr|Ms|Mr|Mrs|Prof|e\.g|i\.e)$', answer[max(0, i - 6):i]))
                    or (char == '\n' and answer[i + 1] not in '\r\n'
                        and not answer[start:i].rstrip().endswith(_UNFINISHED)))
               and len(answer[start:i+1].strip()) >= minimum):
@@ -348,6 +351,39 @@ def _ordinary_batches(answer, question, more_room):
     return batches
 
 
+def delivery_batches(answer, question='', *, one_sentence=False, retry=False, more_room=False):
+    """Keep explicit hand-offs, then time each sentence within an automatic group."""
+    if _whole_reply(answer, question):
+        return [[answer]]
+    groups = reply_batches(answer, question, one_sentence=one_sentence, retry=retry, more_room=more_room)
+    # Two questions in one brief apology can be part of the same repair.
+    # Keep independent interview questions and deliberate one-at-a-time mode paused.
+    if not one_sentence and len(answer) <= AUTO_DELIVERY_LIMIT and hurt_by_name(question):
+        parts = _sentences(answer, minimum=1)
+        if len(parts) <= 3:
+            groups = [parts]
+    batches = []
+    for group in groups:
+        parts = []
+        for part in _sentences(''.join(group), minimum=1, spoken=True):
+            if parts and not part.strip():
+                parts[-1] += part
+            else:
+                parts.append(part)
+        # A provider can squeeze many short sentences into a single line.
+        for index in range(0, len(parts), 3):
+            batches.append(parts[index:index + 3])
+    return batches
+
+
+def display_part(raw, question=''):
+    """Soft wraps mid-clause are not new chat lines. Leave copyable text untouched."""
+    text = raw.strip()
+    if '\n' in text and not _whole_reply(text, question):
+        return re.sub(r'(?<=[，,、：:—])[^\S\n]*\n\s*', '', text)
+    return text
+
+
 def pause_ms(sentence):
-    """A brief reading pause with an upper bound even on a slow UI."""
-    return min(2000, 340 + 75 * len(sentence.strip()))
+    """Delay before the upcoming sentence, including the first one."""
+    return min(5000, max(1000, 700 + 85 * len(sentence.strip())))

@@ -347,6 +347,7 @@ class Window(QDialog):
         self.meta, self.deck, self.offline, self.transport = meta, deck, offline, transport
         self.comparisons = comparisons or {}
         self.worker = self.last = None
+        self.waiting = self.demonstrating = False
         self.active = ''
         self.timer = QTimer(self)
         self.timer.setInterval(65)
@@ -364,6 +365,9 @@ class Window(QDialog):
         self.pet = AIPetWidget()
         self.pet.setMaximumWidth(315)
         sidebar.addWidget(self.pet, 1)
+        self.demo = action('离线演示逐句回复', self.demonstrate)
+        self.demo.setToolTip('播放三句预写对白，试试等待和停止。不会请求模型或写入聊天历史。')
+        sidebar.addWidget(self.demo)
         self.service = box(sidebar, {key: v[0] for key, v in PROVIDERS.items()})
         self.service.setCurrentIndex(self.service.findData(transport['provider']))
         self.service.activated.connect(self.change)
@@ -422,7 +426,7 @@ class Window(QDialog):
         self.input.setFocus()
 
     def selected(self):
-        self.read.setEnabled(not self.worker and self.menu.currentData() in self.offline)
+        self.read.setEnabled(not self.waiting and self.menu.currentData() in self.offline)
 
     def update_service(self):
         ready = bool(self.transport['api_key'])
@@ -446,7 +450,7 @@ class Window(QDialog):
         self.update_service()
 
     def clear(self):
-        if self.worker or not self.may_clear():
+        if self.waiting or not self.may_clear():
             return False
         self.pane.clear()
         self.input.clear()
@@ -475,7 +479,7 @@ class Window(QDialog):
 
     def read_sample(self):
         key = self.menu.currentData()
-        if self.worker or key not in self.offline:
+        if self.waiting or key not in self.offline:
             return
         dialog = StudyDialog(self)
         try:
@@ -485,7 +489,7 @@ class Window(QDialog):
             dialog.deleteLater()
 
     def review(self):
-        if self.last and not self.worker and Rate(self, *self.last).exec() == QDialog.Accepted:
+        if self.last and not self.waiting and Rate(self, *self.last).exec() == QDialog.Accepted:
             self.saved = self.last
             self.status.setText('已保存在本机。点击“我的评价”可以回看或删除。')
             self.rate.setEnabled(False)
@@ -495,17 +499,49 @@ class Window(QDialog):
         self.saved = None
         self.last = case, question['content'], answer['content'], self.transport['provider']
         self.rate.setEnabled(True)
-        self.pet.set_state('speaking', answer['content'])
+
+    def demonstrate(self):
+        if not self.clear():
+            return
+        self.demonstrating = True
+        self.pane.transcript.appendPlainText('节奏演示 · 预写对白，不调用模型')
+        self.busy(True)
+        self.status.setText('试试写下一条草稿。三个点起伏时，回车和点击都不会发送。')
+        self.pane.add('只叫甜筒我感觉被冒犯了。',
+                      '哎呀，对不起！\n刚才那样叫，你不开心了呀？\n小八拿一点 fuju 跟你赔个不是，好不好？',
+                      on_done=self.end_demo, on_speech=self.say)
+        self.input.setFocus()
+
+    def end_demo(self):
+        # The demo starts with a new conversation. Its words never enter a real request or rating.
+        self.pane.discard_tail()
+        self.pane.history.clear()
+        self.demonstrating = False
+        self.finish()
+        self.pet.set_state('idle')
+        self.pane.transcript.appendPlainText('演示结束 · 接下来是新对话')
+        self.status.setText('演示内容不会发给模型。' + ('发送草稿才会调用接口。' if self.transport['api_key'] else '当前接口未配置。'))
+
+    def say(self, part):
+        self.pet.set_state('speaking', part)
+
+    def delivered(self):
+        self.finish()
+        self.record(self.playing_case)
+        self.status.setText('还有下文。可以接着听，也可以直接回她。' if self.pane.pending else
+                            '可以继续聊，或点“评价这句”留下感受。')
 
     def advance(self, all_parts):
-        if not self.worker and self.pane.pending:
-            self.pane.advance(all_parts=all_parts)
-            self.record(self.last[0])
+        if not self.waiting and self.pane.pending:
+            self.playing_case = self.last[0]
+            self.busy(True)
+            self.status.setText('八千代正在回复…')
+            self.pane.advance(all_parts=all_parts, on_done=self.delivered, on_speech=self.say)
 
     def send(self):
         p = self.pane
         question = self.input.toPlainText().strip()
-        if self.worker or not question:
+        if self.waiting or not question:
             return
         key = self.transport['api_key']
         route = trial_route(question, p.history, bool(p.pending), key)
@@ -548,13 +584,16 @@ class Window(QDialog):
             self.status.setText('请求未能启动，请再试一次。')
             return
         self.input.clear()
+        p.transcript.user(question)
         self.busy(True)
         self.status.setText('正在等八千代回答…')
         self.pet.set_state('thinking')
         self.timer.start()
 
     def busy(self, value):
-        for button in (self.reset, self.pane.more, self.pane.reveal, self.pane.send_button,
+        self.waiting = value
+        self.pane.transcript.set_waiting(value)
+        for button in (self.demo, self.reset, self.pane.more, self.pane.reveal, self.pane.send_button,
                        self.load_case, self.menu, self.service):
             button.setEnabled(not value)
         self.stop.setVisible(value)
@@ -573,6 +612,19 @@ class Window(QDialog):
             self.finish()
             self.status.setText('已停止等待，发出的请求仍可能计费。')
             self.pet.set_state('idle')
+        elif self.demonstrating:
+            self.end_demo()
+        elif self.pane.speech:
+            visible = bool(self.pane.history[-1]['content'].strip())
+            self.pane.discard_tail()
+            self.finish()
+            if visible:
+                self.record(self.playing_case)
+            else:
+                self.last = None
+                self.rate.setEnabled(False)
+            self.pet.set_state('idle')
+            self.status.setText('已停止。只保留已经显示的内容。')
 
     def restore(self):
         if not self.input.toPlainText().strip():
@@ -582,21 +634,24 @@ class Window(QDialog):
         w = self.worker
         if w is None or w.is_alive():
             return
-        self.finish()
+        self.timer.stop()
+        self.worker = None
         if w.error or not w.result:
+            self.finish()
             self.restore()
             self.status.setText('本轮没有收到回复。请核对接口配置或稍后再试。')
             self.pet.set_state('error')
             return
+        self.playing_case = self.active if self.active and self.question == self.deck[self.active]['ask'] else ''
+        self.active = ''
         if w.query is not None:
-            self.pane.add(self.question, w.result.text, web_search=True)
+            self.pane.add(self.question, w.result.text, user_visible=True, web_search=True)
             for src in w.result.sources:
                 self.pane.transcript.appendPlainText(f'[{src.number}] {src.title} {src.url}')
+            self.delivered()
         else:
-            self.pane.add(self.question, w.result, one_sentence=w.growth.one_sentence, more_room=w.growth.more_room)
-        self.record(self.active if self.active and self.question == self.deck[self.active]['ask'] else '')
-        self.active = ''
-        self.status.setText('可以继续聊，或点“评价这句”留下感受。')
+            self.pane.add(self.question, w.result, one_sentence=w.growth.one_sentence, more_room=w.growth.more_room,
+                          user_visible=True, on_done=self.delivered, on_speech=self.say)
 
     def reject(self):
         self.cancel()

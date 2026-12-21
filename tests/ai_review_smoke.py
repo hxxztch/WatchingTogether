@@ -101,6 +101,7 @@ def main():
         rewrite = '选海边那部。我连那架旧钢琴都想再听一遍。'
         w._add_user_message(question)
         w._answer(original)
+        w._show_part()
         assert w.pending_parts and not actions('我都行')
         w._reveal_all()
         answer('以后别总问回来了。', '嗯。')
@@ -422,7 +423,7 @@ def main():
         w.provider.setCurrentIndex(w.provider.findData('qwen'))
         assert w.save_settings() and not w.history
         answer('新问题', '新回复。今天好呀！')
-        assert '新回复。今天好呀！' in w.transcript.toPlainText()
+        assert '新回复。\n今天好呀！' in w.transcript.toPlainText()
         assert not actions('我都行') and len(actions('新回复')) == 2
         with patch.object(SampleDialog, 'exec', side_effect=AssertionError('stale selection')):
             stale.trigger()
@@ -431,6 +432,7 @@ def main():
         assert not actions('不能评价')
         w._add_user_message('分两次说吧')
         w._answer('只显示这里。没说完的那句！')
+        w._show_part()
         w._stop_reply()
         assert '没说完的那句' not in w.transcript.toPlainText()
         def stopped(panel):
@@ -467,6 +469,7 @@ def main():
                 w.send_button.click()
                 w.worker.join(5)
                 w._collect_request()
+                w._show_part()
             assert not w.worker and w.history == ordinary
 
         trial('等我说完呀。这里还有没说的下半句。')

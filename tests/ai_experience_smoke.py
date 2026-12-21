@@ -9,7 +9,8 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
+from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 from tools.yachiyo_experience import ROOT, STYLE, Window, Rate, ReviewList, StudyDialog
 from tools.yachiyo_feedback import Feedback
@@ -30,6 +31,23 @@ def run():
     w = Window(meta, deck, {'X47': ['最后那一声呀？']}, dict(profile({}), api_key='test-transport'))
     w.show()
     ui.processEvents()
+    with patch('app.ai_assistant._open_chat', side_effect=AssertionError('Demo must be offline')):
+        w.demo.click()
+        assert w.waiting and w.demonstrating and len(w.pane.speech) == 3
+        w.pane.show_part()
+        assert '对不起' in w.pane.transcript.toPlainText() and 'fuju' not in w.pane.transcript.toPlainText()
+        w.input.setPlainText('只写草稿')
+        QTest.keyClick(w.input, Qt.Key_Return)
+        assert w.waiting and w.input.toPlainText() == '只写草稿' and not w.pane.send_button.isEnabled()
+        w.stop.click()
+        assert not w.pane.history and not w.pane.reply_timer.isActive() and not w.waiting
+        assert w.input.toPlainText() == '只写草稿' and not w.rate.isEnabled()
+        w.input.clear()
+        w.demo.click()
+        for i in range(3):
+            assert w.waiting and w.pane.reply_timer.isActive()
+            w.pane.show_part()
+        assert not w.pane.history and not w.waiting and not w.last and not w.rate.isEnabled()
     w.setup()
     assert len(w.pane.history) == 2 and not w.worker and not Feedback().path.exists()
     assert w.read.isEnabled() and not w.rate.isEnabled()
@@ -67,6 +85,15 @@ def run():
         worker.join(7)
         assert not worker.is_alive() and not worker.error, worker.error
         w.collect()
+        assert w.waiting and w.pane.speech and w.pane.transcript.dots.isVisible()
+        assert w.pane.history[-1]['content'] == '' and not w.pane.send_button.isEnabled()
+        w.input.setPlainText('下一条草稿')
+        QTest.keyClick(w.input, Qt.Key_Return)
+        w.pane.send_button.click()
+        w.send()
+        assert service.call_count == 1 and w.input.toPlainText() == '下一条草稿'
+        w.pane.show_part()
+        assert not w.waiting and not w.pane.transcript.dots.isVisible() and w.pane.send_button.isEnabled()
         assert w.last[0] == 'X47' and w.rate.isEnabled() and not Feedback().path.exists()
         assert service.call_count == 1 and len(w.pane.history) == 4
         if os.name == 'nt':

@@ -33,8 +33,8 @@ from app.ai_knowledge import knowledge_text, OUTLOOK_HEADING, SOURCES_HEADING
 from app.ai_memory import (MEMORY_LIMIT, MEMORY_SCOPES, memory_for_chat, memory_scope,
                            requested_note, scoped_line, with_note)
 from app.ai_dialogue_examples import load_dialogue_examples, local_quote_reply
-from app.ai_reply import (continue_reply, finish_reply, next_question, pause_ms, question_waiting, reply_batches,
-                          reply_interruption)
+from app.ai_reply import (continue_reply, delivery_batches, display_part, finish_reply, next_question, pause_ms,
+                          question_waiting, reply_interruption)
 from app.ai_actions import parse_action
 from app.ai_search import search, search_query, validate_query, safe_link
 from app.ui.ai_actions import AssistantActions
@@ -445,6 +445,7 @@ class AIAssistantDialog(QDialog):
         self.trial_number = None
         self.reply_timer = QTimer(self)
         self.reply_timer.setSingleShot(True)
+        self.reply_timer.setTimerType(Qt.PreciseTimer)
         self.reply_timer.timeout.connect(self._show_part)
         tabs = QTabWidget(self)
         root = QVBoxLayout(self)
@@ -1097,7 +1098,7 @@ class AIAssistantDialog(QDialog):
             dialog.deleteLater()
 
     def review_memory(self, suggestion=None, *, find=None):
-        if self.worker is not None:
+        if self.worker is not None or self.pending_parts:
             return
         if not self.long_reply:
             self._reveal_all()
@@ -1255,7 +1256,7 @@ class AIAssistantDialog(QDialog):
 
     def send_message(self):
         message = self.message.toPlainText().strip()
-        if not message or self.worker is not None:
+        if not message or self.worker is not None or self.pending_parts:
             return
         once = self.base_once.isChecked()
         local_reply = (self.pending_parts or self.later_batches) and not (self.search_once.isChecked() or once)
@@ -1344,6 +1345,8 @@ class AIAssistantDialog(QDialog):
         self._start_chat(message)
 
     def _start_chat(self, message, *, query=None, base_once=False):
+        if self.worker is not None or self.pending_parts:
+            return
         if not self._has_key and not self.key.text().strip():
             self.status.setText('请先在 API 配置中填写' + self.provider.currentText() + '的 API Key。')
             return
@@ -1376,15 +1379,7 @@ class AIAssistantDialog(QDialog):
             self.search_once.setChecked(False)
             self.source_bar.hide()
         self._add_user_message(message)
-        self.base_once.setEnabled(False)
-        self.search_once.setEnabled(False)
-        self.send_button.setEnabled(False)
-        self.api_page.setEnabled(False)
-        self.memory_button.setEnabled(False)
-        self.growth_button.setEnabled(False)
-        self.feedback_button.setEnabled(False)
-        self.review_button.setEnabled(False)
-        self.clear_button.setEnabled(False)
+        self._set_waiting(True)
         self.status.setText(f'八千代正在用{service}搜索…' if query is not None else '八千代正在回复…')
         self.pet.set_state('thinking')
         self.cancel_button.show()
@@ -1483,12 +1478,12 @@ class AIAssistantDialog(QDialog):
     def _answer(self, answer, *, one_sentence=False, more_room=False, standalone=''):
         self.standalone_reply = bool(standalone)
         question = standalone or (self.history[-1]['content'] if self.history else '')
-        self.later_batches = deque(reply_batches(answer, question, one_sentence=one_sentence, more_room=more_room))
+        self.later_batches = deque(delivery_batches(answer, question, one_sentence=one_sentence, more_room=more_room))
         self.long_reply = len(self.later_batches) > 1
         # Keep one history item. In a paused reply only the part actually
         # delivered belongs to the conversation, even between button clicks.
         if not self.standalone_reply:
-            self.history.append({'role': 'assistant', 'content': '' if self.long_reply else answer})
+            self.history.append({'role': 'assistant', 'content': ''})
         self._continue_reply()
 
     def _question_waiting(self, message=None):
@@ -1499,20 +1494,28 @@ class AIAssistantDialog(QDialog):
                 next_question(message, shown, next_part))
 
     def _continue_reply(self):
-        self.reply_timer.stop()
         if not self.pending_parts and self.later_batches:
             if self._question_waiting():
                 self.transcript.question_position = len(self.history) // 2, len(self.history[-1]['content'])
             self.pending_parts = self.later_batches.popleft()
-        self._show_part()
+            self._wait_part()
 
-    def _show_part(self):
+    def _wait_part(self):
+        self._set_waiting(True)
+        self.more_button.hide()
+        self.reveal_button.hide()
+        self.stop_reply_button.show()
+        self.status.setText('八千代正在回复…')
+        self.reply_timer.start(pause_ms(self.pending_parts[0]))
+
+    def _show_part(self, *, immediate=False):
+        self.reply_timer.stop()
         if not self.pending_parts:
             return
         raw = self.pending_parts.pop(0)
-        if self.long_reply and not self.standalone_reply:
+        if not self.standalone_reply:
             self.history[-1]['content'] += raw
-        part = raw.strip()
+        part = display_part(raw, self.history[-2]['content']) if not self.standalone_reply else raw.strip()
         self.transcript.assistant(part, turn=self.trial_number if self.standalone_reply else len(self.history) // 2)
         self.pet.set_state('speaking', part)
         remaining = bool(self.pending_parts or self.later_batches)
@@ -1520,9 +1523,11 @@ class AIAssistantDialog(QDialog):
         self.stop_reply_button.setVisible(remaining)
         self.more_button.setVisible(remaining and not self.pending_parts)
         if self.pending_parts:
-            self.status.setText('八千代还在说…')
-            self.reply_timer.start(pause_ms(part))
-        elif self.later_batches:
+            if not immediate:
+                self._wait_part()
+            return
+        self._set_waiting(self.worker is not None)
+        if self.later_batches:
             waiting = self._question_waiting()
             self.more_button.setText('下一个问题' if waiting else '接着说')
             self.more_button.setToolTip('跳过这一问，听已经收到的下一问。' if waiting else '接着听已收到的下一段，不会再请求模型。')
@@ -1546,17 +1551,23 @@ class AIAssistantDialog(QDialog):
         self.more_button.hide()
         self.reveal_button.hide()
         self.stop_reply_button.hide()
+        self._set_waiting(self.worker is not None)
 
     def _spoken_so_far(self):
-        text = self.history[-1]['content']
-        unseen = 0 if self.long_reply else sum(len(part) for part in self.pending_parts)
-        return (text[:-unseen] if unseen else text).rstrip()
+        return self.history[-1]['content'].rstrip()
 
     def _stop_reply(self):
         if not self.pending_parts and not self.later_batches:
             return
         if not self.standalone_reply:
-            self.history[-1]['content'] = self._spoken_so_far()
+            delivered = self._spoken_so_far()
+            if delivered:
+                self.history[-1]['content'] = delivered
+            else:
+                del self.history[-2:]
+                if self.history:
+                    self.transcript.turn_gaps.add(len(self.history) // 2)
+                self.last_references = None
         self._clear_delivery()
         self.pet.set_state('idle')
         self.status.setText('已停止，未显示的内容不会带入后续对话。')
@@ -1567,8 +1578,8 @@ class AIAssistantDialog(QDialog):
             for batch in self.later_batches:
                 self.pending_parts.extend(batch)
             self.later_batches.clear()
-            self.pending_parts = [''.join(self.pending_parts)]
-            self._show_part()
+            while self.pending_parts:
+                self._show_part(immediate=True)
 
     def _fail(self, error):
         failed = self.history.pop()['content']
@@ -1592,15 +1603,15 @@ class AIAssistantDialog(QDialog):
         self.request_timer.stop()
         self.worker = None
         self.cancel_button.hide()
-        self.api_page.setEnabled(True)
-        self.base_once.setEnabled(True)
-        self.search_once.setEnabled(True)
-        self.send_button.setEnabled(True)
-        self.memory_button.setEnabled(not self._private_locked)
-        self.growth_button.setEnabled(True)
-        self.feedback_button.setEnabled(True)
-        self.review_button.setEnabled(True)
-        self.clear_button.setEnabled(True)
+        self._set_waiting(bool(self.pending_parts))
+
+    def _set_waiting(self, waiting):
+        # The HTTP request and the pauses between sentences form a single turn.
+        self.transcript.set_waiting(waiting)
+        for widget in (self.send_button, self.api_page, self.base_once, self.search_once,
+                       self.growth_button, self.feedback_button, self.review_button, self.clear_button):
+            widget.setEnabled(not waiting)
+        self.memory_button.setEnabled(not waiting and not self._private_locked)
 
     def closeEvent(self, event):
         if self.worker is not None:

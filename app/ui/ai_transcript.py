@@ -1,9 +1,44 @@
 """Selectable chat text. Only the application assigns speakers and formatting."""
-from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QColor, QFont, QTextBlockFormat, QTextCharFormat, QTextCursor
-from PySide6.QtWidgets import QTextEdit
+from math import sin, tau
+from time import monotonic
+
+from PySide6.QtCore import QPointF, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QPainter, QTextBlockFormat, QTextCharFormat, QTextCursor
+from PySide6.QtWidgets import QTextEdit, QWidget
 
 from app.ai_persona import CHARACTER_NAME
+
+
+class WaitingDots(QWidget):
+    """A non-selectable indicator outside the conversation document."""
+    def __init__(self, parent):
+        super().__init__(parent)
+        self.setAccessibleName('八千代正在回复')
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setFixedSize(46, 28)
+        self.timer = QTimer(self)
+        self.timer.setInterval(33)
+        self.timer.timeout.connect(self.update)
+        self.hide()
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self.timer.start()
+
+    def hideEvent(self, event):
+        self.timer.stop()
+        super().hideEvent(event)
+
+    def paintEvent(self, event):
+        phase = monotonic() * tau / 1.15
+        with QPainter(self) as painter:
+            painter.setRenderHint(QPainter.Antialiasing)
+            painter.setPen(Qt.NoPen)
+            painter.setBrush(QColor('#46649a'))
+            for i in range(3):
+                wave = sin(phase - i * tau / 5)
+                painter.setOpacity(0.73 + 0.26 * wave)
+                painter.drawEllipse(QPointF(8 + i * 14, 14 - 4 * wave), 3.3, 3.3)
 
 
 class ChatTranscript(QTextEdit):
@@ -16,8 +51,20 @@ class ChatTranscript(QTextEdit):
         self.setStyleSheet('QTextEdit { background: #fffefd; color: #403935; font-size: 14px;'
                            'border: 1px solid #e5dcd4; border-radius: 10px; }')
         self.document().setDocumentMargin(14)
+        self.dots = WaitingDots(self)
         self._speaker = ''
         self.forget_turns()
+
+    def set_waiting(self, waiting):
+        if waiting == (not self.dots.isHidden()):
+            return
+        bar = self.verticalScrollBar()
+        at_end = bar.maximum() - bar.value() <= 2
+        self.setViewportMargins(0, 0, 0, 32 if waiting else 0)
+        self.dots.move(12, self.height() - 33)
+        self.dots.setVisible(waiting)
+        if at_end:
+            bar.setValue(bar.maximum())
 
     def forget_turns(self):
         # A provider change leaves old text visible, but its turn numbers no
@@ -37,6 +84,7 @@ class ChatTranscript(QTextEdit):
         self.session = object()
 
     def clear(self):
+        self.set_waiting(False)
         self.forget_turns()
         self._speaker = ''
         super().clear()
@@ -164,5 +212,7 @@ class ChatTranscript(QTextEdit):
         bar = self.verticalScrollBar()
         at_end = bar.maximum() - bar.value() <= 2
         super().resizeEvent(event)
+        if hasattr(self, 'dots'):
+            self.dots.move(12, self.height() - 33)
         if at_end:
             bar.setValue(bar.maximum())

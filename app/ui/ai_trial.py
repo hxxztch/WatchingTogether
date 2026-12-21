@@ -12,7 +12,7 @@ from app.ai_baseline import author_workspace
 from app.ai_edition import NoteTrial, Preview, comparable_turn, comparison_id, trial_settings
 from app.ai_memory_store import StoreError
 from app.ai_providers import PROVIDERS, profile
-from app.ai_reply import reply_batches
+from app.ai_reply import delivery_batches, display_part, pause_ms
 from app.ai_scenarios import Scenario, ScenarioStore
 from app.ai_search import validate_query
 from app.ai_trial import inspect_trial, needs_trial_context, shared_history, shared_turns, trial_route
@@ -47,6 +47,12 @@ class TrialPane:
         self.summary = label()
         layout.addWidget(self.summary, 1, column, Qt.AlignTop)
         self.transcript = ChatTranscript()
+        self.speech = deque()
+        self.reply_timer = QTimer(self.transcript)
+        self.reply_timer.setSingleShot(True)
+        self.reply_timer.setTimerType(Qt.PreciseTimer)
+        self.reply_timer.timeout.connect(self.show_part)
+        self.on_done = self.on_speech = None
         self.transcript.setPlaceholderText('独立的新用户对话')
         layout.addWidget(self.transcript, 2, column)
         self.info = label()
@@ -76,27 +82,65 @@ class TrialPane:
             button.setAccessibleName(title + button.text())
         self.send_button.setText('发给' + title)
 
-    def add(self, question, answer, *, one_sentence=False, more_room=False, trial_input=b'', **tags):
+    def add(self, question, answer, *, one_sentence=False, more_room=False, trial_input=b'',
+            user_visible=False, on_done=None, on_speech=None, **tags):
         self.last_input = trial_input
-        self.pending = deque([[answer]] if tags else reply_batches(
+        self.pending = deque([[answer]] if tags else delivery_batches(
             answer, question, one_sentence=one_sentence, more_room=more_room))
         self.history.extend([{'role': 'user', 'content': question}, {'role': 'assistant', 'content': '', **tags}])
-        self.transcript.user(question)
-        self.advance()
+        if not user_visible:
+            self.transcript.user(question)
+        self.advance(on_done=on_done, on_speech=on_speech)
 
-    def advance(self, *, all_parts=False):
-        """Share the ordinary chat's pauses. Only visible speech may enter its next request."""
-        while self.pending:
-            batch = self.pending.popleft()
-            self.history[-1]['content'] += ''.join(batch)
-            for part in batch:
-                self.transcript.assistant(part.strip())
-            if not all_parts:
-                break
+    def advance(self, *, all_parts=False, on_done=None, on_speech=None):
+        """An explicit reveal or a static review can show a batch without a timer."""
+        if not self.pending or self.speech:
+            return
+        self.speech.extend(self.pending.popleft())
+        if all_parts:
+            while self.pending:
+                self.speech.extend(self.pending.popleft())
+        self.more.hide()
+        self.reveal.hide()
+        self.on_done, self.on_speech = on_done, on_speech
+        if on_done and not all_parts:
+            self.transcript.set_waiting(True)
+            self.reply_timer.start(pause_ms(self.speech[0]))
+        else:
+            while self.speech:
+                self.show_part(immediate=True)
+
+    def show_part(self, *, immediate=False):
+        self.reply_timer.stop()
+        if not self.speech:
+            return
+        part = self.speech.popleft()
+        self.history[-1]['content'] += part
+        text = (part.strip() if self.history[-1].get('web_search') or self.history[-1].get('local_reference')
+                else display_part(part, self.history[-2]['content']))
+        self.transcript.assistant(text)
+        if self.on_speech:
+            self.on_speech(text)
+        if self.speech:
+            if not immediate:
+                self.reply_timer.start(pause_ms(self.speech[0]))
+            return
+        self.transcript.set_waiting(False)
         for button in (self.more, self.reveal):
             button.setVisible(bool(self.pending))
+        done = self.on_done
+        self.on_done = self.on_speech = None
+        if done:
+            done()
 
     def discard_tail(self):
+        self.reply_timer.stop()
+        if self.speech and self.history and not self.history[-1]['content']:
+            del self.history[-2:]
+            self.last_input = b''
+        self.speech.clear()
+        self.on_done = self.on_speech = None
+        self.transcript.set_waiting(False)
         self.pending.clear()
         self.more.hide()
         self.reveal.hide()
@@ -321,7 +365,7 @@ class TrialDialog(QDialog):
         return any(len(p.history) > len(self.common) * 2 for p in self.panes)
 
     def set_order(self, hidden):
-        if self.worker or self.started():
+        if self.destination or self.started():
             return
         self.blind_first = choice(('current', 'candidate')) if hidden else ''
         self.masked = hidden
@@ -348,7 +392,7 @@ class TrialDialog(QDialog):
                                 '本机检查这句话会带上哪些资料和习惯，不请求模型。')
 
     def reveal_versions(self):
-        if self.worker or not self.masked:
+        if self.destination or not self.masked:
             return
         self.masked = False
         self.identify_sides()
@@ -362,19 +406,19 @@ class TrialDialog(QDialog):
             self.status.setText('已停止试用并清空两边的对话。已发送的内容无法撤回。')
         else:
             self.status.setText('可用同一句话分别试聊。右侧回复下方会显示有没有用到笔记。')
-        self.right.send_button.setEnabled(checked and self.worker is None)
+        self.right.send_button.setEnabled(checked and self.destination is None)
         self.update_repeat()
 
     def update_repeat(self):
-        available = not self.message.toPlainText() and self.worker is None
+        available = not self.message.toPlainText() and self.destination is None
         if self.context_button is not None:
-            self.context_button.setEnabled(not self.worker)
-            self.scenario_button.setEnabled(not self.worker)
+            self.context_button.setEnabled(not self.destination)
+            self.scenario_button.setEnabled(not self.destination)
         if self.blind is not None:
             started = self.started()
-            self.blind.setEnabled(not self.worker and not started)
-            self.unmask.setEnabled(not self.worker and started)
-        self.inspect.setEnabled(not self.masked and not self.worker and bool(self.message.toPlainText().strip()))
+            self.blind.setEnabled(not self.destination and not started)
+            self.unmask.setEnabled(not self.destination and started)
+        self.inspect.setEnabled(not self.masked and not self.destination and bool(self.message.toPlainText().strip()))
         self.pick.setEnabled(available)
         self.repeat.setEnabled(bool(self.last) and available)
         ready = self.ready_turn()
@@ -397,7 +441,7 @@ class TrialDialog(QDialog):
             self.evaluate.setToolTip('两边每轮提问相同时，可以私存本轮评价。含联网或原句核对的试聊请先重新开始。')
 
     def choose_scenario(self):
-        if self.worker or self.scenario_button is None:
+        if self.destination or self.scenario_button is None:
             return
         from app.ui.ai_scenarios import ScenarioDialog
         try:
@@ -412,7 +456,7 @@ class TrialDialog(QDialog):
             self.status.setText(str(exc))
 
     def compare_from_context(self):
-        if self.worker or self.context_button is None:
+        if self.destination or self.context_button is None:
             return
         from app.ui.ai_trial_context import TrialContextDialog
         sources = [(p.title, p.history) for p in self.panes if p.history and not p.pending]
@@ -442,7 +486,7 @@ class TrialDialog(QDialog):
 
     def inspect_message(self):
         question = self.message.toPlainText().strip()
-        if self.worker or self.masked or not question:
+        if self.destination or self.masked or not question:
             return
         sides = []
         for pane in self.panes:
@@ -465,11 +509,11 @@ class TrialDialog(QDialog):
             dialog.deleteLater()
 
     def advance(self, pane, *, all_parts=False):
-        if self.worker or not pane.pending:
+        if self.destination or not pane.pending:
             return
-        pane.advance(all_parts=all_parts)
-        self.update_repeat()
-        self.status.setText(pane.title + ('还有下文。' if pane.pending else '已显示完整回复。'))
+        self.destination = pane
+        self.begin_wait(pane)
+        pane.advance(all_parts=all_parts, on_done=self.delivered)
 
     def input_basis(self):
         """Only a categorical result goes into the optional review."""
@@ -481,7 +525,7 @@ class TrialDialog(QDialog):
         return 'setting' if left.history[:-2] == right.history[:-2] else 'history'
 
     def ready_turn(self):
-        if (self.worker or not self.started() or any(p.pending for p in self.panes)
+        if (self.destination or not self.started() or any(p.pending for p in self.panes)
                 or (self.allow_note is not None and not self.used_note)):
             return False
         return comparable_turn(self.left.history, self.panes[-1].history)
@@ -552,7 +596,7 @@ class TrialDialog(QDialog):
             dialog.deleteLater()
 
     def pick_sample(self):
-        if self.worker or self.message.toPlainText():
+        if self.destination or self.message.toPlainText():
             return
         from app.ui.ai_samples import SampleDialog
         from app.ui.ai_replay import BlindQuestionDialog
@@ -576,7 +620,7 @@ class TrialDialog(QDialog):
             dialog.deleteLater()
 
     def restart(self, *, closing=False):
-        if self.worker:
+        if self.destination:
             return
         if closing:
             self.common = ()
@@ -598,7 +642,7 @@ class TrialDialog(QDialog):
     def send(self, pane):
         from app.ui.ai_assistant import ChatWorker
         question = self.message.toPlainText().strip()
-        if self.worker or not question:
+        if self.destination or not question:
             return
         if pane is self.right and self.allow_note is not None and not self.allow_note.isChecked():
             self.status.setText('请先审阅正文，勾选本次试用后再发送。')
@@ -650,6 +694,12 @@ class TrialDialog(QDialog):
             self.status.setText('请求未能启动。')
             return
         self.message.clear()
+        pane.transcript.user(question)
+        self.begin_wait(pane)
+        self.timer.start()
+
+    def begin_wait(self, pane):
+        pane.transcript.set_waiting(True)
         if self.allow_note is not None:
             self.allow_note.setEnabled(False)
         for item in self.panes:
@@ -659,10 +709,12 @@ class TrialDialog(QDialog):
         self.reset.setEnabled(False)
         self.stop.show()
         self.status.setText(pane.title + '正在回复…')
-        self.timer.start()
+        self.update_repeat()
 
     def finish(self):
         self.timer.stop()
+        if self.destination:
+            self.destination.transcript.set_waiting(False)
         self.worker = self.destination = None
         self.stop.hide()
         for item in self.panes:
@@ -682,11 +734,17 @@ class TrialDialog(QDialog):
                 self.message.setPlainText(self.question)
             self.finish()
             self.status.setText('已停止等待。本轮未加入试聊，已发送的请求仍可能计费。')
+        elif self.destination:
+            self.destination.discard_tail()
+            self.finish()
+            self.status.setText('已停止。只保留已经显示的内容。')
 
     def collect(self):
         worker, pane = self.worker, self.destination
         if worker is None or worker.is_alive():
             return
+        self.timer.stop()
+        self.worker = None
         try:
             if not worker.result or worker.error:
                 if not self.message.toPlainText():
@@ -694,13 +752,14 @@ class TrialDialog(QDialog):
                 self.status.setText(worker.error or '没有收到回复。')
                 return
             if worker.query is not None:
-                pane.add(self.question, worker.result.text, web_search=True)
+                pane.add(self.question, worker.result.text, user_visible=True, web_search=True)
                 for src in worker.result.sources:
                     pane.transcript.appendPlainText(f'[{src.number}] {src.title} {src.url}')
                 pane.info.setText('联网只使用查询和公开的搜索提示。')
             else:
                 pane.add(self.question, worker.result, one_sentence=worker.growth.one_sentence,
-                         more_room=worker.growth.more_room, trial_input=worker.growth.trial_input)
+                         more_room=worker.growth.more_room, trial_input=worker.growth.trial_input,
+                         user_visible=True, on_done=self.delivered)
                 refs = worker.growth.references
                 details = list(refs.edition_labels()) + list(refs.knowledge)
                 if self.allow_note is not None and pane is self.right:
@@ -711,14 +770,21 @@ class TrialDialog(QDialog):
                     details.append(refs.outlook)
                 pane.info.setText('本轮参考　' + ('、'.join(details) or '基础设定'))
             self.last = self.question
-            if pane.pending:
-                self.status.setText(pane.title + '还有下文。可以直接接话，未显示的部分不会带入下一轮。')
-            elif self.comparison and self.input_basis():
-                self.status.setText(TRIAL_INPUTS[self.input_basis()])
-            else:
-                self.status.setText('已回复。可点“填入上一句”在另一边比较。' if self.right else '已回复。')
+            if not pane.speech:
+                self.delivered()
         finally:
-            self.finish()
+            if self.destination and not pane.speech:
+                self.finish()
+
+    def delivered(self):
+        pane = self.destination
+        self.finish()
+        if pane.pending:
+            self.status.setText(pane.title + '还有下文。可以直接接话，未显示的部分不会带入下一轮。')
+        elif self.comparison and self.input_basis():
+            self.status.setText(TRIAL_INPUTS[self.input_basis()])
+        else:
+            self.status.setText('已回复。可点“填入上一句”在另一边比较。' if self.right else '已回复。')
 
     def done(self, result):
         self.cancel()

@@ -48,13 +48,15 @@ def main():
         if failures:
             raise failures[0][1]
 
-    def wait_for_reply(dialog):
+    def wait_for_reply(dialog, *, first=True):
         deadline = time.monotonic() + 5
         while dialog.worker is not None:
             app.processEvents()
             if time.monotonic() > deadline:
                 raise AssertionError('AI worker did not finish')
             time.sleep(0.01)
+        if first and dialog.pending_parts:
+            dialog._show_part()
         assert not failures, 'Qt callback failed'
 
     with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, LOCALAPPDATA=directory), \
@@ -193,77 +195,71 @@ def main():
         second = '鼓手一紧张会不会打得越来越快？'
         answer = first + second
 
-        def begin_reply():
+        from app.ai_reply import pause_ms
+        dots = dialog.transcript.dots
+
+        def begin_reply(*, show_first=True):
             dialog.new_conversation()
             dialog.message.setPlainText('今晚想看什么？')
             with patch('app.ui.ai_assistant.complete', return_value=answer) as api:
                 dialog.send_button.click()
-                wait_for_reply(dialog)
+                assert not dialog.send_button.isEnabled() and dots.isVisible()
+                wait_for_reply(dialog, first=False)
                 api.assert_called_once()
-            assert dialog.history[-1] == {'role': 'assistant', 'content': answer}
-            assert dialog.reveal_button.isVisible() and dialog.reply_timer.isActive()
-            assert dialog.send_button.isEnabled()
-            assert first in dialog.transcript.toPlainText()
-            assert second not in dialog.transcript.toPlainText()
-
-        def check_done():
-            assert not dialog.reply_timer.isActive() and not dialog.pending_parts
-            assert not dialog.reveal_button.isVisible()
-            assert dialog.transcript.toPlainText().count(second) == 1
-            assert dialog.transcript.toPlainText().count('八千代：') == sum(
-                item['role'] == 'assistant' for item in dialog.history)
+            assert dialog.history[-1] == {'role': 'assistant', 'content': ''}
+            assert not dialog.reveal_button.isVisible() and dialog.reply_timer.isActive()
+            assert dialog.reply_timer.interval() == pause_ms(first)
+            assert not dialog.send_button.isEnabled() and dots.timer.isActive()
+            assert first not in dialog.transcript.toPlainText()
+            if show_first:
+                dialog._show_part()
+                assert dialog.history[-1]['content'] == first
+                assert first in dialog.transcript.toPlainText()
+                assert dialog.reply_timer.interval() == pause_ms(second)
+                assert second not in dialog.transcript.toPlainText()
+                assert not dialog.send_button.isEnabled() and dots.isVisible()
 
         with patch.object(dialog.pet, 'set_state', wraps=dialog.pet.set_state) as state:
             begin_reply()
             state.assert_called_with('speaking', first)
-            deadline = time.monotonic() + 3
-            while dialog.pending_parts and time.monotonic() < deadline:
+            start = time.monotonic()
+            while dialog.pending_parts and time.monotonic() < start + 5:
                 app.processEvents()
                 time.sleep(0.01)
-            check_done()
+            assert time.monotonic() - start >= pause_ms(second) / 1000 - 0.1
+            assert dialog.history[-1]['content'] == answer and not dialog.pending_parts
+            assert dialog.transcript.toPlainText().count(second) == 1
+            assert dialog.send_button.isEnabled() and not dots.isVisible() and not dots.timer.isActive()
             state.assert_called_with('speaking', second)
 
-        begin_reply()
-        dialog.reveal_button.click()
-        check_done()
-
-        replacements = ('换个话题吧。', '等等，我说的是你自己想看什么。', '先不聊电影了，讲讲松饼。',
-                        '刚才没听清，再说一遍好吗？', '换个说法。', '你怎么又把问题推给我了？',
-                        '像在背台词。', '听起来还是很有 AI 味。', '你这句太像客服了。今晚想吃什么？')
-        for interrupt in ('button', '别讲了。', '等等，别讲了。', '八千代，等一下！', *replacements):
-            begin_reply()
+        for show_first in (False, True):
+            begin_reply(show_first=show_first)
             assert dialog.stop_reply_button.isVisible()
             with patch('app.ui.ai_assistant.complete', return_value='好呀。') as api:
-                if interrupt == 'button':
-                    dialog.stop_reply_button.click()
-                else:
-                    dialog.message.setPlainText(interrupt)
+                for draft in ('换个话题。', '接着说', '立即看完', '先说到这', '明天再看吧。'):
+                    dialog.message.setPlainText(draft)
                     dialog.send_button.click()
-                if interrupt in replacements:
-                    wait_for_reply(dialog)
-                    api.assert_called_once()
-                    assert api.call_args.args[0][1]['content'] == first
-                    assert api.call_args.args[0][-1]['content'] == interrupt
-                else:
-                    api.assert_not_called()
-                    assert dialog.pet._state == 'idle'
+                    dialog.send_message()
+                    dialog._start_chat(draft)
+                    assert not dialog.worker and dialog.message.toPlainText() == draft
+                    assert dialog.pending_parts and not dialog.send_button.isEnabled()
+                    assert not api.called
+                dialog.stop_reply_button.click()
+                assert not dialog.pending_parts and not dots.timer.isActive()
+                assert dialog.send_button.isEnabled() and dialog.message.toPlainText() == draft
+                assert not dialog.reply_timer.isActive()
                 dialog.reply_timer.timeout.emit()
-                assert not dialog.stop_reply_button.isVisible() and not dialog.reveal_button.isVisible()
-                assert not dialog.message.toPlainText()
-                assert not dialog.reply_timer.isActive() and not dialog.pending_parts
                 assert second not in dialog.transcript.toPlainText() and second not in str(dialog.history)
-                assert dialog.history[1]['content'] == first
-
-        begin_reply()
-        dialog.message.setPlainText('明天再看吧。')
-        with patch('app.ui.ai_assistant.complete', return_value='好呀。') as api:
-            dialog.send_button.click()
-            wait_for_reply(dialog)
-            assert api.call_args.args[0][1]['content'] == answer
-            assert len(api.call_args.args[0]) == 3
-        check_done()
-        transcript = dialog.transcript.toPlainText()
-        assert transcript.index(second) < transcript.index('明天再看吧。')
+                if show_first:
+                    assert dialog.history[1]['content'] == first
+                else:
+                    assert not dialog.history
+                dialog.send_button.click()
+                wait_for_reply(dialog)
+                api.assert_called_once()
+                history = api.call_args.args[0]
+                assert len(history) == (3 if show_first else 1)
+                assert second not in str(history) and history[-1]['content'] == draft
 
         begin_reply()
         dialog.new_conversation()
@@ -638,7 +634,7 @@ def main():
             dialog.send_button.click()
             wait_for_reply(dialog)
             assert api.call_count == 2 and len(dialog.history) == 2
-            assert dialog.history[1]['content'] == '我想再试一次。\n\n这回换我先来。'
+            assert dialog.history[1]['content'] == '我想再试一次。\n\n'
             assert dialog.pending_parts
             dialog.stop_reply_button.click()
             assert dialog.history[1]['content'] == '我想再试一次。'
@@ -1011,6 +1007,8 @@ def main():
             assert complete.call_args.args[1]['user_name'] == '小明'
         assert '八千代：你好，小明' in dialog.transcript.toPlainText()
         assert dialog.pet._state == 'speaking'
+        assert dialog.pending_parts and not dialog.send_button.isEnabled()
+        dialog._show_part()
         assert dialog.send_button.isEnabled()
         assert dialog.memory_button.isEnabled()
         assert len(dialog.history) == 2

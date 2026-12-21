@@ -14,6 +14,7 @@ from app.ai_learning import (adjacent_preference, answer_suggestion, character_p
 from app.ai_memory_requests import memory_request, temporary_scope
 from app.ai_memory_store import MemoryStore, StoreConflict, StoreError
 from app.ai_personal_context import private_field
+from app.ai_social import intimate_name
 from app.ai_taste import PERSONAL_TASTE, asks_instead_of_tells, reconsidered, work_invitation
 from app.ai_turn import active_request, denied_inference, describes_omission, mistaken_listener
 from app.ai_voice import (HABIT_LABELS, HABIT_NAMES, LISTEN_FIRST, consecutive_questions, current_habits, describe_turn,
@@ -325,6 +326,8 @@ class GrowthTurn:
                                                     history[-2]['content'], self.records, self.key)
 
     def address(self, manual, revision):
+        if intimate_name(manual):
+            return ''
         if not manual or self.store is None:
             return manual
         if any(p.key == 'name' for p in self.proposals):

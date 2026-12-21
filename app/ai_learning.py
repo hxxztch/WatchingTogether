@@ -21,6 +21,7 @@ from app.ai_taste import (NAMED_SONG as _SONG, PERSONAL_TASTE, REMEMBER_KEYS, TA
                           asks_instead_of_tells, confirms_previous,
                           corrected_taste, direct_question, disputed_taste, focus_object, her_food_question, reconsidered, reported_taste,
                           paired_tastes, preference_works, separate_requests, taste_lookup, ungrounded_question, work_invitation)
+from app.ai_social import hurt_by_name, intimate_name, intimate_request
 from app.ai_turn import (DELIVERY_TURN, LIKES_DELIVERY, PRAISE_SUPPORT, active_request, before_example, denied_inference,
                          NICKNAME as _NICKNAME, STOP_NICKNAME as _STOP_NAME,
                          described_delivery, describes_someone_remembering,
@@ -495,12 +496,14 @@ def mixed_note(text, proposals):
 
 def current_nickname(records, manual='', revision='', key=''):
     """Resolve one active nickname. A later settings edit always wins, even A → B → A."""
+    if intimate_name(manual):
+        manual = ''
     row = next((r for r in usable_records(records) if r.kind == 'preference' and r.key == 'name'), None)
     if (not row or (manual and row.name_revision != (revision or 'legacy'))
             or not safe_personal(row.text, key)):
         return manual, None
     match = (_NICKNAME if row.enabled else _STOP_NAME).fullmatch(row.text.strip(' 。！.!~～'))
-    if not match:
+    if not match or (row.enabled and (intimate_request(row.text) or hurt_by_name(row.text))):
         return manual, None
     return (match['name'] if row.enabled else ''), row
 
@@ -684,6 +687,8 @@ def proposals_for(message, key='', *, records=()):
                                 or _STOP_NAME.fullmatch(phrase) or _PACT.fullmatch(phrase)):
             continue
         if _NICKNAME.fullmatch(phrase):
+            if intimate_request(phrase) or hurt_by_name(phrase):
+                continue
             # “别再叫我小夏了，改叫我小雨” has one final choice.
             proposals = [p for p in proposals if p.key != 'name' or p.enabled]
             proposals.append(personal_record('preference', phrase, pending=uncertain))
@@ -926,7 +931,8 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
         requested_titles = preference_names if r.kind == 'preference' else works
         recorded_titles = preference_works(r.text, r.key) if r.kind == 'preference' else titles(r.text)
         if r.kind == 'preference':
-            if r.key == 'name' and r.origin == 'chat' and not _NICKNAME.fullmatch(r.text.strip(' 。！.!~～')):
+            if r.key == 'name' and (intimate_request(r.text) or hurt_by_name(r.text)
+                                    or (r.origin == 'chat' and not _NICKNAME.fullmatch(r.text.strip(' 。！.!~～')))):
                 continue
             if (r.origin == 'chat' and r.key.startswith('taste/')
                     and (asks_instead_of_tells(r.text) or reconsidered(r.text) or speech_objection(r.text))):

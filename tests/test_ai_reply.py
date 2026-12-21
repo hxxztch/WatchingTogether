@@ -337,7 +337,8 @@ class ReplyTests(unittest.TestCase):
                 answer = ''.join(expected)
                 self.assertEqual(reply_parts(answer), expected)
                 self.assertEqual(''.join(reply_parts(answer)), answer)
-        self.assertLessEqual(pause_ms('一' * 120), 2000)
+        self.assertEqual(pause_ms('嗯'), 1000)
+        self.assertEqual(pause_ms('一' * 120), 5000)
         self.assertGreater(pause_ms('一' * 20), pause_ms('一' * 8))
 
     def test_copyable_or_explicit_answers_arrive_together(self):

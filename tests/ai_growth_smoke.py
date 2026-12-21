@@ -49,6 +49,8 @@ def main():
             if time.monotonic() > end:
                 raise AssertionError('No response from the mock transport.')
             time.sleep(0.01)
+        while w.pending_parts:
+            w._show_part()
         if failures:
             raise failures[0]
 
@@ -328,6 +330,7 @@ def main():
                     w.send_button.click()
                 else:
                     w.reveal_button.click()
+                wait()
             request = send('《第一站》。', '这名字真好听。')
             assert set(w.history[1]) == {'role', 'content'}
             assert '_question_position' not in str(request)
@@ -422,6 +425,7 @@ def main():
         with patch('app.ai_assistant._open_chat', side_effect=AssertionError('Should be local')):
             w.message.setPlainText('接着说')
             w.send_button.click()
+            wait()
             assert not w.worker and w.history[-1]['content'] == '好呀。等一下！'
             assert w.more_button.isVisible()
         following = send('外面是晴天。')
