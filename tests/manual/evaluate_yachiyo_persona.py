@@ -6,8 +6,10 @@ import sys
 from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-from app.ai_assistant import complete, preferences
+sys.path.insert(1, str(ROOT / 'tests'))
+from app.ai_assistant import complete
 from app.ai_dialogue_examples import load_dialogue_examples
+from manual.yachiyo_public_trial import public_preferences, public_snapshot
 OUT = ROOT / 'docs/nuwa-yachiyo/references/research/persona-validation-20261214'
 
 def main():
@@ -15,7 +17,7 @@ def main():
     if dest.exists():
         raise SystemExit('Refusing to overwrite evaluation records.')
     cases = json.loads((OUT / 'before-prompts.json').read_text(encoding='utf-8'))
-    prefs = {**preferences(), 'persona': '', 'memory': '', 'user_name': '', 'style': 'balanced'}
+    prefs = public_preferences()
     records = []
     def request(question, arm, fixed=None):
         row = {'question': question, 'arm': arm, 'requested_model': prefs['model'],
@@ -25,7 +27,8 @@ def main():
             if fixed is None:
                 answer = complete(history, prefs, timeout=50)
             else:
-                with patch('app.ai_assistant.messages_for', return_value=fixed):
+                messages, row['excluded_novel_examples'] = public_snapshot(question, fixed)
+                with patch('app.ai_assistant.messages_for', return_value=messages):
                     answer = complete(history, prefs, timeout=50)
             matches = []
             for scene in load_dialogue_examples()['scenes']:

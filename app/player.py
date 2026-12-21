@@ -158,8 +158,14 @@ class MpvWidget(QWidget):
         self._mpv_warning_count = 0
         self._ensure_player()
         self._loading, self._loading_path = True, path
-        options = {"start": str(max(0, position or 0)), "pause": "no" if playing else "yes",
-                   "audio-files": audio or ""}
+        options = {"pause": "no" if playing else "yes"}
+        # Starting from the beginning needs no seek, including on live streams.
+        if position and position > 0:
+            options["start"] = str(position)
+        # loadfile options apply to this file. An empty audio-files value asks
+        # mpv to open a second file with an empty path.
+        if audio:
+            options["audio-files"] = audio
         if bilibili:
             options["referrer"] = "https://www.bilibili.com/"
             options["user-agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"

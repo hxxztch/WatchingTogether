@@ -7,6 +7,7 @@ from PyInstaller.utils.hooks import collect_all, copy_metadata
 root = Path(SPECPATH).parent
 sys.path.insert(0, str(root))
 from app.version import CLIENT_NAME, CLIENT_VERSION
+from app.ai_assets import release_assets
 
 qt = Path(PySide6.__file__).parent
 schannel = qt / 'plugins' / 'tls' / 'qschannelbackend.dll'
@@ -34,7 +35,7 @@ helper = root / 'tools/cloudflared.exe'
 from app.tunnel import CLOUDFLARED_SHA256
 if not helper.is_file() or hashlib.sha256(helper.read_bytes()).hexdigest() != CLOUDFLARED_SHA256:
     raise RuntimeError('Run packaging/fetch_cloudflared.ps1 before building the integrated client')
-data = [(str(root / 'assets'), 'assets'), (str(helper), 'tools'),
+data = release_assets(root) + [(str(helper), 'tools'),
         (str(root / 'packaging/apply_update.ps1'), 'updater'),
         (str(root / 'THIRD-PARTY-CLOUDFLARED.txt'), '.'),
         (str(opus_license), 'tools/opus'), (str(speech_license), 'tools/speexdsp')] + yd_data

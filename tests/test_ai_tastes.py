@@ -1,0 +1,477 @@
+"""Private tastes, titles and choices across an existing and a new local notebook."""
+from dataclasses import replace
+import io
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from app.ai_assistant import complete, messages_for
+from app.ai_baseline import author_workspace
+from app.ai_growth import GrowthTurn
+from app.ai_habit_context import voice_scopes
+from app.ai_learning import personal_record, proposals_for, recall
+from app.ai_memory import memory_for_chat
+from app.ai_memory_store import MemoryStore, NotebookSnapshot
+from app.ai_providers import PROVIDERS
+from app.ai_taste import separate_requests
+from app.ai_trial import inspect_memory
+from app.ai_voice import feedback
+
+
+def texts(rows, question, **kwargs):
+    return [item['内容'] for item in recall(rows, question, **kwargs)]
+
+
+class TasteRecallTests(unittest.TestCase):
+    def setUp(self):
+        self.rows = [personal_record('preference', line) for line in (
+            '我喜欢看推理片', '我不喜欢看恐怖片', '我爱吃苹果', '我不吃牛肉', '我喜欢喝红茶',
+            '我讨厌喝牛奶', '我喜欢听《咖啡》', '我爱吃抹茶蛋糕')]
+
+    def test_remember_my_favorite_and_confirmation_of_one_item_are_different(self):
+        for question, wanted in (
+                ('你记得我喜欢的歌吗？', {6}), ('我喜欢的电影呢？', {0}),
+                ('你知道我讨厌的饮料吗？', {5}), ('还记得我喜欢喝的饮品么', {4}),
+                ('我喜欢的食物？', {2, 7}), ('你记得我不喜欢看的电影吗', {1}),
+                ('你还记得我喜欢的那首歌叫什么吗？', {6}), ('我最喜欢听的歌叫啥名字', {6}),
+                ('我喜欢那首歌吗？', set()), ('我喜欢喝咖啡吗？', set()),
+                ('你还记得我喜欢的那部电影吗？', set()), ('你记得我喜欢听《冬雪》吗？', set())):
+            with self.subTest(question=question):
+                self.assertEqual(set(texts(self.rows, question)), {self.rows[i].text for i in wanted})
+                self.assertFalse(proposals_for(question))
+        self.assertEqual(texts(self.rows, '那不喜欢的呢？', previous=['你记得我喜欢的饮料吗？']),
+                         [self.rows[5].text])
+        self.assertFalse(texts(self.rows, '那你呢？', previous=['你记得我喜欢的饮料吗？']))
+        self.assertFalse(proposals_for('我最喜欢听的那首歌'))
+
+    def test_explicit_named_favorites_keep_their_words_and_share_a_slot_with_the_short_form(self):
+        for original, short, question in (
+                ('我最喜欢的歌是《Remember》', '我喜欢听《Remember》', '我喜欢的歌叫什么？'),
+                ('我最喜欢的歌是Remember', '我喜欢听Remember', '你还记得我喜欢的那首歌吗？'),
+                ('我喜欢听的歌叫《风铃》', '我喜欢听《风铃》', '我喜欢听的歌叫什么？'),
+                ('我喜欢《咖啡》这首歌', '我喜欢听《咖啡》', '我喜欢听《咖啡》吗？'),
+                ('我喜欢的电影是《一起开黑》', '我喜欢看《一起开黑》', '你知道我喜欢的那部电影吗？'),
+                ('我喜欢玩的游戏是《小鱼》', '我喜欢玩《小鱼》', '我喜欢的游戏呢？'),
+                ('我最喜欢的饮料是红茶', '我喜欢喝红茶', '我喜欢喝红茶吗？'),
+                ('我最喜欢的食物是松饼', '我喜欢吃松饼', '我喜欢吃什么？')):
+            with self.subTest(original=original):
+                row, = proposals_for(original + '。')
+                self.assertEqual((row.text, row.state), (original, 'active'))
+                self.assertEqual(row.subject, personal_record('preference', short).subject)
+                self.assertEqual(texts([row], question), [original])
+        habit, song = proposals_for('我最喜欢的歌是《Remember》，聊音乐时别老反问。')
+        self.assertEqual((habit.key, song.key), ('music/no_questions', 'taste/remember'))
+        self.assertEqual(song.text, '我最喜欢的歌是《Remember》')
+        self.assertEqual(habit.evidence, '聊音乐时别老反问')
+        self.assertFalse(proposals_for('我喜欢的歌是《Remember》吗？'))
+        self.assertFalse(proposals_for('她说我最喜欢的电影是《小鱼》。'))
+
+    def test_a_title_does_not_switch_private_notes_or_speaking_habits(self):
+        notes = '【聊吃喝时】口味\n【聊音乐时】音乐\n【聊电影时】电影\n【聊游戏时】游戏\n【倾诉时】倾诉'
+        for q, scopes, expected in (
+                ('《音乐游戏》这部电影讲的什么？', ('film',), '电影'),
+                ('刚才我听了《一起开黑》。', ('music',), '音乐'),
+                ('《我好难过》这首歌好听吗？', ('music',), '音乐'),
+                ('你记得我们一起听过的歌吗？', ('music',), '音乐'),
+                ('那次咱俩合唱的歌叫什么？', ('music',), '音乐'),
+                ('我们上次一起看的片子叫什么？', ('film',), '电影'),
+                ('你知道《Remember》吗？', ('music',), '音乐'),
+                ('我喜欢《今天好累》。', (), ''),
+                ('刚买了本《我好烦》。', (), ''),
+                ('这部电影《我好烦》里的歌', ('film', 'music'), '音乐\n电影'),
+                ('我现在很难过，我在听《电影》。', ('music', 'vent'), '音乐\n倾诉')):
+            with self.subTest(q=q):
+                self.assertEqual(memory_for_chat(notes, q), expected)
+                self.assertEqual(voice_scopes(q), scopes)
+                self.assertEqual(memory_for_chat(notes, '为什么？', [q]), expected)
+                self.assertEqual(voice_scopes('为什么？', [q]), scopes)
+
+    def test_misleading_old_work_tags_are_ignored_but_an_exact_title_is_recalled(self):
+        sad = replace(personal_record('preference', '我喜欢听《我好难过》'), topic='倾诉时 聊音乐时')
+        film = replace(personal_record('preference', '我喜欢看《音乐游戏》'), topic='聊游戏时 聊音乐时 聊电影时')
+        genre = personal_record('preference', '我喜欢听摇滚')
+        note = personal_record('preference', '我难过时喜欢一个人待着')
+        genre_film = personal_record('preference', '我怕恐怖片')
+        rows = [sad, film, genre, note, genre_film]
+        for q, expected in (
+                ('我有点委屈。', [note.text]), ('今天我好难过。', [note.text]),
+                ('听一下《我好难过》吧。', [sad.text]), ('我最喜欢的歌叫什么？', [sad.text]),
+                ('你记得我喜欢的电影吗？', [film.text]), ('我喜欢什么游戏？', []),
+                ('《恐怖片》这首歌怎么样？', []), ('我听了《我难过时喜欢一个人待着》。', [])):
+            self.assertEqual(texts(rows, q), expected, q)
+        self.assertEqual(sad.topic, '倾诉时 聊音乐时')
+        self.assertEqual(film.topic, '聊游戏时 聊音乐时 聊电影时')
+        self.assertEqual(set(texts(rows, '我喜欢听什么歌？')), {genre.text, sad.text})
+
+    def test_open_questions_respect_direction_and_type(self):
+        for question, wanted in (
+                ('我最喜欢吃什么？', {2, 7}), ('你记得我不喜欢吃什么吗？', {3}), ('有什么是我不吃的？', {3}),
+                ('你记得我喜欢什么饮料吗', {4}), ('我平时不喝啥？', {5}), ('我喜欢喝什么', {4}),
+                ('你还记得我喜欢看什么类型的电影吗', {0}), ('我不喜欢看什么电影？', {1}),
+                ('我喜欢什么歌', {6}), ('我喜欢听《咖啡》吗？', {6}), ('我喜欢听咖啡吗？', {6}),
+                ('你自己喜欢喝什么？', set()), ('八千代平时不喝什么？', set())):
+            with self.subTest(question=question):
+                self.assertEqual(set(texts(self.rows, question)), {self.rows[i].text for i in wanted})
+
+    def test_two_questions_recall_only_the_listeners_side(self):
+        for question, wanted in (
+                ('我最喜欢吃什么？你呢？', {2, 7}), ('你最爱吃什么？那我呢？', {2, 7}),
+                ('我最喜欢吃什么，你喜欢吃什么？', {2, 7}), ('我喜欢吃什么，你喜欢喝什么？', {2, 7}),
+                ('你最爱吃什么，我平时最爱听什么歌？', {6}), ('我最喜欢吃什么？你呢', {2, 7}),
+                ('我不喜欢看什么电影，你呢？', {1}), ('你忘记我喜欢喝什么了吗？', {4}),
+                ('你忘记我爱吃苹果了吗？', {2}), ('我喜欢吃苹果，你呢？', set()),
+                ('你爱吃苹果吗？', set()), ('我朋友说“我喜欢吃什么？你呢？”', set())):
+            with self.subTest(question=question):
+                self.assertEqual(set(texts(self.rows, question)), {self.rows[i].text for i in wanted})
+
+    def test_food_in_the_same_turn_has_two_owners_and_no_extra_backstory(self):
+        class Snapshot:
+            def snapshot(_):
+                return NotebookSnapshot(tuple(self.rows))
+        for q in ('我最喜欢吃什么？你呢？', '你最喜欢吃什么？我呢？', '你最爱吃什么，我平时最爱听什么歌？'):
+            food = '听' not in q
+            prefs = {'learning_mode': 'auto', 'memory': '【聊吃喝时】我还爱吃小番茄'}
+            turn = GrowthTurn(q, prefs, store=Snapshot())
+            system, private, final = messages_for([dict(role='user', content=q)], dict(prefs, _growth=turn))
+            self.assertIn('你喜欢松饼。', system['content'])
+            self.assertNotIn('月读呈松饼形', system['content'])
+            self.assertEqual('小番茄' in private['content'], food)
+            self.assertEqual('苹果' in private['content'], food)
+            self.assertEqual('《咖啡》' in private['content'], not food)
+            self.assertNotIn('牛肉', private['content'])
+            self.assertIn('两个人的口味', final['content'])
+            self.assertFalse(turn.proposals or turn.ask)
+
+    def test_unpunctuated_questions_never_become_tastes_or_model_suggestions(self):
+        for question in ('我喜欢喝啥', '我不爱吃啥来着', '我喜欢喝咖啡对不对', '我喜欢吃苹果，对吧',
+                         '我喜欢喝咖啡吗，还是红茶', '我爱看哪些类型的片子', '我喜欢的饮料有哪些',
+                         '我讨厌吃的呢', '我不爱喝什么来着', '我平时都喜欢听啥歌呀', '我喜欢喝的是啥'):
+            with self.subTest(question=question):
+                growth = GrowthTurn(question, dict(learning_mode='auto'), store=unittest.mock.Mock(snapshot=NotebookSnapshot))
+                self.assertFalse(growth.proposals)
+                self.assertFalse(growth.ask)
+        old = personal_record('preference', '我喜欢喝啥来着')
+        self.assertFalse(texts([old], '推荐点喝的'))
+        self.assertEqual(old.state, 'active')
+        for statement in ('我喜欢看《你喜欢什么》', '我爱听《喝啥来着》', '我喜欢听《对不对》',
+                          '我喜欢吃苹果，你呢？', '我喜欢喝红茶，推荐一部电影？'):
+            self.assertEqual([r.text for r in proposals_for(statement)], [statement.split('，')[0]])
+
+    def test_past_taste_questions_dont_mix_in_a_shared_event_or_another_singer(self):
+        additions = [personal_record('preference', phrase) for phrase in (
+            '我喜欢《Remember》', '我不喜欢你唱的《远山》', '我喜欢听你唱的《飞鸟》')]
+        event = personal_record('event', '我们上周一起听过《海风》')
+        rows = self.rows + additions + [event]
+        for q, expected in (
+                ('上次我说过喜欢你的哪首歌？', {8, 10}), ('我跟你说过我喜欢你的哪首歌吗', {8, 10}),
+                ('我之前说过我最喜欢你唱的哪一首歌来着', {8, 10}), ('我说过不喜欢你的什么歌？', {9}),
+                ('我上次说过不喜欢什么电影', {1}), ('你记不记得我以前说过最爱看哪部电影', {0}),
+                ('你还记得我跟你说过我不喜欢喝什么吗？', {5}), ('上次我说过我喜欢喝牛奶吗？', {5}),
+                ('之前跟你说过我最喜欢喝什么来着', {4}), ('我不记得了，上次我说过喝什么？', set()),
+                ('上次我说过喜欢喝可乐吗？', set()), ('我朋友说过我喜欢喝什么？', set()),
+                ('上次我说过她喜欢什么歌', set()), ('你上次说过喜欢什么歌？', set()),
+                ('上次我没说过我喜欢什么歌', set()), ('我跟你说过我朋友喜欢喝什么吗', set()),
+                ('我上次说过你喜欢喝什么？', set()), ('我们上周一起听过什么歌？', {11})):
+            with self.subTest(q=q):
+                self.assertEqual(set(texts(rows, q)), {rows[i].text for i in expected})
+                self.assertFalse(proposals_for(q))
+                selected = inspect_memory(rows, q).matches
+                self.assertEqual(set(selected), {(rows[i].uid, rows[i].changed) for i in expected})
+        self.assertEqual(texts(rows, '那不喜欢的呢？', previous=['上次我说过喜欢你的哪首歌？']),
+                         [additions[1].text])
+        self.assertEqual(texts(rows, '那你呢？', previous=['上次我说过喜欢你的哪首歌？']), [])
+        self.assertEqual(proposals_for('我喜欢听你唱的《飞鸟》')[0].key, 'taste/飞鸟')
+
+    def test_checking_a_taste_is_not_complimenting_yachiyo_or_asking_for_her_story(self):
+        for question in ('上次我说过喜欢你的哪首歌？', '我最喜欢你唱的《Remember》吗？',
+                         '我说过我不喜欢松饼吗？', '你还记得我上次提过最喜欢喝什么吗？'):
+            packet = messages_for([dict(role='user', content=question)], {})
+            self.assertIn(question, packet[-1]['content'])
+            self.assertIn('他在问自己的喜好', packet[-1]['content'])
+            self.assertNotIn('听到夸奖', packet[-1]['content'])
+            self.assertNotIn('【一直记得的人和事】', packet[0]['content'])
+            self.assertNotIn('在握手会当面', packet[0]['content'])
+        for question in ('你最喜欢吃什么？', '你猜我喜欢听什么歌', '我喜欢你的歌，你会唱一小段吗？',
+                         '我喜欢的歌也是你喜欢的吗？', '我很喜欢你的《Remember》，给我讲讲吧。'):
+            packet = messages_for([dict(role='user', content=question)], {})
+            self.assertNotIn('他在问自己的喜好', packet[-1]['content'], question)
+            self.assertNotIn('听到夸奖', packet[-1]['content'], question)
+
+    def test_an_order_a_plan_and_a_preference_are_three_different_records(self):
+        events = [personal_record('event', text) for text in (
+            '那天我喝了柠檬茶', '昨天我吃了草莓蛋糕', '昨晚我们约好喝果汁')]
+        rows = self.rows + events
+        for q, expected in (
+                ('我不记得了，上次我说过喝什么？', events[0]), ('我上次吃了什么？', events[1]),
+                ('你记不记得上次我们约好喝什么？', events[2]), ('我上次说过喜欢喝什么？', self.rows[4]),
+                ('上次我说过我不喜欢喝什么？', self.rows[5]), ('她上次吃过什么？', None),
+                ('你上次喝了什么？', None)):
+            with self.subTest(q=q):
+                self.assertEqual(texts(rows, q), [expected.text] if expected else [])
+                self.assertFalse(proposals_for(q))
+        for q in ('我喝了杯果汁', '我上次喝了柠檬茶', '昨天我吃了草莓蛋糕'):
+            self.assertFalse(proposals_for(q))
+
+    def test_short_followups_switch_taste_or_topic_and_respect_the_current_speaker(self):
+        for previous, question, ids in (
+                (['我喜欢喝啥'], '那吃的呢？', {2, 7}),
+                (['我喜欢喝啥'], '那我不喜欢的呢', {5}),
+                (['我喜欢喝什么？'], '有不喜欢的吗', {5}),
+                (['我不爱吃什么？'], '喝的呢', {5}),
+                (['我喜欢喝什么？', '那我不喜欢的呢？'], '吃的呢？', {3}),
+                (['我不爱吃啥'], '我爱喝的呢？', {4}),
+                (['我平时喜欢喝什么'], '那我不喜欢什么呢', {5}),
+                (['我喜欢喝什么？'], '那电影呢？', {0}),
+                (['我爱看哪些类型的片子'], '那歌呢', {6}),
+                (['你最喜欢吃什么？'], '那我呢？', {2, 7}),
+                (['我喜欢喝啥'], '那你呢？', set()),
+                (['我喜欢喝什么？', '那你呢'], '吃的呢？', set()),
+                (['我喜欢喝什么？', '换个话题，最近好累'], '那吃的呢？', set()),
+                (['我喜欢喝什么？'], '算了，那吃的呢？', set()),
+                (['她问我喜欢喝什么'], '不爱喝的呢？', set()),
+                (['别用记忆，我喜欢喝什么？'], '不喜欢的呢', set()),
+                (['我喜欢喝啥', '那我不喜欢的呢', '电影呢'], '那歌呢？', set())):
+            with self.subTest(previous=previous, question=question):
+                self.assertEqual(set(texts(self.rows, question, previous=previous)), {self.rows[i].text for i in ids})
+                if len(previous) == 1:
+                    self.assertEqual(set(inspect_memory(self.rows, question, previous[0]).matches),
+                                     {(self.rows[i].uid, self.rows[i].changed) for i in ids})
+        notes = '【聊吃喝时】吃喝记录\n【聊音乐时】音乐记录'
+        self.assertEqual(memory_for_chat(notes, '那听的呢？', ['我喜欢喝什么']), '音乐记录')
+        self.assertEqual(voice_scopes('那电影呢？', ['我不爱喝什么']), ('film',))
+
+    def test_yes_no_question_can_find_contrary_evidence_but_not_unrelated_drinks(self):
+        self.assertEqual(texts(self.rows, '我喜欢喝牛奶吗？'), [self.rows[5].text])
+        self.assertEqual(texts(self.rows, '你记得我不喜欢喝红茶吗？'), [self.rows[4].text])
+        self.assertFalse(texts(self.rows, '我喜欢喝可乐吗？'))
+        self.assertFalse(texts(self.rows, '不考虑我的口味，喝什么好？'))
+
+    def test_named_item_and_aspect_are_preserved_across_short_questions(self):
+        extras = [personal_record('preference', q) for q in (
+            '我不喜欢《雨夜》的结局', '我喜欢《雨夜》的配乐', '我喜欢《海风》的结局', '我不喜欢看《晴天》')]
+        previous = '昨天我们一起看完了《雨夜》'
+        for question, prior, wanted in (
+                ('我喜欢《雨夜》的结尾吗？', '', extras[0]),
+                ('我喜欢《雨夜》的开头吗？', '', None),
+                ('我喜欢它的结局吗', previous, extras[0]),
+                ('我喜不喜欢这部电影的配乐', previous, extras[1]),
+                ('我喜欢它的结局吗？', '', None),
+                ('我喜欢它的结局吗？', previous + '和《海风》', None),
+                ('我喜欢它的结局吗？', '朋友说，' + previous, None),
+                ('我喜欢它的结局吗？', '别用记忆，' + previous, None),
+                ('我喜欢这部电影的结局吗', '昨天我们一起听完了《雨夜》', None),
+                ('我喜不喜欢这部电影', previous, None),
+                ('我喜不喜欢看恐怖片', '', self.rows[1]),
+                ('我喝不喝牛奶', '', self.rows[5]),
+                ('我爱不爱喝红茶', '', self.rows[4]),
+                ('那我呢？', '你最喜欢喝红茶吗？', self.rows[4]),
+                ('那我呢？', '你喜不喜欢看《晴天》', extras[3]),
+                ('那我呢？', '他问你喜欢喝什么？', None),
+                ('你爱不爱喝红茶', '', None)):
+            with self.subTest(question=question, previous=prior):
+                matches = inspect_memory(self.rows + extras, question, prior).matches
+                self.assertEqual(matches, ((wanted.uid, wanted.changed),) if wanted else ())
+                self.assertFalse(proposals_for(question))
+
+    def test_recommendations_allow_exclusions_and_options_under_the_three_item_limit(self):
+        fresh = [personal_record('preference', '我喜欢喝' + word) for word in ('汽水', '果汁', '可乐')]
+        options = texts([*self.rows, *fresh], '今晚喝点什么？')
+        self.assertEqual(len(options), 3)
+        self.assertIn('我讨厌喝牛奶', options)
+        self.assertTrue(set(options).issubset({r.text for r in fresh + self.rows[4:6]}))
+        more = [personal_record('preference', '我不喝' + word) for word in ('汽水', '果汁', '可乐')]
+        avoid = texts([*self.rows, *more], '有什么饮料推荐？')
+        self.assertIn('我喜欢喝红茶', avoid)
+        self.assertEqual(len(avoid), 3)
+        self.assertEqual(set(texts(self.rows, '今晚吃什么？')), {self.rows[i].text for i in (2, 3, 7)})
+        self.assertEqual(set(texts(self.rows, '换一个', previous=['今天喝点什么？'])),
+                         {self.rows[i].text for i in (4, 5)})
+
+    def test_old_missing_or_misleading_topic_labels_can_be_read_in_place(self):
+        drink = replace(self.rows[4], topic='')
+        work = replace(self.rows[6], topic='聊音乐时 聊吃喝时')
+        rows = [drink, work]
+        self.assertEqual(texts(rows, '我平时喜欢喝什么？'), [drink.text])
+        self.assertEqual(texts(rows, '你记得我爱听什么吗？'), [work.text])
+        self.assertEqual(inspect_memory(rows, '我喜欢喝什么？').matches, ((drink.uid, drink.changed),))
+        self.assertEqual(drink.topic, '')
+        self.assertEqual(work.topic, '聊音乐时 聊吃喝时')
+
+    def test_sharing_a_new_taste_is_not_a_request_for_old_ones(self):
+        for text in ('我不喝咖啡', '我爱吃松饼', '我不喜欢看喜剧片', '我喜欢听《Remember》',
+                     '我喜欢吃苹果，也喜欢你一句一句跟我说', '我爱喝果汁，我喜欢吃松饼'):
+            with self.subTest(text=text):
+                self.assertFalse(inspect_memory(self.rows, text).matches)
+        for text in ('我爱吃松饼，晚饭吃什么？', '我不想喝牛奶，帮我推荐点喝的',
+                     '我喜欢看科幻片，给我选一部电影'):
+            self.assertTrue(inspect_memory(self.rows, text).matches, text)
+
+    def test_no_punctuation_before_feedback_or_a_request(self):
+        for taste, request, habit in (('我讨厌吃香菜', '也不喜欢你老反问我', 'no_questions'),
+                                      ('我喜欢你唱的《Remember》', '也喜欢你说话很自然', 'natural'),
+                                      ('我不喜欢你唱的《海风》', '也不喜欢你总提作词作曲', 'no_credits')):
+            for separator in ('', '，'):
+                with self.subTest(taste=taste, separator=separator):
+                    instruction, personal = proposals_for(taste + separator + request)
+                    self.assertEqual((instruction.key, instruction.evidence), (habit, request))
+                    self.assertEqual(personal.text, taste)
+                    self.assertEqual((instruction.state, personal.state), ('active', 'active'))
+        for text in ('我喜欢《咖啡》也喜欢喝咖啡', '我讨厌吃香菜也不喜欢喝咖啡'):
+            self.assertEqual(proposals_for(text)[0].state, 'pending')
+        for request, habit in (('但别跟我报作词作曲', 'no_credits'), ('你以后别总反问我', 'no_questions'),
+                               ('不要总输出太多现实信息', 'no_credits')):
+            text = '我喜欢听《Remember》' + request
+            instruction, taste = proposals_for(text)
+            self.assertEqual((instruction.key, instruction.evidence), (habit, request))
+            self.assertEqual(taste.text, '我喜欢听《Remember》')
+            self.assertEqual(dict(feedback(text)), {habit: True})
+        for message, taste in (('我喜欢推理片帮我挑一部吧', '我喜欢推理片'),
+                               ('我不喝咖啡给我推荐点别的', '我不喝咖啡'),
+                               ('我爱喝红茶 你呢', '我爱喝红茶'),
+                               ('我喜欢吃苹果但今天不想吃', '我喜欢吃苹果')):
+            self.assertEqual([r.text for r in proposals_for(message)], [taste])
+        self.assertEqual([r.text for r in proposals_for('我喜欢喝可乐但我不爱喝咖啡')],
+                         ['我喜欢喝可乐', '但我不爱喝咖啡'])
+        self.assertEqual(proposals_for('我喜欢喝可乐但是不爱喝咖啡')[0].state, 'pending')
+
+    def test_keep_recipe_qualifiers_titles_and_subordinate_clauses_together(self):
+        for message in ('我喜欢喝咖啡不要加糖', '我爱喝咖啡不用加奶', '我喜欢吃松饼不要放糖',
+                        '我喜欢喝茶不要太甜', '我喜欢草莓松饼别再加糖了', '我喜欢朋友给我推荐的电影',
+                        '我喜欢听《别再给我推荐这首歌》', '我喜欢看《不要说话，别总反问我》'):
+            with self.subTest(message=message):
+                self.assertEqual(separate_requests(message), message)
+                self.assertEqual([r.text for r in proposals_for(message)], [message])
+                self.assertFalse(list(feedback(message)))
+
+    def test_named_song_is_not_a_reason_to_send_a_handwritten_food_note_or_apply_its_habit(self):
+        notes = '【聊吃喝时】口味记录\n【聊音乐时】音乐记录'
+        for question, scope, relevant in (('我喜欢听《咖啡》', 'music', '音乐记录'),
+                                          ('想喝红茶', 'food', '口味记录'),
+                                          ('你还记得我喜欢的是什么歌吗', 'music', '音乐记录')):
+            with self.subTest(question=question):
+                self.assertEqual(memory_for_chat(notes, question), relevant)
+                self.assertEqual(voice_scopes(question), (scope,))
+        self.assertNotIn('口味记录', memory_for_chat(notes, '《我不喝牛奶》讲了什么？'))
+
+    def test_remember_title_variants_have_one_active_opinion_and_can_be_restored(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'one-song.db'
+            store = MemoryStore(path, codec=lambda payload, **kw: payload)
+            first, = store.add(proposals_for('我最喜欢的歌是remember。'))
+            other, = store.add(proposals_for('我喜欢听《Remember Me》。'))
+            latest, = store.add(proposals_for('我现在不喜欢听《リメンバー》了。'))
+            self.assertEqual(first.subject, latest.subject)
+            self.assertNotEqual(first.subject, other.subject)
+            rows = store.records()
+            self.assertEqual([r.uid for r in rows if r.state == 'replaced'], [first.uid])
+            self.assertEqual(texts(rows, '我喜欢听《Remember Me》吗？'), [other.text])
+            self.assertEqual(texts(rows, '我喜欢听Remember Me吗？'), [other.text])
+            self.assertFalse(texts(rows, '我最喜欢你唱的那首歌叫什么？'))
+            for q in ('我喜欢听《Remember》吗？', '我喜欢听remember吗？', '我喜欢《リメンバー》吗？'):
+                self.assertEqual(texts(rows, q), [latest.text], q)
+            prior = next(r for r in rows if r.uid == first.uid)
+            store.change(prior, 'restore', reviewed=rows)
+            self.assertEqual(texts(store.records(), '我喜欢听《Remember》吗？'), [first.text])
+            current, = store.add(proposals_for('我很喜欢你唱的 REMEMBER。'))
+            self.assertEqual(current.subject, first.subject)
+            self.assertEqual(texts(store.records(), '我最喜欢你的哪首歌？'), [current.text])
+            self.assertEqual(texts(store.records(), '我喜欢《Remember Me》吗？'), [other.text])
+
+    def test_legacy_conflicting_aliases_do_not_rewrite_the_database_on_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'old-song.db'
+            store = MemoryStore(path, codec=lambda payload, **kw: payload)
+            old = replace(personal_record('preference', '我喜欢听remember'), changed='2026-01-01')
+            newer = replace(personal_record('preference', '我不喜欢《Remember》'), changed='2026-02-01')
+            waiting = replace(personal_record('preference', '我喜欢《リメンバー》', pending=True), changed='2026-03-01')
+            with store._open(write=True) as db:
+                store._write(db, 'memories', [old, waiting, newer])
+            before = path.read_bytes()
+            rows = store.records()
+            self.assertEqual(rows, [waiting, newer, replace(old, state='replaced')])
+            self.assertEqual(texts(rows, '我喜欢听remember吗？'), [newer.text])
+            self.assertEqual(path.read_bytes(), before)
+            store.change(waiting, 'delete')
+            self.assertEqual(texts(store.records(), '我喜欢听《リメンバー》吗？'), [newer.text])
+
+    def test_same_named_song_and_drink_can_be_updated_independently(self):
+        def isolated(data, *, encrypt=False):
+            return bytes(b ^ 25 for b in data)
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'different-things.db'
+            store = MemoryStore(path, codec=isolated)
+            song, drink = store.add(proposals_for('我喜欢听《咖啡》，我不喝咖啡'))
+            self.assertEqual(song.key, drink.key)
+            self.assertNotEqual(song.subject, drink.subject)
+            self.assertEqual({r.uid for r in store.records() if r.state == 'active'}, {song.uid, drink.uid})
+            for check in ('我喜欢喝咖啡吗？', '你还记得我不喝什么吗？'):
+                self.assertEqual(texts(store.records(), check), [drink.text])
+            self.assertEqual(texts(store.records(), '我喜欢听《咖啡》吗？'), [song.text])
+            change = GrowthTurn('我现在喜欢喝咖啡了', {'learning_mode': 'auto'}, store=store)
+            self.assertEqual([v['内容'] for v in change.memories('我喜欢听什么歌？', (), ())], [song.text])
+            change.commit()
+            rows = MemoryStore(path, codec=isolated).records()
+            self.assertEqual(texts(rows, '我喜欢喝咖啡吗？'), ['我现在喜欢喝咖啡了'])
+            self.assertEqual(texts(rows, '我喜欢听《咖啡》吗？'), [song.text])
+            self.assertEqual([r.text for r in rows if r.state == 'replaced'], [drink.text])
+
+    @unittest.skipUnless(os.name == 'nt', 'Uses Windows user encryption')
+    def test_encrypted_restart_across_all_providers_and_separate_author_profile(self):
+        from tools.yachiyo_studio import register
+
+        def send(provider, question):
+            _, url, model = PROVIDERS[provider]
+            profile = dict(provider=provider, endpoint=url or 'https://example.test/chat',
+                           model=model or 'offline', learning_mode='auto', api_key='unit-only')
+            turn = GrowthTurn(question, profile)
+            reply = io.BytesIO(json.dumps({'choices': [{'message': {'content': '收到。'}}]}).encode())
+            with patch('app.ai_assistant._open_chat', return_value=reply) as chat:
+                complete([{'role': 'user', 'content': question}], dict(profile, _growth=turn))
+                chat.assert_called_once()
+                messages = json.loads(chat.call_args.args[0].data)['messages']
+            turn.commit()
+            data = json.loads(messages[1]['content'].split('\n', 1)[1])
+            return [item['内容'] for item in data.get('与此刻有关的成长记录', [])], turn
+
+        with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, LOCALAPPDATA=folder):
+            register()
+            self.assertTrue(author_workspace())
+            send('qwen', '我喜欢听《咖啡》但别跟我报作词作曲')
+            send('custom', '我不喝咖啡')
+            send('deepseek', '我喜欢喝红茶')
+            send('qwen', '我和你刚刚看完了《雨夜》，我不喜欢它的结局')
+            author = MemoryStore()
+            before = author.records()
+            self.assertEqual(len([r for r in before if r.book == 'habits']), 1)
+            self.assertEqual(len([r for r in before if r.state == 'pending']), 1)
+            self.assertNotIn('我喜欢喝红茶'.encode(), author.path.read_bytes())
+            for provider in PROVIDERS:
+                self.assertEqual(send(provider, '我喜欢听哪首歌？')[0], ['我喜欢听《咖啡》'])
+                self.assertEqual(send(provider, '我喜欢喝咖啡吗？')[0], ['我不喝咖啡'])
+                self.assertEqual(send(provider, '上次我说过我喜欢听《咖啡》吗？')[0], ['我喜欢听《咖啡》'])
+                self.assertEqual(send(provider, '我跟你说过我最喜欢喝什么吗？')[0], ['我喜欢喝红茶'])
+                self.assertEqual(send(provider, '上次我说过我喜欢喝咖啡吗？')[0], ['我不喝咖啡'])
+                self.assertFalse(send(provider, '上次我说过喜欢你的哪首歌？')[0])
+                self.assertEqual(send(provider, '我喜欢喝什么？')[0], ['我喜欢喝红茶'])
+                self.assertFalse(send(provider, '我喜欢《雨夜》的结局吗？')[0])
+                self.assertEqual(send(provider, '你今天想听什么歌？')[1].applied['no_credits'], ('no_credits', True))
+            self.assertEqual(author.records(), before)
+            with patch('sys.frozen', True, create=True):
+                self.assertFalse(author_workspace())
+                self.assertNotEqual(author.path, MemoryStore().path)
+                self.assertFalse(send('qwen', '我喜欢喝什么？')[0])
+                send('custom', '我喜欢喝可乐')
+                self.assertEqual(send('deepseek', '我喜欢喝什么？')[0], ['我喜欢喝可乐'])
+                send('qwen', '我最喜欢的歌是《Remember》，聊音乐时别老反问。')
+                send('deepseek', '上次我们一起听了《一起开黑》。')
+                self.assertEqual(send('qwen', '我喜欢的那首歌叫什么？')[0], ['我最喜欢的歌是《Remember》'])
+                found, turn = send('custom', '你还记得我们一起听的歌吗？')
+                self.assertEqual(found, ['上次我们一起听了《一起开黑》'])
+                self.assertEqual(turn.applied['no_questions'], ('music/no_questions', True))
+                self.assertEqual(turn.scopes, ('music',))
+                self.assertNotIn('no_questions', send('deepseek', '来开黑吧。')[1].applied)
+                self.assertFalse(send('qwen', '你记得我喜欢听《咖啡》吗？')[0])
+            self.assertEqual(author.records(), before)

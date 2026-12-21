@@ -1,5 +1,7 @@
 ﻿# -*- mode: python ; coding: utf-8 -*-
-import os, re
+import os, re, sys
+sys.path.insert(0, SPECPATH)
+from app.ai_assets import release_assets
 
 def filter_binaries(binaries):
     filtered = []
@@ -18,9 +20,8 @@ a = Analysis(
     ["client.py"],
     pathex=[],
     binaries=[],
-    datas=[
+    datas=release_assets(SPECPATH) + [
         ("app", "app"),
-        ("assets", "assets"),
         ("libmpv", "libmpv"),
     ],
     hiddenimports=[

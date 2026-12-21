@@ -1,0 +1,169 @@
+"""Recall a short, attributed exchange from the current window, without saving it."""
+import re
+
+from app.ai_dialogue_examples import original_dialogue_requested
+from app.ai_experiences import event_denial
+from app.ai_knowledge import wants_sources
+from app.ai_memory_requests import memory_request, temporary_scope
+from app.ai_personal_context import personal_issue
+from app.ai_persona import correction_at
+from app.ai_search import search_query, sensitive_text
+from app.ai_story import story_moments
+from app.ai_turn import active_request, another_speaker, describes_someone_remembering, titles
+
+RECENT_MESSAGES = 20
+# Only short, completed exchanges are eligible. No summarizer or second API call.
+_SCAN_MESSAGES = 160
+_RETURN = ('还记得', '记不记得', '上次', '上回', '之前', '先前', '刚才说', '刚刚说', '当时', '刚提过',
+           '那个', '那次', '那部', '那支', '那条', '那首', '咱们的', '咱俩的', '我们俩的', '后来',
+           '又来', '又开', '又要', '终于', '改好了', '剪完了', '做完了', '有后续', '继续上次',
+           '跟你讲过', '跟你说过', '给你讲过', '和你说过', '告诉过你')
+_STOP = ('别再提', '不要再提', '不许再提', '别再说', '忘掉', '别记住', '当我没说', '不想再聊',
+         '别记了', '别提这', '不聊这个', '不要记住', '不要翻', '别翻旧账')
+# A song or film title by itself is not a request to revisit a conversation.
+_QUOTE = re.compile(r'[“「"]([\w·]{2,24})[”」"]')
+# Prevent generic conversation glue from being the only evidence of a match.
+_WORDS = re.compile(r'[\w·]+')
+_FILLER = re.compile('|'.join(_RETURN + (
+    '记得', '你刚才', '我刚才', '我当时', '你觉得', '我觉得', '你喜欢', '我喜欢', '我不喜欢',
+    '你说的', '我说的', '你知道', '我知道', '你说过', '我说过', '你还想', '我还想', '你看过',
+    '怎么样', '怎么办', '怎么了', '什么时候', '什么名字', '为什么', '叫什么', '八千代', '我们一起',
+    '跟你说', '有没有', '是不是', '能不能', '要不要', '好不好', '给我讲', '今天', '昨天', '明天')))
+# A few requests have a clear subject even when the shared name is missing.
+_NICKNAME = ('绰号', '外号', '昵称', '小名')
+_PACT = ('暗号', '接头语', '口令')
+_PICKS = ('你选', '你挑', '你来挑', '你来选', '哪部', '选哪个', '选一部', '你更想看', '你想看哪',
+          '分别选', '各选', '选的哪', '选了哪', '挑了哪', '各挑', '分别挑')
+_MOVIE = ('电影', '哪部', '那部', '那两部', '选片', '挑片', '哪一部', '《')
+_OTHER_SIDE = re.compile(r'(?:那|所以)?(?:我呢|你呢|我选的呢|你选的呢|另一个呢|另一部呢|我选了哪部|你选了哪部|'
+                         r'我挑的呢|你挑的呢|我们俩呢|咱俩呢|为什么|为啥|理由呢|怎么选的|'
+                         r'[我你](?:是|当|叫|负责)什么|[我你]是谁|谁是(?:会长|队长|观众)|'
+                         r'(?:会长|队长|观众)是谁)[呢呀啊吗。！？!?~～\s]*')
+_SHARED = _NICKNAME + _PACT + ('放映会', '俱乐部', '小分队', '协会', '研究会', '委员会')
+_MY_PICK = re.compile(r'我(?:倒是?|反而|还是|其实|更|偏|就|也|最|改|决定|后来|现在|比较)*'
+                      r'(?:选|挑|改选|改成|换成|想看|喜欢|想听|偏向|投|要看)')
+
+
+def _movie_choice(text):
+    return any(w in text for w in _PICKS) and any(w in text for w in _MOVIE)
+
+
+def _choice_question(text):
+    return _movie_choice(text) or (any(w in text for w in _MOVIE) and
+                                  any(w in text for w in ('谁选', '谁挑', '我选的', '我挑的', '怎么选的')))
+
+
+def _fragments(text):
+    return {word[i:i+3] for word in _WORDS.findall(_FILLER.sub(' ', text))
+            for i in range(len(word) - 2) if not word[i:i+3].isdigit()}
+
+
+def _same_subject(question, earlier):
+    if any(any(w in question for w in group) and any(w in earlier for w in group)
+           for group in (_NICKNAME, _PACT)):
+        return True
+    return _choice_question(question) and _movie_choice(earlier)
+
+
+def _usable(text, reply, key):
+    answer = reply['content']
+    return (reply['role'] == 'assistant' and not reply.get('local_reference') and not reply.get('web_search')
+            and 0 < len(text) <= 240 and 0 < len(answer) <= 240
+            and not memory_request(text) and not temporary_scope(text) and not personal_issue(text)
+            and not original_dialogue_requested(text) and search_query(text) is None
+            and all('://' not in s and not sensitive_text(s, key) for s in (text, answer)))
+
+
+def rejected_reply(history, index):
+    """Only the listener's immediate, explicit correction disqualifies an answer."""
+    if index < 1 or index + 1 >= len(history):
+        return False
+    before, answer, after = history[index-1:index+2]
+    if (answer['role'] != 'assistant' or before['role'] != 'user' or after['role'] != 'user'
+            or answer.get('local_reference') or answer.get('web_search')):
+        return False
+    text = after['content']
+    if not 0 < len(text) <= 240 or active_request(text) != text:
+        return False
+    denial = event_denial(text)
+    rejected = denial.rejects_reply(before['content'], answer['content']) if denial else bool(correction_at(history, index + 1))
+    return rejected and not wants_sources(text) and not original_dialogue_requested(text) and search_query(text) is None
+
+
+def _following_pick(history, index, options, key):
+    """The other person's own pick may be in the next pair, never infer it."""
+    if len(options) < 2 or index >= len(history) - RECENT_MESSAGES:
+        return None
+    user, reply = history[index:index + 2]
+    text = user['content']
+    mentioned = titles(text)
+    if (user['role'] != 'user' or not _usable(text, reply, key) or rejected_reply(history, index + 1)
+            or active_request(text) != text or wants_sources(text)
+            or not _MY_PICK.search(text) or not mentioned or not mentioned.issubset(options)):
+        return None
+    return {'对方随后说': text, '你随后回': reply['content']}
+
+
+def recall_exchange(history, question, *, key=''):
+    """Find evidence in the user's words, never a model's guesses about the user."""
+    if len(history) <= RECENT_MESSAGES or not question or len(question) > 240:
+        return None
+    q = question.casefold()
+    if (memory_request(question) or temporary_scope(question) or another_speaker(question)
+            or describes_someone_remembering(question) or original_dialogue_requested(question)
+            or wants_sources(question) or search_query(question) is not None
+            or any(w in q for w in _STOP) or sensitive_text(question, key)):
+        return None
+    # A short follow-up can refer to the other speaker in the very same
+    # decision. Re-find the original evidence, not the model's recap of it.
+    start = len(history) - 3
+    if _OTHER_SIDE.fullmatch(q.strip()):
+        user, reply = history[start:start + 2]
+        text = user['content']
+        if (user['role'] != 'user' or not _usable(text, reply, key) or active_request(text) != text
+                or any(w in text for w in _STOP) or wants_sources(text)
+                or not (_choice_question(text) or any(w in text for w in _SHARED))):
+            return None
+        q = text.casefold()
+        start -= 2
+    pick = _choice_question(q)
+    returning = any(w in q for w in _RETURN) or (pick and any(w in q for w in ('来着', '刚才', '那两部')))
+    quoted = _QUOTE.findall(q)
+    if not returning and not quoted:
+        return None
+    fragments = _fragments(q) if returning else set()
+    requested = titles(q) if returning and pick else set()
+    # Walk newest first. A recent match is already in the prompt, and takes
+    # precedence over an older version even when the older wording is closer.
+    for i in range(start, max(-1, len(history) - _SCAN_MESSAGES - 1), -1):
+        user, reply = history[i], history[i+1]
+        if user['role'] != 'user' or reply['role'] != 'assistant':
+            continue
+        text, answer = user['content'], reply['content']
+        if any(w in text for w in _STOP):
+            break
+        if len(text) > 240:
+            continue
+        earlier = active_request(text).casefold()
+        if any(word in q for word in _PACT + _NICKNAME) and story_moments(earlier):
+            # Her old nickname or signal with Iroha isn't a pact with this user.
+            continue
+        if requested:
+            # Shared wording such as "你选哪部" is weaker than an explicit title.
+            matched = _movie_choice(earlier) and requested.issubset(titles(earlier))
+        else:
+            matched = (any(name in earlier for name in quoted)
+                       or (returning and _same_subject(q, earlier))
+                       or (fragments and not fragments.isdisjoint(_fragments(earlier))))
+        if not matched:
+            continue
+        if (i >= len(history) - RECENT_MESSAGES or not _usable(text, reply, key)
+                or rejected_reply(history, i + 1)):
+            return None
+        exchange = {'对方当时说': text, '你当时回': answer}
+        if returning and pick and _movie_choice(earlier):
+            other = _following_pick(history, i + 2, titles(earlier), key)
+            if other:
+                exchange.update(other)
+        return exchange
+    return None

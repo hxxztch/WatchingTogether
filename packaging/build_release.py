@@ -15,6 +15,7 @@ if hasattr(sys.stdout, 'reconfigure'):
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.version import CLIENT_NAME, SERVER_NAME, CLIENT_VERSION, SERVER_VERSION
+from app.ai_assets import check_client_tree
 
 DIST = ROOT / 'dist' / ('release-' + CLIENT_VERSION)
 WORK = ROOT / 'build' / ('release-' + CLIENT_VERSION)
@@ -102,6 +103,8 @@ def archive(output, names=None, filenames=None, root_names=None):
     hashes = []
     for name in (names or (CLIENT_NAME, SERVER_NAME)):
         package = DIST / name
+        if name == CLIENT_NAME:
+            check_client_tree(package, ROOT)
         target = output / ((filenames or {}).get(name, name + '.zip'))
         if target.exists():
             raise FileExistsError(target)

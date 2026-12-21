@@ -10,6 +10,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.version import CLIENT_NAME, CLIENT_VERSION
+from app.ai_assets import check_client_tree
 
 
 def main():
@@ -21,7 +22,9 @@ def main():
     report = ROOT / 'build' / CLIENT_VERSION / 'client-check.json'
     with tempfile.TemporaryDirectory(prefix='film-integrated-package-') as temporary:
         target = Path(temporary) / CLIENT_NAME
-        shutil.copytree(ROOT / 'dist' / CLIENT_VERSION / CLIENT_NAME, target)
+        original = ROOT / 'dist' / CLIENT_VERSION / CLIENT_NAME
+        check_client_tree(original, ROOT)
+        shutil.copytree(original, target)
         completed = subprocess.run([str(target / (CLIENT_NAME + '.exe')), '--package-check', str(report)],
                                    cwd=str(target), env=env, timeout=75,
                                    creationflags=subprocess.CREATE_NO_WINDOW)

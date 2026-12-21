@@ -223,6 +223,7 @@ class MainWindow(QMainWindow):
 
         from app.ui.room_share import RoomShareController
         self._sharing = RoomShareController(self)
+        self._shell.settings.assistant_owner = self
         app = QApplication.instance()
         if app:
             app.installEventFilter(self)

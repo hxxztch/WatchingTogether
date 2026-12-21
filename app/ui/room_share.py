@@ -179,17 +179,8 @@ class RoomShareController(QObject):
             if not profile.save_name():
                 feedback.setText('昵称未能保存，请检查配置目录写入权限。')
                 return
-            self.remember(invite.identity)
             # Only the explicit button authorizes leaving/disbanding a current room.
-            owner._my_name = nickname
-            owner._room_panel.mode.setCurrentIndex(2 if invite.legacy else (0 if invite.endpoint.startswith('wss://') else 1))
-            if invite.legacy:
-                owner._room_panel._server_input.setText(invite.endpoint)
-                owner._rooms.join_legacy(invite.endpoint, invite.room, nickname)
-            else:
-                owner._rooms.join(invite.link, nickname)
-            owner._room_panel._room_input.setText(invite.link)
-            owner._switch_page(2)
+            self.join_confirmed(invite, nickname)
             dialog.accept()
         join.clicked.connect(accept)
         def finished(result):
@@ -203,6 +194,20 @@ class RoomShareController(QObject):
         dialog.join_button = join
         dialog.cancel_button = cancel
         dialog.feedback = feedback
+
+    def join_confirmed(self, invite, nickname):
+        """Use the same connection path after a local, explicit join confirmation."""
+        owner = self.owner
+        self.remember(invite.identity)
+        owner._my_name = nickname
+        owner._room_panel.mode.setCurrentIndex(2 if invite.legacy else (0 if invite.endpoint.startswith('wss://') else 1))
+        if invite.legacy:
+            owner._room_panel._server_input.setText(invite.endpoint)
+            owner._rooms.join_legacy(invite.endpoint, invite.room, nickname)
+        else:
+            owner._rooms.join(invite.link, nickname)
+        owner._room_panel._room_input.setText(invite.link)
+        owner._switch_page(2)
 
     def stop(self):
         self.timer.stop()

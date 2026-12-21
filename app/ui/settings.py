@@ -83,6 +83,7 @@ class DeltaCheckWorker(QThread):
 
 class SettingsPage(QWidget):
     update_available = Signal(str)
+    assistant_owner = None
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -127,7 +128,7 @@ class SettingsPage(QWidget):
         layout.setSpacing(22)
         layout.addWidget(label("设置", "heading"))
         ai_card, ai_layout = card('八千代 · AI 助手')
-        ai_layout.addWidget(label('让八千代陪你聊电影。配置 API Key，可设置称呼、交流风格和私人记忆。', 'subtle', True))
+        ai_layout.addWidget(label('八千代可以帮你管理房间和播放视频。填好 API Key 就能聊天，可在“成长记录”里管理记忆和交流习惯。', 'subtle', True))
         self.ai_button = QPushButton('和八千代聊天')
         self.ai_button.clicked.connect(self._open_ai_assistant)
         ai_layout.addWidget(self.ai_button)
@@ -217,8 +218,9 @@ class SettingsPage(QWidget):
 
     def _open_ai_assistant(self):
         from app.ui.ai_assistant import AIAssistantDialog
-        dialog = AIAssistantDialog(self)
+        dialog = AIAssistantDialog(self, owner=self.assistant_owner)
         dialog.exec()
+        dialog.deleteLater()
 
     def _refresh_recovery(self):
         root = Path(sys.executable).resolve().parent / '.wt-update'

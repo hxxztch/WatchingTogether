@@ -1,0 +1,304 @@
+"""Separate spoken chat from unrequested stage directions, then time the speech."""
+import re
+
+from app.ai_dialogue_examples import original_dialogue_requested
+from app.ai_knowledge import wants_sources
+from app.ai_persona import reply_correction, rephrase_only, restatement_request, split_voice_feedback
+from app.ai_turn import (PAIRS as _PAIRS, QUOTED_SPEECH, active_request, length_request,
+                         requests_verbatim, without_titles)
+from app.ai_voice import story_handoff
+
+
+AUTO_DELIVERY_LIMIT = 120
+# Soft limits for an ordinary exchange. Never truncate the model's answer.
+CHAT_LENGTH = 60
+_UNFINISHED = ('，', ',', '、', '：', ':', '—')
+_DEPENDS = ('但是', '但我', '可我', '可是', '不过', '只是', '因为', '所以', '其实', '尤其', '比如', '也就是说')
+_MULTIPLE = re.compile(r'[？?]+[^？?]+[？?]|分别(?:是|说|讲|介绍|写|选|在|做|喜欢|怎么|什么)|'
+                       r'各自(?:是|说|讲|介绍|写|选|在|做|喜欢|怎么|什么)|'
+                       r'(?:比较|对比)一下|先.{1,30}(?:再|然后)(?:说|讲|问|聊|告诉|解释|介绍)|'
+                       r'(?:推荐|举|列|说|讲|给我)[个出上来]{0,2}[两二三四五\d]+[个条首件部种点句]')
+# A citation, command, list or quotation must stay easy to copy as one block.
+_FORMATTED = re.compile(r'[\x60]|https?://|www\.|^[ \t]*(?:[-#>•|]|[*+] |[0-9]+[.、)）]|'
+                        r'第[一二三四五六七八九十\d]+步|[一二三四五六七八九十]+、|'
+                        r'来源[：:]|参考资料|出自《|(?!(?:月见)?八千代|Yachiyo|【(?:月见)?八千代】)'
+                        r'[\w]{1,8}[：:])', re.I | re.M)
+_END = '。！？!?'
+_NAME = re.compile(r'(?:\*{2})?(?:【(?:月见)?八千代】|(?:月见)?八千代|Yachiyo)(?:\*{2})?[ \t]*', re.I)
+_LABEL_END = re.compile(r'[ \t]*[：:](?:\*{2})?')
+_DIRECTION = re.compile(
+    r'(?:八千代)?(?:轻轻地?|微微地?|悄悄地?|开心地?|笑着|小声地?|有些不好意思地?){0,2}'
+    r'(?:歪(?:了歪|歪|着|了)?(?:小?脑袋|头)|眨(?:了眨|眨|巴|巴了两下|巴眨巴)?(?:双眼|眼睛|眼)|'
+    r'点(?:了点|点|着)?头|摇(?:了摇|摇)?头|挥(?:了挥|挥)?手|摆(?:了摆|摆)?手|托(?:着|起)?(?:下巴|腮)|'
+    r'抱紧(?:了)?(?:怀里的)?(?:吉祥物|玩偶)|凑(?:近(?:屏幕)?|过来)(?:小声说)?|点亮放映机|'
+    r'轻笑(?:了?一声)?|微笑|一笑|笑(?:了笑|眯眯|着说|出声)?|叹(?:了)?口气|深吸一口气|'
+    r'(?:沉默|停顿|愣)(?:了)?(?:一下|片刻|一会儿?)|眼睛(?:一亮|亮了起来|亮晶晶的?)|'
+    r'脸红(?:了)?|摊(?:了摊)?手|清了清嗓子|压低声音)'
+    r'[。！!…~～]*')
+_WRAPPED = re.compile(r'（([^（）\n]{1,48})）|\(([^()\n]{1,48})\)|【([^【】\n]{1,48})】|'
+                      r'\*\*（([^（）\n]{1,48})）\*\*|\*([^*\n]{1,48})\*')
+_ABOUT_MARK = re.compile(r'(?:指的是|可以指|表示的是|代表的是|是(?:歌名|片名|书名|曲名|标题|个?表情|个?动作|什么意思|什么梗))')
+_SIGNOFF = re.compile(
+    r'[ \t]*(?:如果|若)(?:你|您)?还有(?:其他|别的|任何)(?:问题|疑问|需要|想了解的(?:内容)?)[，, ]*'
+    r'(?:请|欢迎|可以)?随时(?:来)?(?:问我|告诉我|向我提问|联系我|找我)(?:哦|呀|吧)?[！!。~～]*$')
+_WAIT = re.compile(r'^(?:八千代[，,、 ]*)?(?:等一下|等等|先等等|等一等|等下)[吧呀啊啦]?(?:[。！!，,、…\s]+|$)')
+_STOP = re.compile(r'^(?:八千代[，,、 ]*)?(?:请|麻烦你)?(?:先)?'
+                   r'(?:别说了|别讲了|不用说了|不用讲了|不用再说了|别继续了|说到这|讲到这|打住|停一下)'
+                   r'(?:里|就好|就行|吧|啦|了)*[。！!，,、\s]*')
+_CONTINUE = re.compile(r'(?:八千代[，,、 ]*)?(?:你|请你|请)?(?:接着[说讲]|往下[说讲]|继续[说讲]?)'
+                       r'[吧呀啊啦。！!…~～\s]*')
+_REMAINDER = r'(?:剩下的|余下的|后面的?|下文|后半段)(?:话|内容|回复)?'
+_FINISH = re.compile(
+    r'(?:八千代[，,、 ]*)?(?:麻烦你?|请你?|你)?(?:直接|先)?(?:'
+    r'(?:把)?' + _REMAINDER + r'[，, ]*(?:就|都|直接|给我){0,2}(?:全部|一次性?|一口气|一起)?'
+    r'(?:[说讲发]完|发给我|发出来|显示出来)|'
+    r'(?:一次性?|一口气|全部)(?:[说讲发]完|显示出来)|立即看完|显示全部|全部显示|接着[说讲]完)'
+    r'[吧呀啊啦哦。！!…~～\s]*')
+_ASK_APPROVAL = re.compile(
+    r'(?:那|唔|嗯)?(?:你觉得我?)?(?:这样|这么|这次|这回|这句|现在)(?:说话?|讲|聊|回|回答|听起来|听着)?[，, ]*'
+    r'(?:总算|总|应该|就|是不是|有没有|会不会|能不能|算是?|更|还|比刚才|比之前){0,3}'
+    r'(?:(?:不|没|不像|不算|不那么像|没那么像|不是)(?:在)?(?:背台词|念稿子?|像(?:个)?客服|机械|生硬)|'
+    r'(?:自然|日常|像我|像八千代|像(?:在)?聊天|顺耳|像个?人)(?:一点|一些|些|点|多了)?|'
+    r'你(?:觉得)?(?:满意|听得惯)|符合你的要求)[了吧吗嘛呀呢啊哦~～]*[?？]+')
+
+
+def continue_reply(message):
+    """Only a standalone request while a long answer is waiting is local."""
+    return bool(_CONTINUE.fullmatch(message.strip()))
+
+
+def finish_reply(message):
+    """Reveal an existing remainder only. New questions and playback have separate routes."""
+    return bool(_FINISH.fullmatch(message.strip()))
+
+
+def reply_interruption(message, *, previous=()):
+    """Only used while revealing a reply. Playback commands remain independent."""
+    text = message.strip()
+    waiting = _WAIT.match(text)
+    if waiting:
+        text = text[waiting.end():]
+        if not text:
+            return 'stop'
+    match = _STOP.match(text)
+    if match:
+        if not text[match.end():]:
+            return 'stop'
+        if text[match.end()-1] in '。！!，,、 \n':
+            return 'change'
+    if text.startswith(('换个话题', '再换个话题', '先不聊这个', '不聊这个了', '聊点别的', '说点别的')):
+        return 'change'
+    preface, _ = split_voice_feedback(text)
+    if preface or restatement_request(text) or (rephrase_only(text) and reply_correction(text, previous=previous)):
+        return 'change'
+    if (active_request(text) != text or text.startswith((
+            '我说的是', '我的意思是', '我想听的是', '我问的是', '你听错了', '你理解错了', '我不是彩叶',
+            '我又不是彩叶', '别把我当彩叶', '不是，我', '别背台词', '别背原文', '别给我安排'))):
+        return 'change'
+    return ''
+
+
+def _literal(answer, question):
+    return (original_dialogue_requested(question) or wants_sources(active_request(question))
+            or requests_verbatim(question) or _FORMATTED.search(answer))
+
+
+def _stage_end(text, i):
+    """Only remove a whole, recognized gesture. Keep notes, credits and emoticons."""
+    match = _WRAPPED.match(text, i)
+    if match and not _ABOUT_MARK.match(text, match.end()):
+        body = next(x for x in match.groups() if x)
+        if text[i] == '*' and body.startswith('（') and body.endswith('）'):
+            body = body[1:-1]
+        if all(_DIRECTION.fullmatch(piece.strip()) for piece in re.split('[，,、]', body)):
+            return match.end()
+    return None
+
+
+_POSSIBLE_GESTURE = re.compile(
+    r'^(?:(?:月见)?八千代)?(?:轻轻地?|悄悄地?|小心地?|开心地?|笑着|微微地?|偷偷地?|慢慢地?|小声地?){0,2}'
+    r'(?:歪(?:了|着|头)|眨(?:了|眨|巴)|点(?:了点|点)头|摇(?:了摇|摇)头|低下头|抬起头|抱(?:紧|住)|'
+    r'凑(?:近|过来)|捧(?:着|起)|伸(?:出|手)|抬手|挥手|托(?:着|起)|看着你|望着你|脸颊|眼睛|嘴角|噗嗤|笑着说)')
+
+
+def gesture_note(plain):
+    """Review borderline stage directions without deleting them from a reply."""
+    for match in _WRAPPED.finditer(plain):
+        if _ABOUT_MARK.match(plain, match.end()):
+            continue
+        body = next(x for x in match.groups() if x).strip(' （）')
+        if _stage_end(plain, match.start()) or _POSSIBLE_GESTURE.match(body):
+            return True
+    return False
+
+
+def _speaker_end(text, i):
+    name = _NAME.match(text, i)
+    if name:
+        colon = _LABEL_END.match(text, _stage_end(text, name.end()) or name.end())
+        if colon:
+            return colon.end()
+    return None
+
+
+def spoken_text(answer, question=''):
+    """Ordinary API replies only. Never invent a line or retry a paid request."""
+    text = answer.strip()
+    if _literal(text, question):
+        return text
+    out = []
+    stack = []
+    i = 0
+    while i < len(text):
+        char = text[i]
+        if not stack:
+            start = not out or out[-1] in '\r\n'
+            end = (_speaker_end(text, i) if start else None) or _stage_end(text, i)
+            if end and (start or out[-1] in _END + '… \t'):
+                i = end
+                while i < len(text) and (text[i] in ' \t' or (start and text[i] in '\r\n')):
+                    i += 1
+                continue
+            if (start or out[-1] in _END) and out and _SIGNOFF.match(text, i):
+                break
+        if stack and char == stack[-1]:
+            stack.pop()
+        elif char in _PAIRS:
+            stack.append(_PAIRS[char])
+        out.append(char)
+        i += 1
+    result = ''.join(out).strip()
+    if not result:
+        raise RuntimeError('这次只收到了动作或角色标签，没有可显示的对白。请再试一次。')
+    return result
+
+
+def _sentences(answer, *, minimum=4):
+    """Keep separators and whitespace intact so any unread suffix is exact."""
+    stack = []
+    parts = []
+    start = 0
+    end = len(answer.rstrip())
+    for i, char in enumerate(answer):
+        if stack and char == stack[-1]:
+            stack.pop()
+        elif char in _PAIRS:
+            stack.append(_PAIRS[char])
+        elif (not stack and i + 1 < end
+              and ((char in _END and answer[i + 1] not in _END + '…\r\n')
+                   or (char == '\n' and answer[i + 1] not in '\r\n'
+                       and not answer[start:i].rstrip().endswith(_UNFINISHED)))
+              and len(answer[start:i+1].strip()) >= minimum):
+            parts.append(answer[start:i+1])
+            start = i + 1
+    parts.append(answer[start:])
+    return parts
+
+
+def _whole_reply(answer, question):
+    return _literal(answer, question) or length_request(question) in ('whole', 'detail')
+
+
+def reply_parts(answer, question=''):
+    """Return up to three speech beats for one automatic delivery."""
+    if len(answer) <= 12 or len(answer) > 160 or _whole_reply(answer, question):
+        return [answer]
+    parts = _sentences(answer)
+    if len(parts) > 3:
+        # Group complete sentences. Two short opening sentences should not
+        # leave almost the entire response for the last speech beat.
+        if len(answer) < 60:
+            return parts[:2] + [''.join(parts[2:])]
+        cuts = []
+        at = 0
+        for part in parts[:-1]:
+            at += len(part)
+            cuts.append(at)
+        a, b = min(((a, b) for a in cuts for b in cuts if a < b),
+                   key=lambda pair: max(pair[0], pair[1] - pair[0], len(answer) - pair[1]))
+        return [answer[:a], answer[a:b], answer[b:]]
+    return parts
+
+
+def asks_for_approval(question, answer, *, retry=False):
+    """An unquoted final check on the new wording, not a question about the topic."""
+    if not answer.rstrip().endswith(('?', '？')) or not (
+            retry or rephrase_only(question) or restatement_request(question)):
+        return False
+    return bool(_ASK_APPROVAL.fullmatch(_sentences(answer, minimum=1)[-1].strip()))
+
+
+def multipart_question(question):
+    """Titles, quotations and abandoned requests do not count as extra questions."""
+    plain = QUOTED_SPEECH.sub(' ', without_titles(active_request(question)))
+    return bool(_MULTIPLE.search(plain))
+
+
+def reply_batches(answer, question='', *, one_sentence=False, retry=False, more_room=False):
+    """Pause between short groups if an ordinary reply becomes a monologue."""
+    if _whole_reply(answer, question):
+        return [[answer]]
+    if one_sentence:
+        # Keep every original character. A new turn can discard the unseen tail.
+        return [[part] for part in _sentences(answer, minimum=1)]
+    more_room = more_room or multipart_question(question)
+    # Let the listener react to her story before an unsolicited question or
+    # an offer to continue. Keep both in full, including the original separator.
+    if len(answer) > 12:
+        last = _sentences(answer, minimum=1)[-1]
+        before = answer[:-len(last)]
+        paragraph = before.replace('\r\n', '\n').endswith('\n\n') and not before.rstrip().endswith(_UNFINISHED)
+        if paragraph or before.rstrip().endswith(tuple(_END)):
+            if asks_for_approval(question, last, retry=retry) and len(before.strip()) >= 4:
+                return _ordinary_batches(before, question, more_room) + [[last]]
+            if (len(before.strip()) >= 6 and story_handoff(question, last)
+                    and (last.rstrip().endswith(('？', '?')) or any(w in last for w in ('听你', '想听的话')))):
+                return _ordinary_batches(before, question, more_room) + [[last]]
+    return _ordinary_batches(answer, question, more_room)
+
+
+def _continues(previous, sentence):
+    return previous.rstrip().endswith(('？', '?')) or sentence.lstrip().startswith(_DEPENDS)
+
+
+def _ordinary_batches(answer, question, more_room):
+    if len(answer) <= (AUTO_DELIVERY_LIMIT if more_room else CHAT_LENGTH):
+        return [reply_parts(answer, question)]
+
+    batches = []
+    group = []
+    sentences = _sentences(answer)
+    beats, width, intro, tail = (3, 76, 14, 6) if more_room else (2, CHAT_LENGTH, 20, 10)
+    for index, sentence in enumerate(sentences):
+        # Do not interrupt a sentence, or ask for another click for a lone
+        # interjection. No new API call is needed to continue a batch.
+        size = sum(map(len, group))
+        long_enough = len(group) >= beats or size + len(sentence) > width
+        # A greeting, a question she answers herself or the first half of a
+        # thought needs its continuation, even across a paragraph break.
+        if group and long_enough:
+            connected = _continues(group[-1], sentence)
+            if len(group) < 3 and (connected or size < intro):
+                group.append(sentence)
+                continue
+            if index == len(sentences) - 1 and len(sentence.strip()) < tail:
+                group[-1] += sentence
+                continue
+            cut = len(group)
+            if connected:
+                # The last beat of a full batch may introduce the next one.
+                # Prefer an earlier boundary over pausing just before the reason.
+                for k in range(len(group) - 1, 0, -1):
+                    if not _continues(group[k - 1], group[k]):
+                        cut = k
+                        break
+            batches.append(group[:cut])
+            group = group[cut:]
+        group.append(sentence)
+    batches.append(group)
+    return batches
+
+
+def pause_ms(sentence):
+    """A brief reading pause with an upper bound even on a slow UI."""
+    return min(2000, 340 + 75 * len(sentence.strip()))
