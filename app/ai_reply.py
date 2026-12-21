@@ -180,6 +180,9 @@ def spoken_text(answer, question=''):
     return result
 
 
+_SALUTATION = re.compile(r'Yaoyaro[~～〜!！ ]*', re.I)
+
+
 def _sentences(answer, *, minimum=4, spoken=False):
     """Keep separators and whitespace intact so any unread suffix is exact."""
     stack = []
@@ -199,6 +202,10 @@ def _sentences(answer, *, minimum=4, spoken=False):
                        and not answer[start:i].rstrip().endswith(_UNFINISHED)
                        and not _OPEN_PHRASE.fullmatch(answer[start:i].strip())))
               and len(answer[start:i+1].strip()) >= minimum):
+            # A sign-on and the name in the same breath are one introduction.
+            if (char in '！!' and _SALUTATION.fullmatch(answer[start:i+1].strip())
+                    and answer[i+1:i+12].lstrip(' ').startswith(('我是', '我叫', '这里是', '小八', '八千代'))):
+                continue
             parts.append(answer[start:i+1])
             start = i + 1
     parts.append(answer[start:])
@@ -359,6 +366,13 @@ def delivery_batches(answer, question='', *, one_sentence=False, retry=False, mo
     """Keep explicit hand-offs, then time each sentence within an automatic group."""
     if _whole_reply(answer, question):
         return [[answer]]
+    # A short, deliberately line-broken thought can exceed the ordinary character
+    # budget. Allow it to finish without a click, retaining independent questions,
+    # explicit pauses, paragraph breaks and story hand-offs in reply_batches.
+    if not (one_sentence or more_room) and CHAT_LENGTH < len(answer) <= AUTO_DELIVERY_LIMIT:
+        lines = answer.strip().splitlines()
+        more_room = (2 <= len(lines) <= 3 and all(line.strip() for line in lines)
+                     and len(_sentences(answer, minimum=1, spoken=True)) == len(lines))
     groups = reply_batches(answer, question, one_sentence=one_sentence, retry=retry, more_room=more_room)
     # Two questions in one brief apology can be part of the same repair.
     # Keep independent interview questions and deliberate one-at-a-time mode paused.

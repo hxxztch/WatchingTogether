@@ -31,8 +31,10 @@ class DraftTests(TestCase):
             self.assertEqual(len(s.turns), 3)
             for t in s.turns:
                 with self.subTest(code=t.code):
-                    self.assertEqual(''.join(x for batch in delivery_batches(t.answer, t.question) for x in batch),
-                                     t.answer)
+                    groups = delivery_batches(t.answer, t.question)
+                    self.assertEqual(len(groups), 1, t.code)
+                    self.assertEqual([x.strip() for x in groups[0]], t.answer.splitlines())
+                    self.assertEqual(''.join(groups[0]), t.answer)
                     self.assertNotIn('（', t.answer)
 
     def test_real_prompts_respect_full_clauses(self):
@@ -70,6 +72,15 @@ class DraftTests(TestCase):
         self.assertEqual(delivery_batches('我还是会害羞的呀。\n所以，达咩。'),
                          [['我还是会害羞的呀。\n', '所以，达咩。']])
         self.assertEqual(delivery_batches('我来。\n她呢？', '原样复述'), [['我来。\n她呢？']])
+
+    def test_line_breaks_do_not_bypass_explicit_pauses(self):
+        answer = '我很喜欢他们一起追赶最后一班列车的那一段，明明两个人都快跑不动了。\n毕竟这里的他们都还不知道，要是错过了这趟车，还要过多久才能见面。'
+        self.assertEqual(len(delivery_batches(answer)), 1)
+        self.assertEqual(len(delivery_batches(answer, one_sentence=True)), 2)
+        self.assertEqual(len(delivery_batches(answer.replace('\n', '\n\n'))), 2)
+        self.assertEqual(len(delivery_batches('你' + '真的' * 15 + '喜欢吗？\n你' + '真的' * 15 + '会去吗？')), 2)
+        self.assertEqual(delivery_batches('Yaoyaro～！我是小八。'), [['Yaoyaro～！我是小八。']])
+        self.assertEqual(delivery_batches('好呀！我想去。'), [['好呀！', '我想去。']])
 
     def test_encrypted_review_explicit_changes_only(self):
         if os.name != 'nt':
