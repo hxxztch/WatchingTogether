@@ -1,10 +1,11 @@
 """Freeze one local experience from a reviewed commit. No scheduler, packager or upload."""
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from hashlib import sha256
 import json
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import sys
 from tempfile import TemporaryDirectory, NamedTemporaryFile
@@ -14,7 +15,7 @@ if __name__ == '__main__':
     sys.path.insert(0, str(ROOT))
 
 from tools.yachiyo_audit import local_source
-from tools.yachiyo_feedback import Feedback, encode, offline_path, verify, version_key
+from tools.yachiyo_feedback import Feedback, encode, offline_path, read_offline, verify, version_key
 
 HOME = ROOT.parent / '八千代体验版'
 PYTHON = ROOT.parent / 'watching-together/.venv/Scripts/python.exe'
@@ -25,8 +26,15 @@ FIXED = {
     'tools/yachiyo_experience.py', 'tools/yachiyo_feedback.py',
 }
 TOPICS = {
+    'X61': '评论原来是广告', 'X64': '有人给我画了同人图', 'X63': '收到留言的是同事',
+    'X65': '片尾的猫', 'X60': '留言不见了', 'X62': '空空的评论区',
+    'X72': '群里来了消息', 'X75': '另一个群', 'X76': '只有她收到', 'X77': '妹妹先看完了', 'X78': '投稿之后',
     'X47': '最后那声换气', 'X46': '彩叶什么时候写的歌', 'X55': '追问具体日期', 'X56': '副歌里的一声笑',
     'X57': '尾音录了几遍', 'X41': '室友的闹钟', 'X29': '到底看哪部电影', 'X43': '煮泡面时听的歌',
+    'Y07': '我又不是彩叶', 'X04': '想听你讲这首歌', 'X28': '她爱吃的松饼', 'X30': '雨天最喜欢什么',
+    'X39': '朋友还想睡回去', 'X40': '不敢给室友打电话', 'X42': '把歌剪成了上课铃',
+    'X44': '放下闹钟的话题', 'X45': '这首歌是谁写的', 'X54': '听腻了再问来历',
+    'X68': '同事说想吐槽', 'X70': '买了一本书', 'Y09': '喜欢最后的换气',
 }
 LAUNCH = r'''@echo off
 setlocal
@@ -80,27 +88,46 @@ def files_from(commit):
 
 
 def samples(inputs, deck, topics):
-    """Only three matching, explicitly synthetic studies can supply offline examples."""
     from app.ai_archive_replies import read_archive
     from app.ai_author import AuthorLibrary
     from app.ai_baseline import author_workspace
     if not author_workspace():
         return {}
     reading = read_archive(AuthorLibrary(), studies=True)
-    found = {}
-    for item in reading.replies:
+    return matching_samples(reading.replies, inputs, deck, topics)
+
+
+def matching_samples(replies, inputs, deck, topics):
+    """Pair by experiment, source record, question, setup, draw and current public input."""
+    found, grouped = {}, defaultdict(dict)
+    for item in replies:
         side = item.study
-        if not side or side.case not in topics or side.series not in ('P1-002C', 'P1-003', 'P1-003C'):
+        if not side or side.case not in topics or side.series not in (
+                'P1-002C', 'P1-003', 'P1-003C', 'P2-004', 'P2-004B'):
             continue
         source = deck[side.case]
-        if (side.side == 'B' and side.assembled == inputs[side.case] and item.sample.question == source['ask']
-                and item.context == tuple(map(tuple, source.get('prior', ())))):
-            item.sample.validate()
-            answers = found.setdefault(side.case, {})
-            if side.repeat in answers:
+        if (item.sample.question != source['ask'] or item.context != tuple(map(tuple, source.get('prior', ())))):
+            continue
+        group = grouped[side.series, side.case, side.repeat, item.reference[:-1]]
+        if side.side in group:
+            raise ValueError('同一题出现重复的试读。')
+        group[side.side] = item
+    for (_, key, repeat, _), pair in grouped.items():
+        if (pair.keys() == {'A', 'B'} and pair['B'].study.assembled == inputs[key]
+                and pair['A'].study.assembled != inputs[key]):
+            pair['A'].sample.validate()
+            pair['B'].sample.validate()
+            answers = found.setdefault(key, {})
+            if repeat in answers:
                 raise ValueError('同一题出现多份试读，请先核对。')
-            answers[side.repeat] = item.sample.answer
-    return {key: [answers[i] for i in sorted(answers)] for key, answers in found.items()}
+            answers[repeat] = pair
+    if not found:
+        return {}
+
+    def collect(side):
+        return {key: [answers[i][side].sample.answer for i in sorted(answers)] for key, answers in found.items()}
+
+    return dict(format=2, answers=collect('B'), others=collect('A'))
 
 
 def put(directory, files, meta):
@@ -154,7 +181,10 @@ def create(slot, focus, topics, with_samples):
         if key not in inputs or key not in deck:
             raise ValueError('题目不存在。')
     payload = samples(inputs, deck, topics) if with_samples else {}
+    if with_samples and set(payload.get('answers', {})) != set(topics):
+        raise ValueError('有话题没有与本版输入匹配的离线对照，先检查题目或明确只提供试聊。')
     meta = dict(slot=slot, commit=commit, focus=focus, topics=list(topics.items()),
+                inputs={code: inputs[code] for code in topics},
                 public_cases=len(inputs), requests=sum(c['requests'] for c in report['cases']))
     HOME.mkdir(exist_ok=True)
     with TemporaryDirectory(dir=HOME, prefix='.preparing-') as stage:
@@ -187,13 +217,107 @@ def create(slot, focus, topics, with_samples):
     print(target / '打开八千代.cmd')
 
 
-def summary():
-    reviews, skipped = Feedback().read()
-    print('明确保存的评价', len(reviews), '未读', skipped)
-    for key, count in sorted(Counter(
-            (r.slot, r.commit[:7], r.origin, r.case or '-', r.sample.provider or '-', r.sample.focus,
-             r.sample.kind) for r in reviews).items()):
-        print(*key, count)
+def _edition(slot, commit):
+    """Read the fixed edition without importing or running code from it."""
+    version_key(slot, commit)
+    root = HOME / slot
+    meta = verify(root)
+    if meta['slot'] != slot or meta['commit'] != commit:
+        raise ValueError('版本不符。')
+    deck = json.loads((root / 'evaluations/yachiyo/cases.json').read_text(encoding='utf-8'))
+    topics = dict(meta['topics'])
+    return meta, {c['id']: c for c in deck if c['id'] in topics}
+
+
+def review_report(report, reviews, skipped=0):
+    """Use deliberate misses to suggest public replays. Never emit private text or turn it into grades."""
+    from app.ai_prompt_suite import GROUPS, read_suite
+    from app.ai_review_patterns import review_features
+    cases, lessons = read_suite()
+    current = {c['id']: c['assembled'] for c in report['cases']}
+    by_case = defaultdict(set)
+    for code, lesson in lessons.items():
+        for group in GROUPS:
+            for item in lesson[group]:
+                if item in current:
+                    by_case[item].add(code)
+    included_lessons = set().union(*by_case.values())
+    batches = defaultdict(list)
+    for item in reviews:
+        batches[item.slot, item.commit, item.origin, item.sample.provider].append(item)
+    results = []
+    for (slot, commit, origin, provider), batch in sorted(batches.items()):
+        try:
+            meta, deck = _edition(slot, commit)
+            offline = read_offline(meta) if origin == 'offline' else {}
+        except (OSError, ValueError, AttributeError, KeyError, TypeError):
+            meta, deck, offline = {}, {}, {}
+        totals, follow, related, manual = Counter(), defaultdict(set), defaultdict(set), Counter()
+        free = [row.sample for row in batch if not row.case and row.sample.kind == 'miss']
+        clues = review_features(free)
+        for item in batch:
+            key, sample = item.case, item.sample
+            if not key:
+                totals['自由试聊', sample.kind] += 1
+                if sample.kind == 'miss':
+                    manual[sample.focus] += 1
+                    for code, lesson in lessons.items():
+                        if code not in included_lessons:
+                            continue
+                        matches = set(lesson.get('clues', ())) & set(clues.get(sample.uid, ()))
+                        if matches:
+                            related[code].update(matches)
+                continue
+            if key not in current and key in cases:
+                continue
+            source = deck.get(key)
+            if not source or sample.question != source.get('ask') or (
+                    origin == 'offline' and sample.answer not in offline.get(key, ())):
+                totals['题面或来源待核对', sample.kind] += 1
+                continue
+            if key not in current or any(source.get(k) != cases[key].get(k) for k in ('ask', 'prior')):
+                totals['旧题面', sample.kind] += 1
+                continue
+            signature = meta.get('inputs', {}).get(key)
+            status = ('未记录输入' if not signature else
+                      '与当前输入相同' if signature == current[key] else '历史输入')
+            totals[status, sample.kind] += 1
+            if sample.kind == 'miss':
+                for code in by_case[key]:
+                    follow[code, status].add(key)
+        if totals:
+            results.append(dict(slot=slot, revision=commit[:7], origin=origin, provider=provider,
+                                counts=dict(totals), manual=dict(manual),
+                                related={key: sorted(v) for key, v in related.items()},
+                                revisit={key: sorted(v) for key, v in follow.items()}))
+    return dict(skipped=skipped, batches=results)
+
+
+def summary(report=None):
+    from app.ai_author import SAMPLE_FOCUS, SAMPLE_KINDS
+    from app.ai_baseline import author_workspace
+    from app.ai_review_patterns import FEATURES
+    from tools.yachiyo_prompt_lab import replay
+    if not author_workspace():
+        raise ValueError('只有本机登记的作者工作区能查看跨版本复查报告。')
+    try:
+        reviews, skipped = Feedback().read()
+    except sqlite3.Error as exc:
+        raise ValueError('无法打开体验评价。') from exc
+    print('固定体验版主动保存的评价', len(reviews), '未读', skipped)
+    result = review_report(report or replay(), reviews, skipped)
+    for row in result['batches']:
+        print(row['slot'], row['revision'], row['provider'] or '离线模拟')
+        for (status, kind), count in sorted(row['counts'].items()):
+            print('  ', status, SAMPLE_KINDS[kind], count)
+        for (lesson, status), codes in sorted(row['revisit'].items()):
+            print('  ', status, '有偏离，可复查 --lesson', lesson, '、'.join(codes))
+        for focus, count in row['manual'].items():
+            print('  自由试聊待人工归因', SAMPLE_FOCUS[focus], count)
+        for lesson, hits in sorted(row['related'].items()):
+            print('  相似线索', '、'.join(FEATURES[k] for k in hits), '可对照 --lesson', lesson)
+    if result['batches']:
+        print('只安排复查。相同输入限公开题的组装结果，不能证明服务、回复或观感相同。')
 
 
 if __name__ == '__main__':
@@ -202,7 +326,8 @@ if __name__ == '__main__':
     create_cmd = command.add_parser('create')
     create_cmd.add_argument('slot')
     create_cmd.add_argument('--focus', required=True)
-    create_cmd.add_argument('--topics', nargs='+', choices=TOPICS, default=list(TOPICS))
+    create_cmd.add_argument('--topics', nargs='+', choices=TOPICS,
+                            default=['X61', 'X64', 'X72', 'X76', 'X77', 'X63', 'X47', 'X29'])
     create_cmd.add_argument('--with-samples', action='store_true')
     command.add_parser('feedback')
     check_cmd = command.add_parser('check')

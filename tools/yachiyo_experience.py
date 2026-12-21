@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+from secrets import randbelow
 import sqlite3
 import sys
 
@@ -10,7 +11,8 @@ if __name__ == '__main__':
     sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import Qt, QTimer, Signal
-from PySide6.QtWidgets import (QApplication, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
+from PySide6.QtGui import QColor, QPainter, QPen
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
                                QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout)
 
 from app.ai_author import SAMPLE_FOCUS, SAMPLE_KINDS, ConversationSample
@@ -22,7 +24,35 @@ from app.ui.ai_assistant import ChatWorker
 from app.ui.ai_pet import AIPetWidget
 from app.ui.ai_trial import TrialPane, label
 from app.ui.shell import WARM_STYLE
-from tools.yachiyo_feedback import Feedback, Review, read_offline, verify
+from tools.yachiyo_feedback import Feedback, Review, read_study, verify
+
+STYLE = WARM_STYLE + """
+QPlainTextEdit { background: white; border: 1px solid #e9dfd6; border-radius: 10px;
+                 padding: 9px; font-size: 14px; line-height: 1.6; }
+QPlainTextEdit:focus { border-color: #ca916b; }
+QPlainTextEdit#context { background: #f3ebe3; border: none; }
+QPlainTextEdit#selected { border: 1px solid #c8845e; background: #fffaf4; }
+QFrame#card QPlainTextEdit { background: #fdfbf9; }
+QPushButton#primary:enabled { color: #ffffff; background: #a85935; border-color: #a85935; }
+QPushButton#primary:hover { background: #934523; }
+QPushButton#primary:disabled, QPushButton:disabled { color: #968d86; border-color: #e3d9d1; background: #f0ebe7; }
+QPushButton#rating:checked { color: #8c4521; background: #f7e1d1; border: 1px solid #ca8d65; font-weight: 600; }
+QLabel#subtle { color: #71665e; }
+QComboBox { padding-right: 24px; }
+"""
+
+
+class Choice(QComboBox):
+    """Show that the warm shell's borderless combo boxes can be opened."""
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        painter.setPen(QPen(QColor('#987c68'), 1.5))
+        x, y = self.width() - 16, self.height() // 2
+        painter.drawLine(x-4, y-2, x, y+2)
+        painter.drawLine(x, y+2, x+4, y-2)
+        painter.end()
 
 
 def action(text, fn):
@@ -33,7 +63,7 @@ def action(text, fn):
 
 
 def box(row, mapping):
-    control = QComboBox()
+    control = Choice()
     for value, title in mapping.items():
         control.addItem(title, value)
     row.addWidget(control)
@@ -74,15 +104,25 @@ class Rate(QDialog):
         self.meta, self.case = parent.meta, case
         self.question, self.answer, self.provider = question, answer, provider
         self.setWindowTitle('给这句留个评价')
-        self.resize(490, 405)
+        self.resize(520, 436)
         layout = QVBoxLayout(self)
         section(layout, title(self.meta) + '   ' + (PROVIDERS[provider][0] if provider else '离线模拟'))
         text = QPlainTextEdit('你　' + question + '\n\n八千代　' + answer)
         text.setReadOnly(True)
         layout.addWidget(text, 1)
         line = row(layout)
-        self.kind = box(line, SAMPLE_KINDS)
+        self.kind = QButtonGroup(self)
+        for key in ('like', 'miss', 'unsure'):
+            button = QPushButton(SAMPLE_KINDS[key])
+            button.setObjectName('rating')
+            button.setProperty('rating', key)
+            button.setCheckable(True)
+            button.setAutoDefault(False)
+            self.kind.addButton(button)
+            line.addWidget(button)
         self.focus = box(line, SAMPLE_FOCUS)
+        self.focus.setAccessibleName('评价的方面')
+        line.setStretch(3, 1)
         self.comment, self.rewrite = QLineEdit(), QLineEdit()
         for field, hint, size in [(self.comment, '可选 · 哪儿像她，哪儿让你出戏？', 300),
                                   (self.rewrite, '可选 · 换成她，你觉得会怎么说？', 600)]:
@@ -94,10 +134,14 @@ class Rate(QDialog):
         buttons.addWidget(action('取消', self.reject))
         save = action('保存评价', self.save)
         save.setObjectName('primary')
+        save.setEnabled(False)
+        self.kind.buttonClicked.connect(lambda: save.setEnabled(True))
         buttons.addWidget(save)
 
     def save(self):
-        sample = ConversationSample(self.question, self.answer, self.kind.currentData(),
+        if self.kind.checkedButton() is None:
+            return
+        sample = ConversationSample(self.question, self.answer, self.kind.checkedButton().property('rating'),
                                     self.comment.text().strip(), focus=self.focus.currentData(),
                                     rewrite=self.rewrite.text().strip(), provider=self.provider)
         try:
@@ -123,7 +167,7 @@ class ReviewList(QDialog):
         self.meta = parent.meta
         layout = QVBoxLayout(self)
         self.status = section(layout, title(self.meta))
-        self.items = QComboBox()
+        self.items = Choice()
         self.items.currentIndexChanged.connect(self.show_selected)
         layout.addWidget(self.items)
         self.detail = QPlainTextEdit()
@@ -184,10 +228,124 @@ def current_transport(name=None):
         return profile({}, name)
 
 
+class StudyDialog(QDialog):
+    """Look at the two original simulations in either order. Only the identified candidate can be rated."""
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.meta, self.transport = owner.meta, owner.transport
+        self.owner = owner
+        self.setWindowTitle('八千代 · 同题试读')
+        self.resize(745, 480)
+        page = QVBoxLayout(self)
+        page.setContentsMargins(20, 16, 20, 16)
+        page.setSpacing(10)
+        section(page, '离线试读   /   ' + title(self.meta), 'eyebrow')
+        top = row(page)
+        self.topics = box(top, {key: text for key, text in owner.meta['topics'] if key in owner.offline})
+        self.topics.setCurrentIndex(self.topics.findData(owner.menu.currentData()))
+        self.selector = Choice()
+        top.addWidget(self.selector)
+        top.setStretch(0, 1)
+        self.context = QPlainTextEdit()
+        self.context.setObjectName('context')
+        self.context.setReadOnly(True)
+        self.context.setMinimumHeight(116)
+        page.addWidget(self.context, 2)
+        self.captions, self.texts = [], []
+        halves = row(page)
+        page.setStretch(page.count()-1, 2)
+        for _ in range(2):
+            side = QVBoxLayout()
+            halves.addLayout(side)
+            self.captions.append(section(side, '', 'cardTitle'))
+            text = QPlainTextEdit()
+            text.setReadOnly(True)
+            text.setMinimumHeight(110)
+            text.setAccessibleName('模拟回答')
+            self.texts.append(text)
+            side.addWidget(text)
+        self.status = section(page, '')
+        self.status.setMinimumHeight(34)
+        buttons = row(page)
+        self.reveal = action('看版本', self.identify)
+        self.save = action('评价本版', self.rate)
+        self.save.setObjectName('primary')
+        buttons.addWidget(self.reveal)
+        buttons.addWidget(self.save)
+        buttons.addStretch()
+        buttons.addWidget(action('下一组', self.next_pair))
+        buttons.addWidget(action('返回试聊', self.accept))
+        self.topics.currentIndexChanged.connect(self.load_topic)
+        self.selector.currentIndexChanged.connect(self.present)
+        self.load_topic()
+
+    def load_topic(self):
+        key = self.topics.currentData()
+        case = self.owner.deck[key]
+        context = ''.join('你　' + q + '\n八千代　' + a + '\n\n' for q, a in case.get('prior', []))
+        self.context.setPlainText(context + '你　' + case['ask'])
+        count = len(self.owner.offline[key])
+        self.selector.blockSignals(True)
+        self.selector.clear()
+        self.selector.addItems([f'第 {i+1} 组 / 共 {count} 组' for i in range(count)])
+        self.selector.blockSignals(False)
+        self.present()
+
+    def present(self):
+        self.key = self.topics.currentData()
+        draw = self.selector.currentIndex()
+        self.current = self.owner.offline[self.key][draw]
+        for text in self.texts:
+            text.setObjectName('')
+            text.style().polish(text)
+        paired = self.key in self.owner.comparisons
+        self.column = randbelow(2) if paired else 0
+        self.texts[self.column].setPlainText(self.current)
+        self.texts[1].setVisible(paired)
+        self.captions[1].setVisible(paired)
+        self.reveal.setVisible(paired)
+        self.save.setEnabled(not paired)
+        if paired:
+            self.texts[1-self.column].setPlainText(self.owner.comparisons[self.key][draw])
+            self.captions[0].setText('回答 A')
+            self.captions[1].setText('回答 B')
+            self.status.setText('两条都是预存的模拟回答，左右随机。先选一句你更愿意听的，再点“看版本”。')
+        else:
+            self.captions[0].setText('本版提示')
+            self.status.setText('预存的模拟回答。试读不发请求，也不改变试聊。')
+
+    def identify(self):
+        self.texts[self.column].setObjectName('selected')
+        self.texts[self.column].style().polish(self.texts[self.column])
+        self.captions[self.column].setText('本版提示')
+        self.captions[1-self.column].setText('对照提示')
+        self.status.setText('对照来自同一轮实验，可能早于上个固定版。只给本版回答留评价。')
+        self.reveal.hide()
+        self.save.setEnabled(True)
+
+    def rate(self):
+        if not self.save.isEnabled():
+            return
+        question = self.owner.deck[self.key]['ask']
+        if Rate(self, self.key, question, self.current, '').exec() == QDialog.Accepted:
+            self.save.setEnabled(False)
+            self.status.setText('已保存这条模拟回答的评价。回到试聊，点“我的评价”可回看或删除。')
+            self.owner.status.setText('已保存离线试读评价。')
+
+    def next_pair(self):
+        if self.selector.currentIndex() + 1 < self.selector.count():
+            self.selector.setCurrentIndex(self.selector.currentIndex() + 1)
+        elif self.topics.count() > 1:
+            self.topics.setCurrentIndex((self.topics.currentIndex() + 1) % self.topics.count())
+        else:
+            self.selector.setCurrentIndex(0)
+
+
 class Window(QDialog):
-    def __init__(self, meta, deck, offline, transport):
+    def __init__(self, meta, deck, offline, transport, comparisons=None):
         super().__init__()
         self.meta, self.deck, self.offline, self.transport = meta, deck, offline, transport
+        self.comparisons = comparisons or {}
         self.worker = self.last = None
         self.active = ''
         self.timer = QTimer(self)
@@ -319,35 +477,12 @@ class Window(QDialog):
         key = self.menu.currentData()
         if self.worker or key not in self.offline:
             return
-        dialog = QDialog(self)
-        dialog.setWindowTitle('离线试读 · 模拟回答')
-        dialog.resize(570, 455)
-        layout = QVBoxLayout(dialog)
-        section(layout, '这是一条预存的模拟回答。试读不会改变当前对话。')
-        text = QPlainTextEdit()
-        text.setReadOnly(True)
-        layout.addWidget(text)
-        case = self.deck[key]
-        question = case['ask']
-        context = ''.join('你　' + q + '\n八千代　' + a + '\n\n' for q, a in case.get('prior', []))
-        choices = self.offline[key]
-        selector = box(layout, {n: f'第 {n+1} 条 / 共 {len(choices)} 条' for n in range(len(choices))})
-
-        def show():
-            text.setPlainText(context + f'你　{question}\n八千代　' + choices[selector.currentData()])
-
-        def rate():
-            if Rate(self, key, question, choices[selector.currentData()], '').exec() == QDialog.Accepted:
-                self.status.setText('已保存离线试读评价。')
-                dialog.accept()
-
-        selector.currentIndexChanged.connect(show)
-        show()
-        buttons = row(layout)
-        buttons.addWidget(action('评价这句', rate))
-        buttons.addWidget(action('返回试聊', dialog.accept))
-        dialog.exec()
-        dialog.deleteLater()
+        dialog = StudyDialog(self)
+        try:
+            dialog.exec()
+            self.menu.setCurrentIndex(self.menu.findData(dialog.topics.currentData()))
+        finally:
+            dialog.deleteLater()
 
     def review(self):
         if self.last and not self.worker and Rate(self, *self.last).exec() == QDialog.Accepted:
@@ -473,18 +608,20 @@ def main():
     if check:
         os.environ['QT_QPA_PLATFORM'] = 'offscreen'
     app = QApplication([])
-    app.setStyleSheet(WARM_STYLE)
+    app.setStyleSheet(STYLE)
     try:
         meta = verify(ROOT)
         deck = {case['id']: case for case in json.loads((ROOT / 'evaluations/yachiyo/cases.json').read_text('utf-8'))}
         try:
-            offline = read_offline(meta)
+            offline, comparisons = read_study(meta)
         except (ValueError, OSError):
             if check:
                 raise
-            offline = {}
-        w = Window(meta, deck, offline, profile({}) if check else current_transport())
+            offline, comparisons = {}, {}
+        w = Window(meta, deck, offline, profile({}) if check else current_transport(), comparisons)
         if not offline and meta.get('offline_hash'):
+            if check:
+                raise ValueError('缺少本机离线试读。')
             w.status.setText('当前 Windows 账户无法读取这批离线样本，仍可试聊。')
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
         if not check:
@@ -494,6 +631,14 @@ def main():
         w.setup()
         assert w.input.toPlainText() and w.worker is None
         assert w.pane.preview.habits['version'] > 0
+        if offline:
+            w.menu.setCurrentIndex(w.menu.findData(next(iter(offline))))
+            d = StudyDialog(w)
+            if d.key in comparisons:
+                assert not d.save.isEnabled()
+                d.identify()
+            assert d.save.isEnabled() and d.current == offline[d.key][0]
+            d.reject()
         print('OK', meta['slot'], len(meta['files']), len(meta['topics']), sum(map(len, offline.values())))
         return 0
     w.show()

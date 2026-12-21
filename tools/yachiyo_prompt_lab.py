@@ -276,6 +276,11 @@ def main(argv=None):
                     print(code, '，'.join(f'{label} {count} 对' for label, count in counts.items()))
                 for key, codes in studies['revisit'].items():
                     print('试读偏离，复查 --lesson', key, '、'.join(codes))
+            from tools.yachiyo_checkpoints import summary
+            try:
+                summary(report)
+            except (OSError, ValueError) as exc:
+                parser.error(str(exc))
     return int(report['passed'] != len(report['cases']))
 
 

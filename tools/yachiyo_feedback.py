@@ -118,15 +118,35 @@ def offline_path(slot, commit):
     return folder() / (version_key(slot, commit) + '.read')
 
 
-def read_offline(meta):
+def read_study(meta):
     """A private, optional set of synthetic replies. A missing deck never starts a request."""
     path = offline_path(meta['slot'], meta['commit'])
     if not path.is_file():
-        return {}
+        return {}, {}
     data = path.read_bytes()
     if not meta.get('offline_hash') or meta['offline_hash'] != sha256(data).hexdigest():
         raise ValueError('离线试读与此版不符。')
-    return decode(data)
+    payload = decode(data)
+    if not isinstance(payload, dict):
+        raise ValueError('离线试读格式无效。')
+    if payload.get('format') == 2:
+        answers, others = payload.get('answers'), payload.get('others')
+    else:
+        answers, others = payload, {}
+    for group in (answers, others):
+        if not isinstance(group, dict):
+            raise ValueError('试读内容缺失。')
+        for key, rows in group.items():
+            if (not re.fullmatch(r'[A-Z]+\d+', key) or not isinstance(rows, list) or not 1 <= len(rows) <= 20
+                    or any(not isinstance(s, str) or not s.strip() or len(s) > 1200 for s in rows)):
+                raise ValueError('试读回答不完整。')
+    if any(len(answers.get(key, ())) != len(rows) for key, rows in others.items()):
+        raise ValueError('同题的两个版本没有完整配对。')
+    return answers, others
+
+
+def read_offline(meta):
+    return read_study(meta)[0]
 
 
 def verify(root: Path):

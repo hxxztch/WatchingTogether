@@ -392,7 +392,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                   and (adjusting or keep or vague_manner(question) or habit_note(question)))
     special_request = direct_quote or sourced or (correction and not retry)
     listening = '' if special_request or style_only else (
-        taste_answer_guidance(taste) if taste else listener_guidance(lookup, recent_chat))
+        taste_answer_guidance(taste) if taste else listener_guidance(lookup, recent_chat, adjacent=neighbours))
     event_reply = '' if direct_quote or sourced else experience_correction(question)
     if event_reply:
         listening = event_reply
@@ -527,7 +527,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         hint = listening or reaction or turn_guidance(
             question, full_message=current if usual else message, continuing=len(turns) > 1 and not redirected, focus=focus,
             comparing=bool(preview and not growth.base_once), set_aside=set_aside,
-            previous=previous_questions, recent_chat=recent_chat, replies=replies, outlook=outlook,
+            previous=previous_questions, recent_chat=recent_chat, replies=replies, outlook=outlook, adjacent=neighbours,
             topics=topics, recalled=bool(earlier), correction=correction, style_only=style_only, sourced=sourced,
             has_memory=bool(memory.strip() or remembered))
         if taste_check:

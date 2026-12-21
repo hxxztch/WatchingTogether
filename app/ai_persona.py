@@ -1,4 +1,5 @@
 """Source-grounded character guidance and attributed dialogue."""
+from dataclasses import dataclass
 import random
 import re
 
@@ -8,7 +9,7 @@ from app.ai_perspective import ASK_VIEW, adjacent_perspective, song_user
 from app.ai_story import (REGRET_SCENES, STORY_SCENES, before_departure, names_remember, return_song, reunion_reaction,
                           song_followup)
 from app.ai_taste import REMEMBER_NAMES
-from app.ai_turn import (QUOTED_SPEECH, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
+from app.ai_turn import (QUOTED_SPEECH, another_speaker, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
                          denied_inference, describes_someone_remembering,
                          expand_previous, invites_guess, length_complaint, length_request, mistaken_listener,
                          quoted_translation, reference_scope, singing_now, titles, topic_transition, without_declined_detail,
@@ -249,18 +250,6 @@ def _choice_followup(question, recent):
             '别加动作、道具、画面、声音或结局，别贬低他的选择。')
 
 
-def _listening(previous):
-    """A short conversational boundary, never a persistent mood or a user trait."""
-    for message in reversed(previous[-2:]):
-        if invites_question(message):
-            break
-        if any(word in message for word in _NO_ADVICE + _NO_QUESTIONS):
-            return True
-        if any(word in message for word in _END_LISTENING) or _picking_for_listener(message):
-            break
-    return False
-
-
 _CREATION = ('作品', '投稿', '视频', '剪了', '画了', '发了首', '播放量', '短片', '写的歌', '我翻唱')
 _CREATOR = re.compile(r'我(?:自己|刚刚?|昨天|今天|前天|上次|最近|之前|新|花了.{1,6})?'
                        r'(?:剪|做|拍|画|写|录|投|发(?!现|觉)|上传|翻唱|的?(?:作品|视频|短片|画作|歌|投稿)|'
@@ -278,15 +267,58 @@ _CREATOR_INTEREST = ('你也等过别人第一次回应。先让他知道，你�
                      '还没看过或听过，别评价作品、编细节、开玩笑或许诺去看。')
 
 
+_RESPONSE = ('同人', '留言', '评论', '回复', '看完', '转发', '翻唱', '点赞')
+
+
+def _own_request(text):
+    """Quoted words and titles cannot ask us to listen on the speaker's behalf."""
+    outer = QUOTED_SPEECH.sub('…', without_titles(text))
+    if another_speaker(outer) or re.match(r'^(?:如果|要是|假如|假设)(?:我|他|她|有人)说', outer):
+        # A comma right after “说” introduces the quotation. The next clause
+        # can still be a real request, e.g. “同事说我做得不好，怎么办？”.
+        lead = re.sub(r'(?:说|问我?|写道|告诉我|提到|发来)[，,：: ]+', '', outer, count=1)
+        clauses = re.split(r'[，,。！？!?；;…]', lead, maxsplit=1)
+        return clauses[1] if len(clauses) > 1 else ''
+    return outer
+
+
+@dataclass(frozen=True)
+class ListeningContext:
+    """A request in one of two adjacent user turns. No sentiment or lasting user label."""
+    turns_ago: int
+    about_work: bool
+    no_advice: bool
+
+
+def listening_context(previous):
+    about_work = False
+    for age, raw in enumerate(reversed(previous[-2:]), 1):
+        message = _own_request(raw)
+        if not message or invites_question(message):
+            break
+        about_work |= any(w in message for w in _CREATION)
+        decline = any(w in message for w in _NO_ADVICE)
+        if decline or any(w in message for w in _NO_QUESTIONS):
+            return ListeningContext(age, about_work, decline)
+        if (any(w in message for w in _END_LISTENING + _RESPONSE)
+                or _picking_for_listener(message)):
+            break
+    return None
+
+
 def _reaction(question, previous):
-    """Notice a change in the conversation without assigning the person a mood."""
-    if not _listening(previous) or any(w in question for w in _CHANGE_SUBJECT):
+    """Notice the new detail. A mention of a comment doesn't say who received one."""
+    state = listening_context(previous)
+    words = _own_request(question)
+    if not state or not words or any(w in words for w in _CHANGE_SUBJECT):
         return ''
-    if any(w in question for w in _TURNAROUND):
-        if (any(w in turn for turn in previous[-2:] for w in _CREATION)
-                and any(w in question for w in ('画了', '同人', '留言', '评论', '回复', '看完', '转发', '翻唱', '点赞'))):
-            return ('刚才还在替他不甘心，现在他收到回应了。有人特地为别人的作品花心思，你最容易留意到这一点。'
-                    '看清他收到的是什么，再跟着他的语气接一句。别把心意拿来开玩笑。')
+    changed = any(w in words for w in _TURNAROUND)
+    if (state.about_work and any(w in words for w in _RESPONSE)
+            and not any(w in words for w in ('？', '?', '怎么回', '怎么答'))):
+        before = '' if changed else ('他刚才只想吐槽。' if state.no_advice else '他刚才不想被追问。')
+        return (before + '说的是谁、有没有收到回应，都听他这句。若真有人留意到他下过的工夫，那一点也会打动你。'
+                '只接他新说的事，不替他定心情。')
+    if changed:
         return '事情有了变化。听听这回他是惊喜、气恼还是别的，先接最新这件事。别沿用刚才的情绪。'
     if not any(w in question for w in ('？', '?')):
         return '他刚才只想吐槽或不想被追问。注意这回多出来的那一点，可能好笑，也可能更气人。只接这句，别追问或急着给办法。'
@@ -406,7 +438,7 @@ def taste_answer_guidance(taste):
     return '他在回答刚才那一问。说说他选的这类东西哪里对你的胃口，或哪点跟你不一样。只聊一点，别接着采访。'
 
 
-def listener_guidance(question, recent=()):
+def listener_guidance(question, recent=(), *, adjacent=None):
     """Short exchanges led by the other person. No persistent mode or scripted reply."""
     q = question.strip()
     if quoted_translation(q):
@@ -446,7 +478,8 @@ def listener_guidance(question, recent=()):
         return ('他在给你安一个好玩的头衔。认领自己的那一份，拿这个头衔和自己的小毛病开个玩笑就停。'
                 '别替他安排职位、派任务或解释这个梗。只是玩笑，身份和权限不变。')
     disappointed = _disappointed_creator(q)
-    little_response = (any(w in q for w in _NO_AUDIENCE) or disappointed) and not _listening(recent)
+    little_response = (any(w in q for w in _NO_AUDIENCE) or disappointed) and not listening_context(
+        recent if adjacent is None else adjacent)
     if (little_response and _CREATOR.search(q) and any(w in q for w in _CREATION)
             and not any(w in q for w in _TELL + ('？', '?', '为什么', '怎么', '不想说', '结果', '居然'))):
         if disappointed:
@@ -765,6 +798,8 @@ _ALREADY_ASKED = re.compile(r'(?:(?:这|那)个?(?:问题|题)?[，, ]*)?你(?:�
                             r'(?:问过(?:我)?|问过一次|问了两次|又问一遍)(?:了|吗|么|嘛)*')
 _ASK_FIRST = re.compile(r'(?:那|这次|还是|要不)?你(?:自己)?先(?:来)?(?:说说?|答|回答|讲讲?|选)')
 _MY_QUESTION = re.compile(r'(?:好|那|现在|这次|接下来|这回|换|轮到){0,3}我来?(?:问你|提问)')
+_INTERRUPTED_ANSWER = re.compile(r'^(?:啊|哎|咦|诶)?[，,！! ]*(?:等一下|等一等|等等|等会儿?)'
+                                 r'(?:[，,。！!… ]+|(?=刚发现|原来|刚才|有人))\w{2}')
 
 
 def _after_question(question, replies):
@@ -855,7 +890,7 @@ def _ordinary_cue(question, replies):
 
 def turn_guidance(question, *, full_message='', continuing=False, focus='', previous=(), replies=(), topics=(), sourced=False,
                   recalled=False, correction='', style_only=False, has_memory=False, outlook=None, recent_chat=None,
-                  comparing=False, set_aside=()):
+                  comparing=False, set_aside=(), adjacent=None):
     """Keep voice close to the latest message without giving the model a line to copy."""
     if style_only:
         return '他在说喜欢怎么聊。照这个意思接一句就好，别复述要求、重答上一题或承诺记住。'
@@ -873,12 +908,13 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
         question = scope
         if not scope and not correction:
             return '他把不想听的部分说清楚了。简短接一句，不用另起话题。'
-    if any(word in question for word in _ASK_ADVICE) and not any(word in question for word in _DECLINE_ADVICE):
+    own = _own_request(question)
+    if any(word in own for word in _ASK_ADVICE) and not any(word in own for word in _DECLINE_ADVICE):
         return '他现在主动来商量了。只用他说过的细节，先给一个做得到的主意，不用再解释这主意有多好。'
-    if any(word in question for word in _NO_ADVICE):
+    if any(word in own for word in _NO_ADVICE):
         return '他不想听安慰或建议。哪里委屈、好笑或气人，只挑他提过的一处接一句。别讲自己的经历、猜原因、反问或找好处。'
     for_listener = _picking_for_listener(question)
-    if not for_listener and any(w in question for w in _NO_QUESTIONS) and not any(
+    if not for_listener and any(w in own for w in _NO_QUESTIONS) and not any(
             w in question for w in _CHOICE + _TELL + _LOOKUP + ('？', '?')):
         return '他不想被追问。就他愿意说的这点回应一句，别打听经过，也别猜原因。'
     initiative = _initiative(question, previous, replies, full_message, comparing=comparing, set_aside=set_aside)
@@ -1047,7 +1083,8 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
         return '照自己的喜好说一句理由。只谈他给出的细节，别带入别的故事或想象的角色。拿不准时说你在意哪一点就够了。'
     if any(word in question for word in _TELL):
         return '对方想听你讲。直接用上面相关的事实说一件具体的事，讲完这件事再停，别只报一个名称或让对方来讲。'
-    reaction = _reaction(question, previous)
+    linked = recent if adjacent is None else adjacent
+    reaction = _reaction(question, linked)
     if reaction:
         return reaction
     if outlook and not any(w in question for w in ('为什么', '怎么做', '怎么办', '帮我', '怎么回', '能不能', '能否')):
@@ -1069,6 +1106,9 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
     if cue:
         return cue
     if replies and replies[-1].rstrip().endswith(('？', '?')) and not any(w in question for w in ('？', '?')):
+        if linked and _INTERRUPTED_ANSWER.match(question.strip()):
+            return ('他打断了一下，未必是在回答你。先接他刚说的新情况。说清楚了就别再问，'
+                    '真没听明白，问缺的那一点就好。')
         return '你刚问过他了。这回听完他的回答，你自己有什么反应？让他也知道一点你的喜好或想法，别接着采访。'
     if continuing:
         return '先看上句说到了哪里，顺着对方补充或纠正的那个细节往下聊。不重复自己的上一句。'

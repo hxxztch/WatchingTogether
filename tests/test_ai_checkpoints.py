@@ -10,8 +10,10 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from app.ai_author import ConversationSample
-from tools.yachiyo_checkpoints import FIXED, included, put
-from tools.yachiyo_feedback import Feedback, Review, verify, read_offline, offline_path, version_key, encode
+from app.ai_archive_replies import ArchivedReply, StudySide
+from app.ai_prompt_suite import read_suite
+from tools.yachiyo_checkpoints import FIXED, included, matching_samples, put, review_report, summary
+from tools.yachiyo_feedback import Feedback, Review, verify, read_offline, read_study, offline_path, version_key, encode
 
 
 class Checkpoints(TestCase):
@@ -81,6 +83,41 @@ class Checkpoints(TestCase):
             self.assertEqual(read_offline(dict(self.meta, offline_hash=sha256(data).hexdigest())),
                              {'X47': ['听到啦。']})
 
+    def test_comparison_deck_must_have_exact_pairs(self):
+        path = offline_path(**self.meta)
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b'opaque')
+        meta = dict(self.meta, offline_hash=sha256(path.read_bytes()).hexdigest())
+        answers = {'X47': ['本版']}
+        others = {'X47': ['对照']}
+        with patch('tools.yachiyo_feedback.decode', return_value=dict(format=2, answers=answers, others=others)):
+            self.assertEqual(read_study(meta), (answers, others))
+            self.assertEqual(read_offline(meta), answers)
+        for bad in (['wrong'], {'X47': ['']}, {'X47': ['第一句', '第二句']}, {'X46': ['别的题']}):
+            with patch('tools.yachiyo_feedback.decode', return_value=dict(format=2, answers=answers, others=bad)):
+                with self.assertRaises(ValueError):
+                    read_study(meta)
+
+    def test_draw_uses_only_two_sides_of_the_same_archived_pair(self):
+        cases, _ = read_suite()
+        case = cases['X61']
+        def reply(side, text, digest):
+            study = StudySide('X61', 1, 'P2-004', side, digest)
+            sample = ConversationSample(case['ask'], text, archive_ref='f'*32 + ':1' + side)
+            return ArchivedReply(sample, 'study', tuple(map(tuple, case['prior'])), study=study)
+        def pair(*rows):
+            return matching_samples(rows, {'X61': 'current'}, cases, ('X61',))
+        left, right = reply('A', '老提示。', 'old'), reply('B', '新提示。', 'current')
+        self.assertEqual(pair(right, left), dict(format=2, answers={'X61': ['新提示。']}, others={'X61': ['老提示。']}))
+        self.assertFalse(pair(left, replace(right, context=())))
+        self.assertFalse(pair(replace(left, study=replace(left.study, repeat=2)), right))
+        self.assertFalse(pair(replace(left, study=replace(left.study, series='P1-003')), right))
+        self.assertFalse(pair(left, replace(right, sample=replace(right.sample, archive_ref='a'*32 + ':1B'))))
+        self.assertFalse(pair(left, reply('B', '来自更早的设定。', 'stale')))
+        self.assertFalse(pair(reply('A', '相同提示。', 'current'), right))
+        with self.assertRaises(ValueError):
+            pair(left, right, left)
+
     def test_cannot_delete_other_records_or_silently_overwrite(self):
         if os.name != 'nt':
             self.skipTest('Windows profile encryption')
@@ -96,3 +133,69 @@ class Checkpoints(TestCase):
         self.assertEqual(f.read(), ([self.review], 1))
         f.delete(self.review)
         self.assertEqual(f.read(), ([], 1))
+
+
+class FeedbackReport(TestCase):
+    def setUp(self):
+        self.cases, self.lessons = read_suite()
+        self.code = 'X61'
+        self.report = dict(cases=[dict(id=self.code, assembled='current')])
+        self.meta = dict(inputs={self.code: 'current'})
+        self.stamp = ('20261221-1502', 'c'*40)
+
+    def item(self, *, key='X61', kind='miss', provider='deepseek', question=None):
+        sample = ConversationSample(question or self.cases[key]['ask'], '（挥手）私有回答。', kind,
+                                    comment='私有评语', provider=provider, focus='voice', rewrite='私有改写')
+        return Review(*self.stamp, key, 'live' if provider else 'offline', sample)
+
+    def test_replay_only_deliberate_misses_for_a_verified_public_scenario(self):
+        with patch('tools.yachiyo_checkpoints._edition', return_value=(self.meta, self.cases)):
+            info = review_report(self.report, [self.item(kind='like'), self.item(kind='unsure')])
+            self.assertFalse(info['batches'][0]['revisit'])
+            info = review_report(self.report, [self.item(), self.item(), self.item(kind='like')], 2)
+            row = info['batches'][0]
+            self.assertEqual(info['skipped'], 2)
+            self.assertEqual(row['revisit'], {('L11', '与当前输入相同'): [self.code]})
+            self.assertEqual(row['counts']['与当前输入相同', 'miss'], 2)
+            for hidden in ('私有', '挥手', self.cases[self.code]['ask']):
+                self.assertNotIn(hidden, repr(info))
+
+    def test_same_question_changed_context_and_old_fingerprint_are_distinct(self):
+        for stamp, label in ((dict(inputs={self.code: 'older'}), '历史输入'), ({}, '未记录输入')):
+            with patch('tools.yachiyo_checkpoints._edition', return_value=(stamp, self.cases)):
+                row = review_report(self.report, [self.item()])['batches'][0]
+                self.assertEqual(row['revisit'], {('L11', label): [self.code]})
+        other = {self.code: dict(self.cases[self.code], prior=[])}
+        with patch('tools.yachiyo_checkpoints._edition', return_value=(self.meta, other)):
+            row = review_report(self.report, [self.item(), self.item(question='改过的问题')])['batches'][0]
+            self.assertEqual(row['counts'], {('旧题面', 'miss'): 1, ('题面或来源待核对', 'miss'): 1})
+            self.assertFalse(row['revisit'])
+
+    def test_no_pooling_across_providers_or_simulated_and_live_conversations(self):
+        offline = self.item(provider='')
+        items = [self.item(), self.item(provider='qwen', kind='unsure'), offline]
+        with patch('tools.yachiyo_checkpoints._edition', return_value=(self.meta, self.cases)), \
+                patch('tools.yachiyo_checkpoints.read_offline', return_value={self.code: [offline.sample.answer]}):
+            batches = review_report(self.report, items)['batches']
+            self.assertEqual(len(batches), 3)
+            self.assertEqual([(b['origin'], b['provider'], bool(b['revisit'])) for b in batches], [
+                ('live', 'deepseek', True), ('live', 'qwen', False), ('offline', '', True)])
+        with patch('tools.yachiyo_checkpoints._edition', return_value=(self.meta, self.cases)), \
+                patch('tools.yachiyo_checkpoints.read_offline', return_value={}):
+            self.assertFalse(review_report(self.report, [offline])['batches'][0]['revisit'])
+
+    def test_an_unrelated_question_can_only_raise_a_clue(self):
+        report = dict(cases=[dict(id=code, assembled='now') for code in self.cases])
+        items = [self.item(key='', question='你好'), self.item(key='', question='再见', kind='like')]
+        with patch('tools.yachiyo_checkpoints._edition', side_effect=FileNotFoundError()):
+            row = review_report(report, items)['batches'][0]
+        self.assertFalse(row['revisit'])
+        self.assertEqual(row['manual'], {'voice': 1})
+        self.assertIn('gesture', row['related']['L06'])
+        self.assertNotIn('私有', repr(row))
+
+    def test_no_cross_version_read_outside_the_registered_workspace(self):
+        with patch('app.ai_baseline.author_workspace', return_value=False), \
+                patch.object(Feedback, 'read') as read, self.assertRaises(ValueError):
+            summary(self.report)
+        read.assert_not_called()
