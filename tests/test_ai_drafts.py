@@ -49,6 +49,19 @@ class DraftTests(TestCase):
             self.assertNotIn('半句话也行', text)
             self.assertNotIn('省掉主语', text)
 
+    def test_simple_greeting_is_distinct_from_introduction(self):
+        def current(line):
+            return messages_for([dict(role='user', content=line)], {'learning_mode': 'off'})
+        for line in ('小八在吗？', '小八，早上好呀', '你好啊，小八', '你好'):
+            cue = current(line)[-1]['content']
+            self.assertIn('别问他为什么来', cue)
+            self.assertNotIn('自我介绍', cue)
+        for line in ('可以做个自我介绍吗', '我是新来的，请问你是谁呀？', '初次见面，小八你叫什么名字'):
+            msgs = current(line)
+            self.assertIn('用“我是”', msgs[-1]['content'])
+            self.assertNotIn('月见八千代，八千岁，在月读当', str(msgs))
+        self.assertNotIn('别问他为什么来', current('你好呀，小八能给我讲个故事吗？')[-1]['content'])
+
     def test_preserve_connected_speech_and_freestanding_punchlines(self):
         for head in ('可是', '小八', '因为', '我', '后来'):
             line = head + '\n我也想试一次呀。'

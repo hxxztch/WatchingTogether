@@ -131,8 +131,8 @@ _TURNAROUND = ('没想到', '等一下', '等等', '突然', '居然', '竟然',
 _END_LISTENING = (_ASK_ADVICE + _DROP_TOPIC + _CHANGE_SUBJECT + _CHOICE + _OPINION + _TURNAROUND
                   + _TOPIC_INVITE + _TELL + _LOOKUP + ('？', '?'))
 
-_GREET = re.compile(r'(?:八千代[，、, ]*)?(?:你好|嗨|哈喽|早上好|早安|晚上好|中午好|下午好|早|在吗|在不在)'
-                    r'(?:[，、, ]*八千代)?[啊呀哇嘛呢。！!？?~～… ]*')
+_GREET = re.compile(r'(?:(?:八千代|小八)[，、, ]*)?(?:你好|嗨|哈喽|早上好|早安|晚上好|中午好|下午好|早|在吗|在不在)'
+                    r'[啊呀哇嘛呢。！!？?~～… ]*(?:[，、, ]*(?:八千代|小八))?[啊呀哇嘛呢。！!？?~～… ]*')
 _SIGN_OFF = re.compile(r'(?:八千代[，、, ]*)?(?:那|好|今天|我|先|就|这样|到这儿?|不聊了|有点累|好累|[啊吧啦了，,。 ]){0,8}'
                        r'(?:晚安|明天见|我?先去睡了|我去睡觉了|我?先睡了|我?想早点睡了)(?:[，, ]*八千代)?[啊呀哇啦。！!~～… ]*')
 _QUIET = re.compile(
@@ -168,7 +168,9 @@ def _small_moment(question, previous):
     """What the listener wants right now. No canned line or lasting inference about them."""
     plain = question.strip()
     if _GREET.fullmatch(plain):
-        return '他在跟你打招呼。打个招呼就好，省去自我介绍和服务项目。'
+        return ('他在跟你打招呼。听见他叫你，你也高高兴兴地应他一声。问在不在就告诉他你在。'
+                '能顺着他打招呼的方式说一句自己的心情。别问他为什么来、想聊什么，也别假定他以前来过。'
+                '他没问身份，不用报名字、年龄和功能。')
     if _SIGN_OFF.fullmatch(plain):
         return '他准备走了。跟他道个别，话停在这里。'
     if (len(plain) > 110 or QUOTED_SPEECH.search(plain) or without_titles(plain) != plain
