@@ -421,7 +421,11 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
             if retry:
                 about_take.append({'role': 'user', 'content': lookup})
             turns = about_take + [turns[-1]]
-        listening = '他在确认演唱或录音的细节。已知结论是无法确认。把这个结论用几字口语说出来，不追加解释。'
+        listening = '他在确认演唱或录音的细节。已知结论是无法确认。'
+        if recording != lookup:
+            listening += '用他提过的那一处接一句。指到哪儿就够了，别把问句再念一遍，也别解释原因。'
+        else:
+            listening += '把这个结论用几字口语说出来，不追加解释。'
     subject = correction_subject(question) if correction and retry else lookup
     if both:
         entries = select_knowledge_entries(prefs, question=both[1])

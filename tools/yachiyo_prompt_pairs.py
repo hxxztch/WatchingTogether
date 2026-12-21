@@ -6,6 +6,7 @@ from io import BytesIO
 import json
 from pathlib import Path
 import re
+from statistics import median
 import sys
 
 if __package__ in ('', None):
@@ -17,7 +18,8 @@ from app.ai_baseline import author_workspace
 from app.ai_memory_store import StoreError
 from app.ai_prompt_suite import read_suite
 from app.ai_trial import shared_history
-from app.ai_turn import without_titles
+from app.ai_turn import requests_verbatim, without_titles
+from app.ai_voice_contrast import playback_groups
 from tools.yachiyo_prompt_lab import compare_reports, digest, replay
 
 
@@ -91,11 +93,11 @@ def save(library, series, data):
     return archive(library, BytesIO(data), name, STUDY_CATEGORY)
 
 
-def _fragments(text):
+def _fragments(text, width=2):
     # Keep punctuation boundaries. A repeated name or the given choices
     # shouldn't by themselves make a reply look formulaic.
-    return {a + b for part in re.findall(r'[\u4e00-\u9fff]+', without_titles(text))
-            for a, b in zip(part, part[1:])}
+    return {part[i:i + width] for part in re.findall(r'[\u4e00-\u9fff]+', without_titles(text))
+            for i in range(len(part) - width + 1)}
 
 
 def reread_cases(rows):
@@ -109,6 +111,79 @@ def reread_cases(rows):
             answers.append(_fragments(row[side]) - given)
     return [key for key, sides in groups.items() if len(sides[0]) >= 3 and any(
         set.intersection(*same) - set.union(*other) for same, other in (sides, sides[::-1]))]
+
+
+def delivery_report(report, reading, series):
+    """Replay existing words in ordinary mode. No grades, raw answers or authors' notes."""
+    if not re.fullmatch('[A-Za-z0-9_-]{1,32}', series):
+        raise ValueError('请指定一个本机试读批次。')
+    inputs = {row['id']: row['assembled'] for row in report['cases']}
+    cases, _ = read_suite()
+    groups = {}
+    for entry in reading.replies:
+        side = entry.study
+        if side and side.series == series and side.case in inputs:
+            key = (side.case, side.repeat)
+            pair = groups.setdefault(key, {})
+            if side.side in pair:
+                raise ValueError('批次内题号与采样序号重复，无法对照。')
+            pair[side.side] = entry
+    if not groups:
+        raise ValueError('所选题组没有这个批次的可读回答。')
+    results, versions = {}, {}
+    for (key, _), pair in groups.items():
+        source = cases[key]
+        if (pair.keys() != {'A', 'B'} or pair['A'].reference[:-1] != pair['B'].reference[:-1]
+                or any(e.sample.question != source['ask'] or e.context != tuple(map(tuple, source.get('prior', ())))
+                       for e in pair.values())):
+            raise ValueError('题目或前文已变，或缺少配对。请核对 ' + key)
+        version = tuple(pair[side].study.assembled for side in ('A', 'B'))
+        if version[0] == version[1] or versions.setdefault(key, version) != version:
+            raise ValueError('不能合并输入不同的采样或比较相同请求。请核对 ' + key)
+        for side, entry in pair.items():
+            q, answer = entry.sample.question, entry.sample.answer
+            batches = playback_groups(q, answer, 'ordinary')
+            shown = ''.join(batches[0]) if batches else ''
+            if not shown.strip():
+                raise ValueError('有回答无法显示，请核对 ' + key)
+            overlap = not requests_verbatim(q) and bool(_fragments(q, 6) & _fragments(shown, 6))
+            results.setdefault(key, {}).setdefault(side, []).append(
+                (len(answer), len(shown), len(batches[0]) >= 3, len(batches) > 1, overlap))
+
+    def describe(rows):
+        full, first, several, paused, overlap = zip(*rows)
+        return dict(n=len(rows), raw=median(full), first=median(first), several=sum(several),
+                    paused=sum(paused), overlap=sum(overlap))
+
+    checks = {}
+    for key, sides in results.items():
+        versions_here = versions[key]
+        current = 'AB'[versions_here.index(inputs[key])] if inputs[key] in versions_here else ''
+        checks[key] = dict(current=current, A=describe(sides['A']), B=describe(sides['B']))
+    totals = {s: describe([row for sides in results.values() for row in sides[s]]) for s in ('A', 'B')}
+    flagged = {k for k, row in checks.items() if row['current']
+               and (row[row['current']]['several'] or row[row['current']]['overlap'])}
+    related = {task['id']: [k for k in task['cases'] if k in flagged] for task in report['tasks']}
+    return dict(cases=checks, totals=totals, related={k: v for k, v in related.items() if v},
+                skipped=reading.skipped + reading.unreadable)
+
+
+def print_delivery(summary):
+    print('本机模拟试读，按当前日常聊天节奏回放。A 为改动前，B 为改动后，界面左右顺序另行随机。')
+    print('各侧依次列出采样数、原文和首批字数中位数、首批连发至少三条、还有下文、首批与问题连续六个汉字相同的次数。')
+
+    def row(values):
+        return '{n} · {raw:g} / {first:g} · {several} · {paused} · {overlap}'.format(**values)
+
+    for key, case in summary['cases'].items():
+        marker = case['current'] + ' 与当前输入相同' if case['current'] else '两侧均为历史输入'
+        print(key, marker, 'A', row(case['A']), 'B', row(case['B']))
+    print('全批所选题 A', row(summary['totals']['A']), 'B', row(summary['totals']['B']))
+    for key, items in summary['related'].items():
+        print('可连读核对 --lesson', key, '、'.join(items))
+    if summary['skipped']:
+        print('本机全部试读资料中跳过的记录或文件', summary['skipped'])
+    print('长答、术语和必要事实也可能命中。只用于回看，不计入作者评分。')
 
 
 def study_progress(report, reading, samples):

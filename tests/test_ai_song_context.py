@@ -88,6 +88,8 @@ class SongContextTests(unittest.TestCase):
                     packet, growth = self.turn(q, prior, provider=provider)
                     self.assertEqual(list(growth.references.knowledge), [SONG])
                     self.assertIn('一起写歌的那段时间', packet[-1]['content'])
+                    self.assertIn('一句话说清是哪会儿', packet[-1]['content'])
+                    self.assertNotIn('分清一起写歌', packet[-1]['content'])
                     self.assertIn('帮她填过词', packet[0]['content'])
                     self.assertIn('分别后彩叶通过手镯', packet[0]['content'])
                     self.assertNotIn('变奏无数次', str(packet))
@@ -102,6 +104,32 @@ class SongContextTests(unittest.TestCase):
             for prior in ('', '我才听完《雨声》。', '我把《Remember Me》设成闹钟了。'):
                 _, growth = self.turn(q, prior, '我在唱《Remember》呢。')
                 self.assertNotIn(SONG, growth.references.knowledge)
+
+    def test_specific_date_and_general_timing_are_different_questions(self):
+        for text in ('那是彩叶哪天写的？', '彩叶是哪一年写好的？', '彩叶是哪天写好的？'):
+            with self.subTest(text=text):
+                packet, _ = self.turn(text, HEARD)
+                self.assertIn('具体日期没把握', packet[-1]['content'])
+                self.assertIn('分别后彩叶通过手镯', packet[0]['content'])
+                self.assertNotIn('一句话说清是哪会儿', packet[-1]['content'])
+        for text in ('请完整解释《Remember》的创作时间线。', '《Remember》现实中谁作词作曲？'):
+            packet, _ = self.turn(text)
+            self.assertNotIn('一句话说清是哪会儿', packet[-1]['content'])
+            self.assertNotIn('具体日期没把握', packet[-1]['content'])
+
+    def test_recording_cue_may_point_to_the_listener_only_when_they_supplied_a_detail(self):
+        packet, _ = self.turn('你录《Remember》的时候在想什么？')
+        self.assertIn('已知结论是无法确认', packet[-1]['content'])
+        self.assertNotIn('用他提过的那一处', packet[-1]['content'])
+        for q, prior in (('最后那次录了几遍？', '昨天我又听了《Remember》，那个尾音我反复听了好多次。'),
+                         ('那一声是你故意留的吗？', '《Remember》副歌里好像藏了一声笑，我一直在听。')):
+            packet, growth = self.turn(q, prior, '我录了三遍。')
+            self.assertIn('已知结论是无法确认', packet[-1]['content'])
+            self.assertIn('用他提过的那一处', packet[-1]['content'])
+            self.assertIn('别把问句再念一遍', packet[-1]['content'])
+            self.assertIn(prior, str(packet))
+            self.assertNotIn('我录了三遍', str(packet))
+            self.assertFalse(growth.references.knowledge or growth.proposals)
 
     def test_fact_check_never_uses_an_imagined_recording_or_a_cover(self):
         for sound in ('喘气', '吸气', '换气', '呼吸声'):

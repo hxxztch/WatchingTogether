@@ -160,6 +160,43 @@ class PairedReadingTests(unittest.TestCase):
         self.assertFalse(pairs.reread_cases([dict(r, B=r['A']) for r in rows]))
         self.assertFalse(pairs.reread_cases([dict(r, case=str(n)) for n, r in enumerate(rows)]))
 
+    def test_delivery_replay_points_back_to_current_inputs_without_exposing_or_rating_answers(self):
+        reply = '怎么又让我选。现在就决定。还是《云山》。'
+        for item in self.filled['pairs']:
+            if item['case'] == 'X31':
+                item['B'] = reply
+            else:
+                item['A'] = '一段特别长的回答里面还有很多内容，刚才的话说得有些远了。' * 5
+        reading = self.record()
+        with patch('socket.socket.connect', side_effect=AssertionError), \
+                patch('app.ai_author.AuthorLibrary.samples', side_effect=AssertionError):
+            stats = pairs.delivery_report(self.current, reading, 'P1-trial')
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(lab.main(['--lesson', 'L09', '--delivery', 'P1-trial']), 0)
+        self.assertEqual(stats['cases']['X31']['current'], 'B')
+        self.assertEqual(stats['cases']['X31']['B'], dict(n=2, raw=len(reply), first=len(reply),
+                                                         several=2, paused=0, overlap=2))
+        self.assertEqual(stats['totals']['A']['paused'], 2)
+        self.assertEqual(stats['totals']['B']['n'], 4)
+        self.assertEqual(stats['related'], {'L09': ['X31']})
+        self.assertIn('可连读核对 --lesson L09 X31', output.getvalue())
+        for phrase in ('怎么又让我选', '一段特别长', '云山', '你看哪部', reading.replies[0].reference):
+            self.assertNotIn(phrase, str(stats) + output.getvalue())
+        historical = deepcopy(self.current)
+        for row in historical['cases']:
+            row['assembled'] = lab.digest('a third version')
+        again = pairs.delivery_report(historical, reading, 'P1-trial')
+        self.assertFalse(again['related'] or again['cases']['X31']['current'])
+        self.assertEqual(again['totals'], stats['totals'])
+        self.assertEqual(pairs.delivery_report(self.previous, reading, 'P1-trial')['cases']['X31']['current'], 'A')
+        with self.assertRaises(ValueError):
+            pairs.delivery_report(self.current, reading, 'missing')
+        for broken in (reading.replies[1:], reading.replies + reading.replies[:1],
+                       (replace(reading.replies[0], context=()),) + reading.replies[1:]):
+            with self.assertRaises(ValueError):
+                pairs.delivery_report(self.current, replace(reading, replies=broken), 'P1-trial')
+        self.assertFalse(self.library.samples() or self.library.notes())
+
     def test_offline_cli_preview_is_inert_and_save_is_idempotent(self):
         before, filled = self.folder / 'before.json', self.folder / 'filled.json'
         before.write_text(json.dumps(self.previous), 'utf8')

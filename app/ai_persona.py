@@ -956,7 +956,11 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
         if follow == 'recipient':
             return '他问彩叶当初想把歌送给谁。那时你还叫辉夜，直接用自己的身份回答。'
         if follow == 'writing':
-            return '他问彩叶是什么时候写的。分清一起写歌的那段时间和分别后她唱给你听的那一次，不猜日期。'
+            # The second timestamp in the reference disambiguates the event.
+            # It doesn't turn a simple "when" into a request for both stories.
+            if re.search(r'哪(?:一?年|天)', question):
+                return '具体日期没把握。把能确定的一起写歌的那段时间顺口带上，一句就够了。'
+            return '他只问一起写歌的那段时间。一句话说清是哪会儿就好。后来怎么把歌唱给你的，等他问到再说。'
         if follow == 'finish':
             return '从你听到她唱的那一刻接着说。只聊这首歌后来怎样被你一遍遍唱着、改着，别编具体改了几次。'
     if 'remember_story' in topics and not any(w in question for w in (

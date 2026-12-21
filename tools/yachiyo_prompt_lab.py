@@ -215,6 +215,7 @@ def main(argv=None):
     mode.add_argument('--json', action='store_true', help='打印可比较的公开输入摘要，不含完整请求')
     mode.add_argument('--against', metavar='FILE', type=Path, help='对照上次 --json 的报告，检查通过但输入变化的题目')
     mode.add_argument('--author', action='store_true', help='仅在作者工作区额外统计本人标出的偏离，不输出问答')
+    mode.add_argument('--delivery', metavar='SERIES', help='只在本机回放一批模拟回答，查看首批长度、连发和重复线索')
     mode.add_argument('--sheet', action='store_true', help='生成对应版本和题组的空白试读表')
     mode.add_argument('--score', metavar='FILE', type=Path, help='核对本地试读表，把偏离、缺测和硬错误关联回经验')
     args = parser.parse_args(argv)
@@ -224,15 +225,19 @@ def main(argv=None):
             return print_review(report, json.loads(args.score.read_bytes()))
         if args.against:
             changes = compare_reports(report, json.loads(args.against.read_bytes()))
-        if args.author:
+        if args.author or args.delivery is not None:
             if not author_workspace():
                 raise ValueError('需要已登记的作者工作区。')
             from app.ai_archive_replies import read_archive
-            from tools.yachiyo_prompt_pairs import study_progress
+            from tools.yachiyo_prompt_pairs import delivery_report, print_delivery, study_progress
             library = AuthorLibrary()
+            reading = read_archive(library, studies=True)
+            if args.delivery is not None:
+                print_delivery(delivery_report(report, reading, args.delivery))
+                return int(report['passed'] != len(report['cases']))
             samples = library.samples()
             signals = author_signals(samples)
-            studies = study_progress(report, read_archive(library, studies=True), samples)
+            studies = study_progress(report, reading, samples)
     except (ValueError, StoreError, OSError) as exc:
         parser.error(str(exc))
     if args.json or args.sheet:
