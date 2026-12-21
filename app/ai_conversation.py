@@ -9,9 +9,8 @@ from app.ai_personal_context import personal_issue
 from app.ai_persona import correction_at
 from app.ai_search import search_query, sensitive_text
 from app.ai_story import story_moments
-from app.ai_turn import active_request, another_speaker, describes_someone_remembering, titles
+from app.ai_turn import RECENT_MESSAGES, active_request, another_speaker, describes_someone_remembering, titles
 
-RECENT_MESSAGES = 20
 # Only short, completed exchanges are eligible. No summarizer or second API call.
 _SCAN_MESSAGES = 160
 _RETURN = ('还记得', '记不记得', '上次', '上回', '之前', '先前', '刚才说', '刚刚说', '当时', '刚提过',
@@ -22,6 +21,11 @@ _STOP = ('别再提', '不要再提', '不许再提', '别再说', '忘掉', '�
          '别记了', '别提这', '不聊这个', '不要记住', '不要翻', '别翻旧账')
 # A song or film title by itself is not a request to revisit a conversation.
 _QUOTE = re.compile(r'[“「"]([\w·]{2,24})[”」"]')
+_PAST_SEARCH = re.compile(
+    r'^(?:八千代[，, ]*)?(?:说回|回到|接着说|再说说|还记得|那|你还记得)?(?:你)?(?:刚才|刚刚|刚|之前|上次|前面)'
+    r'(?:你|帮我|的|那[次条个份]|联网|上网|在网上){0,4}(?:[查搜](?:到|过)?的|(?:查询|搜索)(?:的)?结果)')
+_RESULT_TAIL = re.compile(r'(?:的)?(?:那个|那条|那次|那个结果|结果|内容|简答|回答|是什么|有哪些|都?说了?什么|'
+                          r'怎么说的?|怎么样|再说一遍|还记得吗)?[呢啊呀吗么吧。！!？?，, ]*$')
 # Prevent generic conversation glue from being the only evidence of a match.
 _WORDS = re.compile(r'[\w·]+')
 _FILLER = re.compile('|'.join(_RETURN + (
@@ -90,9 +94,37 @@ def rejected_reply(history, index):
     return rejected and not wants_sources(text) and not original_dialogue_requested(text) and search_query(text) is None
 
 
-def _following_pick(history, index, options, key):
+def revisit_search(history, visible, question, *, key=''):
+    """Reopen one explicitly requested result across a topic break, never an old transcript."""
+    target = _PAST_SEARCH.match(question.strip())
+    if (visible >= len(history) or not target or len(question) > 240
+            or any(w in question for w in _STOP) or sensitive_text(question, key)
+            or temporary_scope(question) or memory_request(question) or personal_issue(question)):
+        return None
+    requested = titles(question)
+    # An empty subject refers to the latest result. If they do name a subject
+    # without book-title marks (e.g. weather), require it in the actual query.
+    subject = '' if requested else _RESULT_TAIL.sub('', target.string[target.end():]).strip().casefold()
+    for index in range(len(history) - 2, max(0, len(history) - RECENT_MESSAGES), -1):
+        item, reply = history[index - 1:index + 1]
+        if item['role'] != 'user' or reply['role'] != 'assistant':
+            continue
+        text = item['content']
+        if any(w in text for w in _STOP):
+            break
+        if (not reply.get('web_search') or reply.get('local_reference') or not requested <= titles(text)
+                or subject not in text.casefold()):
+            continue
+        if (index >= len(history) - visible or not text or not reply['content']
+                or any(sensitive_text(t, key) for t in (text, reply['content']))):
+            return None
+        return text, reply['content']
+    return None
+
+
+def _following_pick(history, index, options, key, visible_start):
     """The other person's own pick may be in the next pair, never infer it."""
-    if len(options) < 2 or index >= len(history) - RECENT_MESSAGES:
+    if len(options) < 2 or index >= visible_start:
         return None
     user, reply = history[index:index + 2]
     text = user['content']
@@ -104,9 +136,10 @@ def _following_pick(history, index, options, key):
     return {'对方随后说': text, '你随后回': reply['content']}
 
 
-def recall_exchange(history, question, *, key=''):
+def recall_exchange(history, question, *, key='', visible=RECENT_MESSAGES):
     """Find evidence in the user's words, never a model's guesses about the user."""
-    if len(history) <= RECENT_MESSAGES or not question or len(question) > 240:
+    visible = min(visible, RECENT_MESSAGES)
+    if len(history) <= visible or visible < 3 or not question or len(question) > 240:
         return None
     q = question.casefold()
     if (memory_request(question) or temporary_scope(question) or another_speaker(question)
@@ -157,12 +190,12 @@ def recall_exchange(history, question, *, key=''):
                        or (fragments and not fragments.isdisjoint(_fragments(earlier))))
         if not matched:
             continue
-        if (i >= len(history) - RECENT_MESSAGES or not _usable(text, reply, key)
+        if (i >= len(history) - visible or not _usable(text, reply, key)
                 or rejected_reply(history, i + 1)):
             return None
         exchange = {'对方当时说': text, '你当时回': answer}
         if returning and pick and _movie_choice(earlier):
-            other = _following_pick(history, i + 2, titles(earlier), key)
+            other = _following_pick(history, i + 2, titles(earlier), key, len(history) - visible)
             if other:
                 exchange.update(other)
         return exchange

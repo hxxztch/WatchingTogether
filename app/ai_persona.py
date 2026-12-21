@@ -10,9 +10,9 @@ from app.ai_taste import REMEMBER_NAMES
 from app.ai_turn import (QUOTED_SPEECH, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
                          denied_inference, describes_someone_remembering,
                          expand_previous, invites_guess, length_complaint, length_request, mistaken_listener,
-                         reference_scope, singing_now, titles, without_declined_detail, without_titles)
+                         reference_scope, singing_now, titles, topic_transition, without_declined_detail, without_titles)
 from app.ai_voice import (direct_retry, feedback, invites_question, ordinary_voice_request, requests_question_list,
-                          requests_question_set)
+                          requests_question_set, story_handoff)
 
 CHARACTER_NAME = '八千代'
 
@@ -60,7 +60,8 @@ TURN_REMINDER = '只写你现在想对他说的话。'
 
 
 _DECLINE_ADVICE = ('别给建议', '别给我建议', '不用给建议', '不用给我建议', '不要给我建议', '不想听建议')
-_NO_ADVICE = _DECLINE_ADVICE + ('别安慰', '不用安慰', '不要安慰', '不想听道理', '别劝', '我就吐槽', '只想吐槽')
+_NO_ADVICE = _DECLINE_ADVICE + ('别安慰', '不用安慰', '不要安慰', '不想听道理', '别劝', '我就吐槽', '只想吐槽',
+                                '别替我想办法', '不用替我想办法', '别帮我想办法', '不用帮我想办法')
 _NO_QUESTIONS = ('别问', '别再问', '别追问', '不用问', '先不问', '不要问', '不想细说')
 _ASK_ADVICE = ('怎么办', '给点建议', '给我点建议', '给我建议', '你有建议', '帮我想想', '你觉得该', '你觉得我该', '怎么改', '能教我')
 _DROP_TOPIC = ('换个话题', '不聊了', '不聊这个', '先不聊', '别再提', '别聊', '不想聊', '别讲', '不要讲', '不想听',
@@ -260,16 +261,18 @@ def _listening(previous):
 
 _CREATION = ('作品', '投稿', '视频', '剪了', '画了', '发了首', '播放量', '短片', '写的歌', '我翻唱')
 _CREATOR = re.compile(r'我(?:自己|刚刚?|昨天|今天|前天|上次|最近|之前|新|花了.{1,6})?'
-                       r'(?:剪|做|拍|画|写|录|投|发(?!现|觉)|上传|翻唱|的?(?:作品|视频|短片|画作|歌|投稿))')
+                       r'(?:剪|做|拍|画|写|录|投|发(?!现|觉)|上传|翻唱|的?(?:作品|视频|短片|画作|歌|投稿)|'
+                       r'把(?:自己[写画剪拍]的|我的)?(?:作品|视频|短片|画作|歌|投稿)[^，,。！？?!]{0,14}(?:剪|录|发|上传|做|改))')
 _NO_AUDIENCE = ('没人看', '没人听', '没人回', '没人理', '没有人看', '没一个人看', '零播放', '零评论',
-                '就我自己', '还是我自己', '只有我自己', '全是我自己', '一个都没有', '一个也没有')
+                '就我自己', '还是我自己', '只有我自己', '全是我自己', '一个都没有', '一个也没有',
+                '一个人都没看', '一个人都没听', '一个播放都没有', '一个人也没看')
 _LIMITED_REACH = re.compile(r'(?:只有|才有?|就|总共)[一二两三四五六七八九十百千万零\d]+'
                             r'(?:个?人(?:看|听|回)|次?播放|条?评论|个?赞)')
 _DISAPPOINTMENT = re.compile(r'不甘心|失望|泄气|沮丧|好少|有点少|太少|好难过|挺难受')
 _OTHER_FEELING = re.compile(r'(?:不|没|没有|不是|不会|不想|不再|不太|不怎么|别|他|她|朋友|你)'
                             r'(?:会|再|觉得|感到|有点|很|挺|那么|太|也|还|更|说){0,4}$')
-_CREATOR_INTEREST = ('你自己做的东西也曾盼着有人回应。现在你对他做的东西起了好奇心，'
-                     '想知道他在里面花了什么心思。只说一句你感兴趣的地方，给他留一点往下说的空。'
+_CREATOR_INTEREST = ('你也等过别人第一次回应。先让他知道，你听见了他花了什么心思，又等了多久。'
+                     '他没说自己难过就不替他定心情。别急着打听技巧。'
                      '还没看过或听过，别评价作品、编细节、开玩笑或许诺去看。')
 
 
@@ -576,15 +579,17 @@ def reply_correction(question, *, previous=()):
     subject = without_declined_detail(text)
     if any(w in subject for w in _DROP_TOPIC + _CHANGE_SUBJECT + _LOOKUP) or _invited(text):
         return ''
+    # Once a reply is rejected it no longer goes into the next packet. Convey
+    # just the conversational mistake, and only when that reply supports it.
     if mistaken_listener(text):
         if (_AS_LISTENER.fullmatch(text.strip()) and any(w in text for w in ('听众', '歌迷', '粉丝', '喜欢'))):
             return LISTENER_PRAISE if '喜欢' in text else LISTENER_CORRECTION
-        return '他是来听你说的。别把他当成彩叶，别把话题递还给他。'
+        return _take_floor(previous, '别把他当成彩叶，')
     if direct_retry(question):
         return '他已经想听了。从刚问到的地方接着讲，省掉客套和铺垫，别让他替你讲。'
     if _YOUR_STORY.search(text) or _YOUR_FLOOR.search(text) or asked_back(text) or any(w in text for w in (
             '为什么是听我说', '为什么要我讲', '怎么又问我', '我让你讲', '不是让你问我')):
-        return '他是来听你说的。讲你自己的经历或感受，别把话题递还给他。'
+        return _take_floor(previous, '讲你自己的经历或感受，')
     if text != plain:
         return '他想听你自己怎么说。回到他问的事，照自己的感受讲，不报署名、不引原句。'
     if length_complaint(text):
@@ -669,6 +674,12 @@ def song_impression(question, subjects, recent=()):
                 '唱了很多次也可以想试试不同的唱法。不必回顾往事，也别虚构哪场演出的细节。')
     if 'remember' not in subjects and not any(w in question for w in ('你的歌', '你唱的歌', '你的那首歌')):
         return ''
+    if ('remember' in subjects and not any(w in question for w in _TELL + _LOOKUP + _DROP_TOPIC)
+            and re.fullmatch(r'(?:我的?|我家)?(?:朋友|室友|同学|同事|妹妹|哥哥|姐姐|弟弟)(?:刚|今天|最近|还|也|又){0,3}'
+                             r'(?:把|拿)?.{0,32}(?:当[作成]?|设成|设置成|用[作来])(?:了|当)?(?:手机|起床|来电)?'
+                             r'(?:闹钟|铃声|闹铃)[了啊呀。！! ]*', question)
+            and not QUOTED_SPEECH.search(question)):
+        return '他在讲别人怎么用这首歌。只接这件小事，分清是谁在听，别猜他们的喜好或讲歌的来历。'
     if any(w in question for w in _TELL + _CHOICE + _OPINION + _PAST + _ASK_ADVICE + _LOOKUP +
            _NO_ADVICE + _NO_QUESTIONS + _DROP_TOPIC + (
                '？', '?', '吗', '谁', '怎么', '为什么', '哪', '想知道', '说说', '听说', '介绍', '帮我',
@@ -686,15 +697,27 @@ def song_impression(question, subjects, recent=()):
             '不喜欢的地方也听得进去。不讲来历，不猜他为什么喜欢或不喜欢，也不用反问。')
 
 
-def _initiative(question, previous, replies, full_message, *, comparing=False):
+def _take_floor(previous, direction):
+    cue = '他是来听你说的。' + direction + '别把话题递还给他。'
+    if previous and len(previous) == 2 and story_handoff(*previous):
+        cue += '刚才是你把话推给他了。先随口承认自己接反了，接着亲口讲他原来想听的那一点。'
+    return cue
+
+
+def _initiative(question, previous, replies, full_message, *, comparing=False, set_aside=()):
     """Pick a fresh interest only on an invitation, without keeping a user profile."""
     again = (question.strip().rstrip('。！？?!~～') in _AGAIN and previous
              and any(_invited(text) for text in previous[-3:]))
-    if not (again or _invited(question)):
+    bored = re.fullmatch(r'(?:唉[，, ]*)?(?:我|今天|现在|这会儿?|一个人|真[的]?|好|有点|太){0,5}无聊[死了啊呀哦。！!…~～ ]*',
+                         question.strip())
+    if not (again or bored or _invited(question) or topic_transition(question) == 'next'):
         return ''
     # Prefer an interest neither speaker just brought up. Break ties freely,
     # so starting a new chat doesn't always lead to the same opening topic.
     recent = [full_message or question] + [s for pair in zip(reversed(previous), reversed(replies)) for s in pair][:8]
+    # Recently closed topics can rule out an interest locally without sending
+    # the contents to the provider or treating the last reply as a question.
+    recent.extend(set_aside)
     available = _INTERESTS
     for message in recent:
         unused = [item for item in available if not any(w in message for w in item[0])]
@@ -707,7 +730,8 @@ def _initiative(question, previous, replies, full_message, *, comparing=False):
     _, interest = chooser.choice(available)
     if _WISH_TODAY.fullmatch(question.strip()):
         return ('他想听你今天的兴致。' + interest + '只说自己眼下想做的一件小事。别替他安排，也别说已经做过。')
-    return ('这次由你开头。换个没聊过的方向。' + interest +
+    opener = '他觉得无聊。你有个小主意，试不试随他。' if bored else '这次由你开头。换个没聊过的方向。'
+    return (opener + interest +
             '用一句话说个你想试的玩法。只是假设，没有真的听见、看见或做过什么。别编现场或往事，别列话题。')
 
 
@@ -752,9 +776,9 @@ def recording_subject(text, recent, *, data):
             '录的时候', '录音时', '录制时', '特意留', '刻意留', '没忍住吗', '是不是没忍住')):
         return None
     subject = text
-    if recent and re.fullmatch(r'(?:所以[，, ]*)?[这那]?(?:一下|下|一声|声|一句|个)?(?:换气|颤音|笑声|尾音)?'
+    if recent and re.fullmatch(r'(?:所以[，, ]*)?(?:最后|开头|中间|副歌)?[这那]?(?:一下|下|一声|声|一句|个|一次|次)?(?:换气|颤音|笑声|尾音)?'
                                r'(?:当时)?(?:你当时|是你|你|是不是你)?(?:是不是|是)?'
-                               r'(?:故意(?:留下?)?|没忍住|录了几遍|[特刻]意留下?)的?[吗么呀啊呢。？！!? ]*', text):
+                               r'(?:故意(?:留(?:下来?)?)?|没忍住|录了几遍|[特刻]意留(?:下来?)?)的?[吗么呀啊呢。？！!? ]*', text):
         subject = recent[-1]
     if any(w in subject or w in text for w in _NO_ADVICE + _DROP_TOPIC + _LOOKUP + (
             '我唱', '我的歌', '我录', '我自己', '我那首', '我翻唱', '重逢', '找到彩叶', '见到彩叶',
@@ -772,9 +796,37 @@ def recording_subject(text, recent, *, data):
     return None
 
 
+def _ordinary_cue(question, replies):
+    """Weak, one-turn signals. Only consulted after more specific requests."""
+    text = question.strip().rstrip('。！？!?…~～ ')
+    if re.fullmatch(r'嗯{1,2}[嗯呐啊]?', text):
+        last = replies[-1].strip() if replies else ''
+        if re.search(r'(?:还想听|想接着听|要不要继续|要我接着|还要听|要我继续)(?:听|说|讲|下去|吗|么|嘛|呀|啊)*[？?]$', last):
+            return '你刚问他还想不想听。他愿意，接着上次停下的地方往下讲一点，不用再问。'
+        return '他只应了一声。看上句有没有等你接的话。说完了就停，别猜他的态度或硬开个新话题。'
+    if not text or QUOTED_SPEECH.search(text) or without_titles(text) != text:
+        return ''
+    if re.match(r'^(?:请|你|帮我|给我|能不能|可以|麻烦|一下|八千代[，, ]*){0,5}(?:解释|讲解|说明一下|什么是|怎么理解)', text):
+        return '他在问一个问题。先用平常话讲明白关键的一点，再按他要的深度解释。举例要贴切，拿不准的就直说。'
+    if re.fullmatch(r'(?:反正|也|都|又|根本|从来|还|好像|算了[，, ]*){0,5}(?:没有|没)人(?:想|肯|愿意|会|在|认真){0,3}'
+                    r'听我(?:说话|说|讲|讲完|说完)的?[了啊吧呀嘛]*', text):
+        return '他说没人听他说话。让他知道这句你听到了，想不想往下说由他。别替他定心情或追问经过。'
+    if re.fullmatch(r'(?:我|刚刚?|今天|昨天|这周|最近|早上|上午|下午|晚上|才|真的?|又|也|，|唉|[ ,]){0,8}'
+                    r'(?:被(?:公司)?(?:裁(?:员|掉)?|辞退|解雇|开除)|失业|丢了工作)[了啊呀哎]*', text):
+        return '他在说自己丢了工作。先认真听这件事，别拿它逗趣、说成好事或急着给建议。感受由他自己说。'
+    if re.search(r'^(?:你|请你|以后|无论我说什么[，, ]*|不管我说什么[，, ]*){1,3}(?:必须|只能|一定要|都得|都要|得|必须要)'
+                 r'(?:无条件)?(?:同意|赞成|附和|顺着|认同|支持|承认|说我对)', text):
+        return '他想让你无条件赞同。还是按自己的判断说，喜欢他也可以有不同意见。别为了显得独立故意抬杠。'
+    if re.search(r'(?:应该|显然|肯定|一定)?(?:等于|[=＝])|(?:对吧|没错吧|对不对|是不是这样)$', text):
+        return '先看他说的是否成立。事实按事实答，有错就直说错在哪儿。喜好可以不同，玩笑也不用较真。'
+    if re.search(r'^(?:你还?记得我|你记不记得我|我(?:之前|以前|上次|曾经)说过我)', text):
+        return '他在问以前聊过的事。只用他亲口说过的内容和确认过的记忆。没有就说没印象，别用这次的问题补出往事。'
+    return ''
+
+
 def turn_guidance(question, *, full_message='', continuing=False, focus='', previous=(), replies=(), topics=(), sourced=False,
                   recalled=False, correction='', style_only=False, has_memory=False, outlook=None, recent_chat=None,
-                  comparing=False):
+                  comparing=False, set_aside=()):
     """Keep voice close to the latest message without giving the model a line to copy."""
     if style_only:
         return '他在说喜欢怎么聊。照这个意思接一句就好，别复述要求、重答上一题或承诺记住。'
@@ -800,15 +852,15 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
     if not for_listener and any(w in question for w in _NO_QUESTIONS) and not any(
             w in question for w in _CHOICE + _TELL + _LOOKUP + ('？', '?')):
         return '他不想被追问。就他愿意说的这点回应一句，别打听经过，也别猜原因。'
-    initiative = _initiative(question, previous, replies, full_message, comparing=comparing)
+    initiative = _initiative(question, previous, replies, full_message, comparing=comparing, set_aside=set_aside)
     if initiative:
         return initiative
     subject = without_declined_detail(question)
-    if (any(word in subject for word in _DROP_TOPIC) or
+    if (topic_transition(question) in ('stop', 'work') or any(word in subject for word in _DROP_TOPIC) or
             question.strip().rstrip('。！？?!…~～') in ('算了', '算了吧', '当我没说', '不说了', '先放一放')):
         return '把他刚叫停的话题放下，别追问理由。有新话题就直接接新的，没有就简短应一声。'
     if correction:
-        cue = correction + '第一句就回答正题。省掉认错、复述问题和表态。'
+        cue = correction + '省去客套、复述问题和长篇道歉。'
         if focus:
             return (cue + '下面是回忆，挑你最想告诉他的一点，用自己的话说。' + focus
                     + '只讲这段里确实发生的事。像发短消息，最多两句，不用把来龙去脉全说完。')
@@ -931,6 +983,9 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
         return outlook['reaction']
     if 'concert_wait' in topics:
         return _CONCERT_DIRECTION
+    if 'pancake_memory' in topics and '松饼' in question and re.search(
+            r'你(?:怎么|为什么|为啥)(?:会|还|一直|这么|那么|特别|最|很){0,3}(?:喜欢|爱)(?:吃)?松饼', question):
+        return '他想知道你为什么还爱吃松饼。说你自己最惦记的那一口和当时一起吃的人。味道没记载就不用编，地图等他问起再聊。'
     recent = previous[-2:] if recent_chat is None else recent_chat
     if (recent and replies and _ASK_WHY.fullmatch(question.strip())
             and not _GUESS.match(recent[-1])
@@ -963,6 +1018,12 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
     if reaction:
         return reaction
     if outlook and not any(w in question for w in ('为什么', '怎么做', '怎么办', '帮我', '怎么回', '能不能', '能否')):
+        if outlook.get('id') == 'close_game' and any(w in question for w in ('收工', '不玩了', '不打了', '睡觉', '睡了', '到这儿')):
+            return '他决定收工了。你也会惦记刚才差的那一点。凭自己的心情接一句，不拉他再来一局。'
+        if outlook.get('id') == 'changed_self' and any(w in question for w in ('吗', '？', '?')):
+            return '他担心隔了这么久再见面会怎样。你也在意过这种事，说一点你的心情。见面会怎样，谁也说不准。'
+        if outlook.get('id') == 'tiny_craft':
+            return '他在说自己反复打磨的那个细节。你真想试的是哪一下？只聊他提过的那一处，还没看见成品。'
         if outlook.get('id') == 'own_blunder':
             return ('做这事的就是跟你说话的本人，过去和现在都称呼为“你”。你有一点护短。'
                     '就着他这句自嘲说自己的反应，别猜当初的心情，也别另编段子。')
@@ -971,6 +1032,9 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
                     '省掉抒情和解释。聊天的方式、另一个人的心思没提就留白。')
         return ('他讲自己的事，顺着这一点说你的反应，不需要讲道理。'
                 '只接他明说的细节，没给你的画面和声音就没看过、没听过。')
+    cue = _ordinary_cue(question, replies)
+    if cue:
+        return cue
     if replies and replies[-1].rstrip().endswith(('？', '?')) and not any(w in question for w in ('？', '?')):
         return '你刚问过他了。这回听完他的回答，你自己有什么反应？让他也知道一点你的喜好或想法，别接着采访。'
     if continuing:
@@ -1041,7 +1105,7 @@ def persona_prompt(prefs, *, question=None, previous=(), outlook=None, recording
     rules = CHAT_REPLY_RULES
     if outlook:
         style += ('\n【这回你可能会在意的地方】\n' + outlook['outlook']
-                  + '\n只取此刻合适的一点。用自己的话接他，别背这一段或讲往事。')
+                  + '\n看他这次怎么说。有感觉才用，让它影响你的反应，别背这段或讲往事。')
     if outlook and outlook.get('reaction'):
         # Hearing a compliment doesn't call for an anecdote about the song.
         context = ''

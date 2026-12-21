@@ -644,7 +644,7 @@ def select_knowledge_entries(prefs, *, question='', context='', recent_replies='
     selected = _conversation_topics(story_query, context, recent_replies)
     selected.update(more)
     if 'remember' in selected and any(
-            word in q for word in ('讲讲', '讲一讲', '介绍', '说说', '详细', '完整', '来历', '由来', '怎么来', '创作',
+            word in q for word in ('讲讲', '讲一讲', '聊聊', '聊一聊', '介绍', '说说', '详细', '完整', '来历', '由来', '怎么来', '创作',
                                     '怎么写', '谁写', '沿革', '闭环', '写给', '唱给谁', '展开', '旋律', '认出', '听出',
                                     '发现', '什么时候知道', '作曲', '变成你的出道曲')):
         selected.add('remember_story')
@@ -713,7 +713,7 @@ def story_focus(question, entries):
     if _ASK_AGAIN.fullmatch(question.strip()):
         return next((e['recall'] for e in entries if 'recall' in e and e['id'] not in ('remember_story', 'sea_supper')), '')
     if not _story_choices(question.strip()) and not any(w in question.replace('说起来', '') for w in (
-            '讲讲', '讲一讲', '讲给我', '说一说', '说说', '介绍', '说起', '想听', '小事', '趣事')):
+            '讲讲', '讲一讲', '讲给我', '聊聊', '聊一聊', '说一说', '说说', '介绍', '说起', '想听', '小事', '趣事')):
         return ''
     # Different memories may be relevant. Don't decide for the user which one
     # to tell if the request mentions several specific subjects.

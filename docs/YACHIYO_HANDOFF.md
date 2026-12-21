@@ -35,6 +35,8 @@ py -3.13 -m venv .venv
 
 ## 接下来从哪里读代码
 
+先看[提示词工程与长期开发计划](YACHIYO_PROMPT_WORKFLOW.md)和[首轮实验记录](YACHIYO_PROMPT_TRIAL_001.md)。在项目根目录运行 `python -X utf8 tools/yachiyo_prompt_lab.py` 复核本机基线。下一项是用 `--lesson L01` 检查“听众请她讲，她把话推给了听众”及其反例。离线重放不需要密钥。
+
 | 工作内容 | 入口 | 预期行为 |
 | --- | --- | --- |
 | 角色知识和基础习惯 | `assets/ai/yachiyo_knowledge.json`、`assets/ai/yachiyo_baseline.json` | 角色经历决定她怎么看一件事。用户反馈不会直接写到公共基础版。 |
@@ -42,6 +44,7 @@ py -3.13 -m venv .venv
 | 个人记忆和交流习惯 | `app/ai_growth.py`、`app/ai_learning.py`、`app/ai_voice.py` | 喜好和共同经历进个人记忆。语气、行为反馈单独记录。各模型接口共用当前用户的记录。 |
 | 一次性要求和节奏 | `app/ai_turn.py`、`app/ai_reply.py`、`tests/test_ai_habit_timing.py` | 试说“平时一句一句说，这次详细讲讲”，接着问“后来呢”。后一句应保留话题并恢复平时节奏。 |
 | 作者工作区 | `tools/yachiyo_studio.py`、`app/ui/ai_author.py`、`app/ai_edition.py` | 将人物理解、角色知识、交流习惯分别试用和审阅。只有明确采用的内容才进入基础版。 |
+| 复现与复测 | `evaluations/yachiyo/`、`tools/yachiyo_prompt_lab.py`、`tools/yachiyo_prompt_scores.py` | 每条经验带复现题、变体、反例。按问题重放，验收时保留模型、参数与试读记录。 |
 
 换机后优先回听几个真实对话场景，尤其是倾诉、被问起歌曲和被纠正称呼。离线检查能核实选材、提示和记录范围，最终语气仍需作者亲自判断。不要把模拟回复当成用户评价。
 

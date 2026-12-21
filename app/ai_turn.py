@@ -2,6 +2,7 @@
 import re
 
 
+RECENT_MESSAGES = 20
 PAIRS = {'“': '”', '‘': '’', '「': '」', '『': '』', '《': '》',
          '（': '）', '(': ')', '【': '】', '[': ']', '"': '"'}
 VERBATIM = ('逐字', '照抄', '原样', '复述', '翻译', '剧本', '台本', '写一段对话', '改写',
@@ -18,6 +19,20 @@ _CHANGE = re.compile(
     r'刚才那句算了|当我没说|先放一放|(?:先)?(?:别讲了|别说了|打住|不聊了|不说了|不讲了|不聊这个)|'
     r'(?:先)?(?:不聊|不说|别聊|不讲|别讲|别说(?!太|这[么种]|那[么种]|得|原文|原话|台词))[^“”「」『』\n]{1,16}了)[吧啦呀]*')
 _INLINE = re.compile(r'(?:算了|不对|我改主意了)(?=还是|我还是|换个话题|你先|先别)')
+# Closing the subject is stronger than correcting one detail or changing
+# the instructions in the same message. Only a complete clause can do it.
+_NEXT_TOPIC = re.compile(
+    r'(?:八千代[、 ]*)?(?:那就?|咱们|我们|咱|我想|要不|能不能|能|可以|先|再|来|今天|还是|你来|你|这次){0,4}'
+    r'(?:换一?个(?:新的?)?话题|下一?个话题|[聊说](?:点|些|个)别的(?:东西|事)?|聊[点些]轻松的)(?:好不好)?[吧啊呀嘛吗呢啦~～ ]*')
+_SUBJECT = (r'(?:[这那](?:个话题|件事[情儿]?|个事儿?|事儿?|一?个|些|一?段|首歌(?:的故事)?)|'
+            r'刚才(?:说的|聊的|的)(?:那件事|事|话题)|《[^《》\n]{1,64}》)')
+_CLOSE_TOPIC = re.compile(
+    r'(?:八千代[、 ]*)?(?:(?:我们|咱们|今天|我|现在|先|暂时){0,3}'
+    r'(?:(?:别再?|不要再?|不想再?|不再?)[说聊提讲谈听]' + _SUBJECT + r'|'
+    + _SUBJECT + r'(?:我们|咱们|先|今天|暂时|就|我|现在){0,3}'
+    r'(?:(?:别再?|不要再?|不想再?|不再?)[说聊提讲谈]|(?:到此为止|到这[里儿]?|先放一放)))'
+    r'|(?:我|今天|现在|咱们|我们|先|暂时){0,4}(?:不想再?聊天?|不聊天?|不说|别聊|不讲)了'
+    r'|你?先?(?:打住|别说了|别讲了)|(?:刚才那句)?当我没说)[了吧啦啊呀哦呢~～ ]*')
 _TITLE = re.compile(r'《([^《》\r\n]{1,64})》')
 QUOTED_SPEECH = re.compile(r'“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’')
 _PICK = r'(?:来|负责)?(?:选|挑|点|定)(?:片子?|歌曲?|电影|视频)?'
@@ -106,7 +121,7 @@ _SCRIPTED_TONE = re.compile(
 _STIFF_SPEECH = re.compile(
     r'^(?:我觉得|我?感觉|我总觉得)?(?:八千代)?(?:你(?:每次|总是|刚才|刚刚)?(?:的?(?:说话|讲话|语气|回答|回复|对话|说法|这句话|那句话|表达))?'
     r'|(?:你的?)?(?:刚才|刚刚)?(?:上|这|那)一?句话?|(?:你的?)?(?:刚才|刚刚)说的?'
-    r'|你刚才说的|你(?:说|回|讲)的(?:话)?|这么说|这样说)'
+    r'|你(?:刚才|刚刚)?(?:说|讲|回|答|回答|回复)得|你刚才说的|你(?:说|回|讲)的(?:话)?|这么说|这样说)'
     r'(?:的|听着|听起来|读起来|还是|怎么|有点儿?|有些|真的|实在|挺|又|也|都|太|这么|那么|很|好|特别|蛮|依然|真|有|一?股){0,5}'
     r'(?:(?:(?:浓|重|明显)的)?(?:ai味儿?|人机感|人机味|机器(?:人)?味|机器人感|机械感|客服腔)'
     r'(?:还是|依然|有点|很|挺|太|真|好|特别|蛮|也){0,3}'
@@ -567,14 +582,17 @@ def correction_subject(text):
     return re.sub(r'^我(?:是|只|就)?想(?:知道|问问?|了解)', '', subject).strip()
 
 
-def active_request(text):
-    """Use the last explicit redirect for *hints* only, never for command routing.
+def _redirect(text):
+    """Resolve a change within a message and an optional break with previous turns.
 
     A bare newline, contrast or added condition is not a redirect. Quoted
     titles, dialogue, translation requests and examples retain their context.
     """
     if not text or any(w in text for w in VERBATIM) or '`' in text:
-        return text
+        return text, ''
+    transition = ''
+    direct = not (_REPORTED.search(text) or _OTHERS_WORDS.match(text.lstrip()) or _ABOUT_SPEECH.search(text)
+                  or re.match(r'(?:如果|假设|要是)(?:对方|别人|他|她|有人|朋友|同事|同学)', text.lstrip()))
     stack = []
     start = cut = 0
     end = len(text.rstrip(_BOUNDARY + ' \t'))
@@ -588,15 +606,60 @@ def active_request(text):
             if _EXAMPLE.match(clause):
                 # A topic change within an illustration belongs to the example.
                 break
+            offset = i - len(clause)
+            clause = clause.rstrip()
+            shift = ''
+            if direct:
+                if _NEXT_TOPIC.fullmatch(clause):
+                    shift = 'next'
+                elif _CLOSE_TOPIC.fullmatch(clause):
+                    shift = 'work' if _TITLE.search(clause) else 'stop'
+            if shift:
+                transition = shift
             inline = _INLINE.match(clause)
-            if inline:
-                cut = i - len(clause) + inline.end()
-            elif _CHANGE.fullmatch(clause.rstrip()):
+            if direct and inline:
+                cut = offset + inline.end()
+            elif shift or (direct and _CHANGE.fullmatch(clause)):
                 # A final "换个话题吧" is itself the request.
                 cut = i + 1 if i < end else start
             start = i + 1
     if cut:
         last = text[cut:].lstrip(_BOUNDARY + ' \t')
         if last.strip():
-            return last
-    return text
+            return last, transition
+    return text, transition
+
+
+def active_request(text):
+    """Use the last explicit redirect for hints only, never for command routing."""
+    return _redirect(text)[0]
+
+
+def topic_transition(text):
+    """A direct request to move on, not a change of opinion or a quoted line."""
+    return _redirect(text)[1]
+
+
+def current_topic(history):
+    """A topic break trims outgoing chat, not the transcript or session preferences."""
+    for index in range(len(history) - 1, max(-1, len(history) - RECENT_MESSAGES - 1), -1):
+        item = history[index]
+        if item['role'] != 'user':
+            continue
+        if index + 1 < len(history):
+            reply = history[index + 1]
+            if reply.get('web_search') or reply.get('local_reference'):
+                continue
+        text = item['content']
+        transition = topic_transition(text)
+        if transition == 'work':
+            # A named opt-out applies to that work, not an unrelated exchange.
+            tail = active_request(text)
+            declined = titles(text if tail == text else text[:-len(tail)])
+            if not any(declined.intersection(titles(m['content'])) or any(
+                    name in without_titles(m['content']).casefold() for name in declined)
+                    for m in history[max(0, index - RECENT_MESSAGES):index]):
+                continue
+        if transition:
+            return history[index:]
+    return history

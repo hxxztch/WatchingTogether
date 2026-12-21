@@ -693,6 +693,8 @@ class GrowthDialog(QDialog):
         lines.extend([memory.get(item, unavailable) for item in refs.memories] or ['本轮没有取用长期记录'])
         lines.extend(['', f'另附手写记忆 {refs.hand_lines} 行。' +
                       ('还补充了窗口里的一段较早问答。' if refs.earlier else '')])
+        if refs.earlier_search:
+            lines.append('按你的提问回看了本窗口较早的一条查询简答，没有重新联网。')
         if refs.skipped_private:
             lines.append(omission_summary(refs.skipped_private))
         panel = QDialog(self)

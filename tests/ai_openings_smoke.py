@@ -91,6 +91,53 @@ def main():
         assert not panel.evaluate.isEnabled() and panel.blind.isEnabled()
         assert not panel.transport['api_key'] and '未发送' in panel.status.text()
 
+    def replay_cases(panel):
+        panel.common = common
+        panel.source.setCurrentIndex(panel.source.findData('lab'))
+        assert panel.lesson.isVisible() and panel.lesson.count() >= 8 and not panel.context.isVisible()
+
+        def preview(code):
+            panel.lesson.setCurrentIndex(panel.lesson.findData(code))
+            with patch('app.config.load', side_effect=AssertionError('provider settings')), \
+                    patch.object(AuthorLibrary, 'samples', side_effect=AssertionError('private samples')):
+                panel.run.click()
+                while panel.timer.isActive():
+                    panel.step()
+            assert panel.results and not panel.other.isVisible()
+
+        preview('L01')
+        assert panel.items.count() == 7 and 'Y07' in panel.detail.text()
+        assert '试读要点' in panel.detail.text() and '八千代再听你说' in panel.prompt.toPlainText()
+        assert '下雨天' not in panel.prompt.toPlainText()
+
+        def selected(trial):
+            assert trial.common == panel.scenarios['Y07'].pairs
+            assert trial.message.toPlainText() == panel.scenarios['Y07'].question
+            assert '试读要点' not in str(trial.left.history) and not trial.worker
+            assert trial.left.history == trial.right.history and trial.scenario is None
+
+        modal(panel.fill, TrialDialog, selected)
+        panel.items.setCurrentRow(next(i for i, (q, _) in enumerate(panel.visible_rows) if q.scenario_id == 'Y05'))
+
+        def without_history(trial):
+            assert not trial.common and not trial.left.history and not trial.right.history
+            assert trial.message.toPlainText() == panel.scenarios['Y05'].question
+
+        modal(panel.fill, TrialDialog, without_history)
+        preview('L04')
+        panel.items.setCurrentRow(next(i for i, (q, _) in enumerate(panel.visible_rows) if q.scenario_id == 'X02'))
+        assert not panel.fill.isEnabled() and not panel.save_case.isEnabled()
+        assert '--lesson L04' in panel.prompt.toPlainText() and '第二部简答' not in panel.prompt.toPlainText()
+        preview('L05')
+        assert '隔离' in panel.detail.text() and '灯光师' not in panel.prompt.toPlainText()
+        assert not panel.fill.isEnabled()
+        preview('L01')
+        with patch('app.ui.ai_openings.lesson_cases', return_value={}), \
+                patch('app.ui.ai_openings.TrialDialog', side_effect=AssertionError('stale cases')):
+            panel.fill.click()
+        assert not panel.results and not panel.fill.isEnabled() and '变化' in panel.status.text()
+        assert not library.samples()
+
     def temporary(panel):
         assert not panel.source.currentData() and not panel.run.isEnabled()
         assert panel.examples.isEnabled() and not panel.fill.isEnabled()
@@ -234,6 +281,7 @@ def main():
         editor = EditionDialog(candidate=file)
         editor.show()
         modal(editor.batch_button, OpeningDialog, temporary)
+        modal(editor.batch_button, OpeningDialog, replay_cases)
         modal(editor.batch_button, OpeningDialog, research)
         for sample in (voice, other, context, memory):
             library.save_sample(sample)

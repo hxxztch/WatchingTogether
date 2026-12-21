@@ -7,9 +7,10 @@ from PySide6.QtWidgets import QComboBox, QDialog, QHBoxLayout, QListWidget, QPla
 from app.ai_author import AuthorLibrary, COMPARISON_KINDS, SAMPLE_FOCUS, SAMPLE_KINDS
 from app.ai_edition import Preview, checked_base, writing_changes
 from app.ai_memory_store import StoreError
+from app.ai_prompt_suite import DATA, lesson_cases, read_suite
 from app.ai_research import SERIES, research_openings
 from app.ai_scenarios import ScenarioStore, context_examples
-from app.ai_trial import Opening, inspect_opening
+from app.ai_trial import Opening, OpeningCheck, inspect_opening
 from app.ai_voice import habit_label
 from app.ui.ai_trial import TrialDialog, label
 from app.ui.ai_scenarios import ScenarioDialog, ScenarioEditor, preview_text
@@ -56,6 +57,8 @@ class OpeningDialog(QDialog):
         self.source.addItem('调研题', 'research')
         self.source.addItem('试聊情境', 'scenarios')
         self.source.addItem('同句换前文', 'contexts')
+        if (DATA / 'lessons.json').is_file() and (DATA / 'cases.json').is_file():
+            self.source.addItem('按经验复测', 'lab')
         if group:
             self.source.addItem('本组评价', 'group')
         self.source.setCurrentIndex(self.source.findData('group') if group else int(saved))
@@ -65,6 +68,10 @@ class OpeningDialog(QDialog):
         for key, (name, _) in SERIES.items():
             self.series.addItem(name, key)
         source.addWidget(self.series)
+        self.lesson = QComboBox()
+        self.lesson.setAccessibleName('选择回归经验')
+        self.lesson.setMaximumWidth(276)
+        source.addWidget(self.lesson)
         self.examples = QPushButton('填入示例问题')
         self.examples.clicked.connect(self.use_examples)
         source.addWidget(self.examples)
@@ -168,7 +175,8 @@ class OpeningDialog(QDialog):
         for button in self.findChildren(QPushButton):
             button.setAutoDefault(False)
         self.items.currentRowChanged.connect(self.select)
-        self.source.currentIndexChanged.connect(self.reset)
+        self.source.currentIndexChanged.connect(self.change_source)
+        self.lesson.currentIndexChanged.connect(self.reset)
         self.series.currentIndexChanged.connect(self.reset)
         self.questions.textChanged.connect(self.reset)
         self.filter.currentIndexChanged.connect(self.show_results)
@@ -180,6 +188,21 @@ class OpeningDialog(QDialog):
     def use_examples(self):
         if not self.questions.toPlainText().strip():
             self.questions.setPlainText(_EXAMPLES)
+
+    def change_source(self, *_):
+        if self.source.currentData() == 'lab':
+            self.lesson.blockSignals(True)
+            try:
+                self.lesson.clear()
+                _, lessons = read_suite()
+                for key, row in lessons.items():
+                    self.lesson.addItem(key + ' · ' + row['title'], key)
+            except (OSError, ValueError) as exc:
+                self.failure(exc)
+                return
+            finally:
+                self.lesson.blockSignals(False)
+        self.reset()
 
     def manage_scenarios(self):
         try:
@@ -245,8 +268,10 @@ class OpeningDialog(QDialog):
         mode = self.source.currentData()
         saved = mode == 'scenarios'
         examples = mode == 'contexts'
-        fixed = saved or examples
-        self.intro.setText(('每组 A、B 的最后一句相同，前面的对话不同。' if examples else
+        lab = mode == 'lab'
+        fixed = saved or examples or lab
+        self.intro.setText(('按经验一起复测原题、变体和反例。' if lab else
+                            '每组 A、B 的最后一句相同，前面的对话不同。' if examples else
                             '每句都接在各自的手写前文之后。' if saved else
                             f'每句都接在同样的 {len(self.common)} 轮手写前文之后，问题之间互不影响。' if self.common else
                             '把每句当作新用户的第一句话。') + '只核对模型会收到什么，不发请求，不评价回答。')
@@ -255,9 +280,10 @@ class OpeningDialog(QDialog):
         self.context.setText('查看或修改前文' if self.common else '共同前文')
         self.remove_context.setVisible(not fixed and bool(self.common))
         self.other.setVisible(examples)
-        self.prompt.setMaximumHeight(142 if examples else 118 if saved else 75)
-        self.prompt.setAccessibleName('示例前文和追问' if examples else '手写前文和追问' if saved else '选中的原问题')
+        self.prompt.setMaximumHeight(142 if examples or lab else 118 if saved else 75)
+        self.prompt.setAccessibleName('示例前文和追问' if examples or lab else '手写前文和追问' if saved else '选中的原问题')
         self.series.setVisible(mode == 'research')
+        self.lesson.setVisible(lab)
         self.caption.setVisible(bool(mode))
         self.caption.setText('只取作者资料库里指定的调研问题，不带旧答案、评分或原对话。调研题不计入作者评价。'
                              if mode == 'research' else
@@ -266,6 +292,8 @@ class OpeningDialog(QDialog):
             self.caption.setText('只用你保存在作者库的测试对话。不会带入旧评价、改写或日常聊天。')
         if examples:
             self.caption.setText('示例均为虚构。点“看另一种前文”在 A、B 之间切换。“有变化”和“相同”比较当前版与候选版。')
+        if lab:
+            self.caption.setText('使用项目题库的合成对话。试读要点只给你看。需要测试记忆、工具或长脚本的题请用离线重放。')
         if mode == 'group':
             self.caption.setText(habit_label(self.group.key) + f'　·　已选 {len(self.group.members)} 条评价。'
                                  '同一问题只预览一次，旧回复、改写、评分和评语都不带入。')
@@ -275,13 +303,14 @@ class OpeningDialog(QDialog):
         self.examples.setVisible(not mode)
         empty = not self.questions.toPlainText().strip()
         self.examples.setEnabled(empty)
-        self.run.setEnabled(bool(mode) or not empty)
+        self.run.setEnabled(bool(self.lesson.count()) if lab else bool(mode) or not empty)
         self.run.setText('本机预览')
         self.filter.setCurrentIndex(0)
         self.title_counts = None
         self.writing.clear()
         self.show_results()
-        self.status.setText('点“本机预览”读取已存情境，或点“管理情境”手填一份。' if saved else
+        self.status.setText('选一条经验，点“本机预览”检查整组。' if lab else
+                            '点“本机预览”读取已存情境，或点“管理情境”手填一份。' if saved else
                             '点“本机预览”查看示例。想修改或长期留用，可以另存情境。' if examples else
                             '点“本机预览”读取选中的调研题组。' if mode == 'research' else
                             '点“本机预览”读取已存评价中的问题。' if mode else
@@ -304,9 +333,12 @@ class OpeningDialog(QDialog):
         try:
             self.verify()
             mode = self.source.currentData()
-            if mode in ('scenarios', 'contexts'):
-                cases = context_examples() if mode == 'contexts' else ScenarioStore(self.library).all()
-                self.scenarios = {s.uid: s for s in cases}
+            if mode in ('scenarios', 'contexts', 'lab'):
+                if mode == 'lab':
+                    self.scenarios = lesson_cases(self.lesson.currentData())
+                else:
+                    cases = context_examples() if mode == 'contexts' else ScenarioStore(self.library).all()
+                    self.scenarios = {s.uid: s for s in cases}
                 self.pending.extend(Opening(s.question, scenario_id=s.uid) for s in self.scenarios.values())
             elif mode == 'research':
                 self.pending.extend(research_openings(self.library, self.series.currentData()))
@@ -332,7 +364,11 @@ class OpeningDialog(QDialog):
         try:
             for _ in range(min(len(self.pending), 5)):
                 item = self.pending.popleft()
-                common = self.scenarios[item.scenario_id].pairs if item.scenario_id else self.common
+                scenario = self.scenarios.get(item.scenario_id)
+                if self.source.currentData() == 'lab' and scenario.skip:
+                    self.results.append((item, OpeningCheck('skipped', scenario.skip + '请离线复测这道题。')))
+                    continue
+                common = scenario.pairs if scenario else self.common
                 self.results.append((item, inspect_opening(self.current, self.candidate, item, common=common)))
             if self.pending:
                 self.status.setText('正在预览，还剩 %d 个问题。' % len(self.pending))
@@ -344,7 +380,9 @@ class OpeningDialog(QDialog):
         self.timer.stop()
         self.run.setText('本机预览')
         self.show_results()
-        self.status.setText('示例未保存。带入试聊后，点发送才会请求接口。' if self.source.currentData() == 'contexts' else
+        self.status.setText('试聊只带入问题和合成前文，点发送才会请求接口。已跳过的题可在本机离线复测。'
+                            if self.source.currentData() == 'lab' else
+                            '示例未保存。带入试聊后，点发送才会请求接口。' if self.source.currentData() == 'contexts' else
                             '试聊将带入所选问题和手写前文，点发送前请核对。' if self.common or self.scenarios else
                             '只比较开场，不还原旧对话。填入试聊后可改写，点击发送才会请求接口。')
 
@@ -396,7 +434,8 @@ class OpeningDialog(QDialog):
             elif report.changes:
                 title += ' · ' + '、'.join(report.changes)
             self.visible_rows.append((item, report))
-            prompt = ' '.join(item.question.split()) if report.state != 'skipped' else report.detail
+            show_question = report.state != 'skipped' or self.source.currentData() == 'lab'
+            prompt = ' '.join(item.question.split()) if show_question else report.detail
             if item.scenario_id:
                 prompt = self.scenarios[item.scenario_id].title + '　·　' + prompt
             preview = self.items.fontMetrics().elidedText(prompt, Qt.ElideRight, 230)
@@ -425,18 +464,27 @@ class OpeningDialog(QDialog):
             view.clear()
         if 0 <= index < len(self.visible_rows):
             item, report = self.visible_rows[index]
+            case = self.scenarios.get(item.scenario_id)
+            lab = case if self.source.currentData() == 'lab' else None
+            if lab and not lab.pairs:
+                self.fill.setText('填入问题试聊')
+            if lab and lab.skip:
+                self.fill.setText('仅离线复测')
+                self.prompt.setPlainText('合成问题　' + lab.question +
+                                         '\n\n两版都跳过这道题。在项目目录运行\n'
+                                         'python -X utf8 tools/yachiyo_prompt_lab.py --lesson ' + self.lesson.currentData())
             if report.state != 'skipped':
-                text = preview_text(self.scenarios[item.scenario_id]) if item.scenario_id else item.question
+                text = preview_text(case) if case and case.pairs else item.question
                 if self.source.currentData() == 'contexts':
                     text = text.replace('\n\n', '\n')
                 self.prompt.setPlainText(text)
                 self.fill.setEnabled(item.focus != 'memory')
-                available = (not item.scenario_id or self.source.currentData() == 'contexts') and self.fill.isEnabled()
+                available = (not item.scenario_id or self.source.currentData() in ('contexts', 'lab')) and self.fill.isEnabled()
                 self.save_case.setVisible(available)
                 self.save_case.setEnabled(available)
                 if self.fill.isEnabled() and report.state == 'context':
                     self.fill.setText('填入追问试聊')
-            self.detail.setText(report.detail)
+            self.detail.setText((lab.title + '　' + report.detail + '\n试读要点　' + lab.read) if lab else report.detail)
             for view, text in zip(self.views, report.reports):
                 view.setPlainText(text)
 
@@ -451,6 +499,8 @@ class OpeningDialog(QDialog):
             raise StoreError('调研资料已有变化，请重新预览。')
         if item.scenario_id and self.source.currentData() == 'scenarios':
             ScenarioStore(self.library).check(self.scenarios[item.scenario_id])
+        if self.source.currentData() == 'lab' and self.scenarios != lesson_cases(self.lesson.currentData()):
+            raise StoreError('回归题组已有变化，请重新预览。')
 
     def trial(self):
         index = self.items.currentRow()
@@ -461,7 +511,7 @@ class OpeningDialog(QDialog):
             self.check_source(item)
             grouped = self.source.currentData() == 'group'
             scenario = self.scenarios.get(item.scenario_id)
-            example = self.source.currentData() == 'contexts'
+            example = self.source.currentData() in ('contexts', 'lab')
             # Unsaved examples are manual context. Only a library row may
             # supply a persistent review group or be checked for revisions.
             panel = (TrialDialog(self, self.candidate, common=scenario.pairs) if example else
@@ -469,7 +519,8 @@ class OpeningDialog(QDialog):
                      TrialDialog(self, self.candidate, common=self.common))
             try:
                 panel.message.setPlainText(item.question)
-                panel.status.setText('已带入示例前文和问题，尚未发送。要按情境留存评价，请先另存情境。' if example else
+                panel.status.setText('已填入本题，尚未发送。试读要点不会发送。' if example and not scenario.pairs else
+                                     '已带入示例前文和问题，尚未发送。要按情境留存评价，请先另存情境。' if example else
                                      '已带入手填的前文和选中的问题，尚未发送。请核对并去掉私人信息。' if self.common or scenario else
                                      '只填入了问题，尚未发送。' + ('请先补充共同前文。' if report.state == 'context'
                                      else '请核对并去掉私人信息。'))

@@ -140,6 +140,7 @@ class References:
     skipped_private: tuple = ()
     address_info: str = ''
     earlier: bool = False
+    earlier_search: bool = False
     omit: str = ''
     feedback_version: str = ''
 
@@ -226,9 +227,10 @@ class GrowthTurn:
     def skip_nomination(self):
         self._kinds = frozenset()
 
-    def voice(self, history, question, previous=(), *, subject=None, story_context=None, scene=None, taste=None):
+    def voice(self, history, question, previous=(), *, subject=None, story_context=None, scene=None, taste=None,
+              session=None):
         # Replaying old feedback after the owner has rejected it would undo a review.
-        changes = session_changes(history) if self.store is None else explicit_habits(question)
+        changes = session_changes(history if session is None else session) if self.store is None else explicit_habits(question)
         _, current = separate_turn_habit(question)
         once = temporary_habit(current)
         if once:

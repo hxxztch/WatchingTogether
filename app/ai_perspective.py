@@ -1,7 +1,8 @@
 """Match a small public collection of situations. Never index the user's words."""
 import re
 
-from app.ai_turn import QUOTED_SPEECH, another_speaker, without_titles
+from app.ai_taste import REMEMBER_NAMES
+from app.ai_turn import QUOTED_SPEECH, another_speaker, titles, without_titles
 
 
 ASK_VIEW = re.compile(
@@ -60,10 +61,19 @@ def _wording(text):
 
 
 def _shared_by_speaker(key, question, setting):
-    if key in ('rough_take', 'close_game', 'stage_fright', 'last_minutes', 'maker', 'first_response'):
+    if key in ('rough_take', 'close_game', 'stage_fright', 'last_minutes', 'maker', 'first_response',
+               'picked_first', 'song_in_day', 'tiny_craft', 'own_time'):
         actor = _SOMEONE_ELSE.match(question)
         if actor and not re.match(r'(?:和|跟|陪|带着?)我', question[actor.end():]):
             return False
+    if key == 'tiny_craft':
+        return bool(re.search(r'我(?:自己|为了|昨天|今天|刚才|又|花了|把|做|调|剪|改|磨|画|重|连|就|在|光|给|为)', question)
+                    and not any(s in question for s in ('别人', '如果', '假如', '朋友', '同事', '帮我', '？', '?')))
+    if key == 'own_time':
+        return '你' in question and not re.search(r'他会|她会|朋友|我自己|我会|怎么回|假装|翻译', question)
+    if key == 'song_in_day':
+        return not (_OTHER_RECORDING.search(question) or re.search(
+            r'别人|翻唱|朋友|打算|我想|假如|如果|要是|帮我|我没|我不|我会|[？?]', question))
     if key == 'rough_take':
         # A breath someone liked hearing is not a request to decide which
         # take they should keep, let alone proof of how we recorded a song.
@@ -127,7 +137,8 @@ def match_perspective(data, question):
         return None
     if another_speaker(question):
         return None
-    question = _wording(QUOTED_SPEECH.sub('…', without_titles(question)))
+    original = QUOTED_SPEECH.sub('…', question)
+    question = _wording(without_titles(original))
     match = None
     for row in perspectives(data):
         if any(term in question for term in row.get('exclude', '').split()):
@@ -138,6 +149,11 @@ def match_perspective(data, question):
         # plausible readings are better left to the conversation itself.
         if not any(a not in b and b not in a for a in setting for b in detail):
             continue
+        if row['id'] == 'song_in_day':
+            named = titles(original)
+            if named - REMEMBER_NAMES or not (named or _SINGER.search(question)
+                                                or re.search(r'(?<![a-z])remember(?![a-z]|\s+me\b)|リメンバー', question, re.I)):
+                continue
         if not _shared_by_speaker(row['id'], question, setting):
             continue
         if match:

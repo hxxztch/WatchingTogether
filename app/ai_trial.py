@@ -243,6 +243,8 @@ def _summary(preview, refs):
     lines.extend(k + '　' + v for k, v in _reference_fields(refs).items() if v)
     if refs.earlier:
         lines.append('会回看本窗口中较早的一轮问答。')
+    if refs.earlier_search:
+        lines.append('会回看本窗口中指定的查询简答，不会重新联网。')
     return '\n\n'.join(lines)
 
 
