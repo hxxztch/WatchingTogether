@@ -14,6 +14,9 @@ AUTO_DELIVERY_LIMIT = 120
 # Soft limits for an ordinary exchange. Never truncate the model's answer.
 CHAT_LENGTH = 60
 _UNFINISHED = ('，', ',', '、', '：', ':', '—')
+# A line wrap after a bare subject or connector is not a new sentence.
+_OPEN_PHRASE = re.compile(r'(?:我|我们|小八|八千代|人家|其实|可是|但是|不过|所以|因为|要是|然后|后来|'
+                          r'我觉得|我想说|我倒是觉得|小八觉得|倒是|而且|只是)[呢呀啊嘛]?')
 _DEPENDS = ('但是', '但我', '可我', '可是', '不过', '只是', '因为', '所以', '其实', '尤其', '比如', '也就是说')
 _MULTIPLE = re.compile(r'[？?]+[^？?]+[？?]|分别(?:是|说|讲|介绍|写|选|在|做|喜欢|怎么|什么)|'
                        r'各自(?:是|说|讲|介绍|写|选|在|做|喜欢|怎么|什么)|'
@@ -193,7 +196,8 @@ def _sentences(answer, *, minimum=4, spoken=False):
                    or (spoken and char == '.' and answer[i + 1] in ' \t' and i > 0
                        and answer[i - 1] != '.' and not re.search(r'\b(?:[A-Z]|Dr|Ms|Mr|Mrs|Prof|e\.g|i\.e)$', answer[max(0, i - 6):i]))
                    or (char == '\n' and answer[i + 1] not in '\r\n'
-                       and not answer[start:i].rstrip().endswith(_UNFINISHED)))
+                       and not answer[start:i].rstrip().endswith(_UNFINISHED)
+                       and not _OPEN_PHRASE.fullmatch(answer[start:i].strip())))
               and len(answer[start:i+1].strip()) >= minimum):
             parts.append(answer[start:i+1])
             start = i + 1
@@ -380,7 +384,10 @@ def display_part(raw, question=''):
     """Soft wraps mid-clause are not new chat lines. Leave copyable text untouched."""
     text = raw.strip()
     if '\n' in text and not _whole_reply(text, question):
-        return re.sub(r'(?<=[，,、：:—])[^\S\n]*\n\s*', '', text)
+        text = re.sub(r'(?<=[，,、：:—])[^\S\n]*\n\s*', '', text)
+        first, sep, rest = text.partition('\n')
+        if sep and _OPEN_PHRASE.fullmatch(first.strip()):
+            return first.strip() + rest.lstrip()
     return text
 
 

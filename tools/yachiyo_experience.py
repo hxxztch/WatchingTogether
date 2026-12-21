@@ -368,6 +368,8 @@ class Window(QDialog):
         self.demo = action('离线演示逐句回复', self.demonstrate)
         self.demo.setToolTip('播放三句预写对白，试试等待和停止。不会请求模型或写入聊天历史。')
         sidebar.addWidget(self.demo)
+        self.drafts = action('我来改对白', self.edit_drafts)
+        sidebar.addWidget(self.drafts)
         self.service = box(sidebar, {key: v[0] for key, v in PROVIDERS.items()})
         self.service.setCurrentIndex(self.service.findData(transport['provider']))
         self.service.activated.connect(self.change)
@@ -500,6 +502,18 @@ class Window(QDialog):
         self.last = case, question['content'], answer['content'], self.transport['provider']
         self.rate.setEnabled(True)
 
+    def edit_drafts(self):
+        from tools.yachiyo_draft_editor import DraftEditor
+        try:
+            dialog = DraftEditor(self)
+        except (ValueError, OSError, sqlite3.Error):
+            self.status.setText('无法打开本机的对白改稿，请核对试写文件和 Windows 账户。')
+            return
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
     def demonstrate(self):
         if not self.clear():
             return
@@ -593,7 +607,7 @@ class Window(QDialog):
     def busy(self, value):
         self.waiting = value
         self.pane.transcript.set_waiting(value)
-        for button in (self.demo, self.reset, self.pane.more, self.pane.reveal, self.pane.send_button,
+        for button in (self.demo, self.drafts, self.reset, self.pane.more, self.pane.reveal, self.pane.send_button,
                        self.load_case, self.menu, self.service):
             button.setEnabled(not value)
         self.stop.setVisible(value)
@@ -659,13 +673,22 @@ class Window(QDialog):
 
 
 def main():
-    check = sys.argv[1:] == ['--check']
+    check = '--check' in sys.argv[1:]
     if check:
         os.environ['QT_QPA_PLATFORM'] = 'offscreen'
     app = QApplication([])
     app.setStyleSheet(STYLE)
     try:
         meta = verify(ROOT)
+        if '--drafts' in sys.argv[1:]:
+            from tools.yachiyo_draft_editor import DraftEditor
+            editor = DraftEditor()
+            if check:
+                print('OK', meta['slot'], 'drafts', len(editor.book.scenes), len(editor.book.original))
+                editor.reject()
+                return 0
+            editor.show()
+            return app.exec()
         deck = {case['id']: case for case in json.loads((ROOT / 'evaluations/yachiyo/cases.json').read_text('utf-8'))}
         try:
             offline, comparisons = read_study(meta)

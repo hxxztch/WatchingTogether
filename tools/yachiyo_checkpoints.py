@@ -24,8 +24,12 @@ FIXED = {
     'app/version.py', 'app/ui/shell.py', 'assets/ai/yachiyo_knowledge.json',
     'assets/ai/yachiyo_baseline.json', 'evaluations/yachiyo/cases.json',
     'tools/yachiyo_experience.py', 'tools/yachiyo_feedback.py',
+    'tools/yachiyo_drafts.py', 'tools/yachiyo_draft_editor.py', 'evaluations/yachiyo/dialogue_01.md',
 }
 LIVE_TOPICS = {
+    'X104': '分身也想放假', 'X105': '刚才为什么不说话', 'X106': '输了会不甘心吗',
+    'X107': '松饼让你想起谁', 'X108': '她会听见吗', 'X109': '说一句怯场的事',
+    'X110': '跟我说晚安', 'X111': '今天不聊了',
     'X82': '初次见面，你是谁呀', 'X83': '在逃甜筒', 'X84': '不喜欢这个简称',
     'X85': '亲昵的称呼', 'X86': '再问一次行不行', 'X87': '那我该怎么做',
     'X88': '别再问了', 'X89': '可以继续聊吗', 'X91': '算了，你忙你的',
@@ -142,7 +146,10 @@ def put(directory, files, meta):
     """Write to a brand new staging directory. Never repair or overwrite an older edition."""
     target = directory / meta['slot']
     target.mkdir()
-    files = dict(files, **{'打开八千代.cmd': LAUNCH.replace('\n', '\r\n').encode('utf-8')})
+    files = dict(files)
+    for name, command in (('打开八千代.cmd', LAUNCH), ('我来改对白.cmd', LAUNCH.replace(
+            'yachiyo_experience.py"', 'yachiyo_experience.py" --drafts'))):
+        files[name] = command.replace('\n', '\r\n').encode('utf-8')
     for name, data in files.items():
         path = target / name
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -315,6 +322,12 @@ def summary(report=None):
     except sqlite3.Error as exc:
         raise ValueError('无法打开体验评价。') from exc
     print('固定体验版主动保存的评价', len(reviews), '未读', skipped)
+    from tools.yachiyo_drafts import RewriteBook
+    try:
+        book = RewriteBook()
+        print('对白试写 01  已评', len(book.saved), '改写', len(book.revised()), '  '.join(sorted(book.revised())))
+    except (OSError, ValueError, sqlite3.Error):
+        print('对白改稿暂时无法读取，试聊评价另行统计。')
     result = review_report(report or replay(), reviews, skipped)
     for row in result['batches']:
         print(row['slot'], row['revision'], row['provider'] or '离线模拟')

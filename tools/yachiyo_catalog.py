@@ -45,9 +45,10 @@ def project_paths(root):
     sources += [(docs / name, '应用设计') for name in (
         'YACHIYO_MEMORY.md', 'AI_YACHIYO_INTEGRATION.md', 'YACHIYO_NOVEL_EXAMPLES_INTEGRATION.md',
         'YACHIYO_PROMPT_WORKFLOW.md', 'YACHIYO_PROMPT_TRIAL_001.md', 'YACHIYO_PROMPT_TRIAL_002.md',
-        'YACHIYO_PROMPT_TRIAL_003.md', 'YACHIYO_PROMPT_TRIAL_004.md', 'YACHIYO_PROMPT_TRIAL_005.md')]
+        'YACHIYO_PROMPT_TRIAL_003.md', 'YACHIYO_PROMPT_TRIAL_004.md', 'YACHIYO_PROMPT_TRIAL_005.md', 'YACHIYO_PROMPT_TRIAL_006.md')]
     # No author ratings, trial output or local score sheets.
     sources += [(root / 'evaluations' / 'yachiyo' / name, '回归题组') for name in ('cases.json', 'lessons.json')]
+    sources += [(root / 'evaluations' / 'yachiyo' / 'dialogue_01.md', '对白试写')]
     sources += [(studies / name, '人物研究') for name in (
         '00-prior.md', '01-writings.md', '02-conversations.md', '03-expression-dna.md', '04-external-views.md',
         '05-decisions.md', '06-timeline.md', '07-open-yachiyo.md', '08-kaguya-pancake-memory.md',

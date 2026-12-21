@@ -101,7 +101,7 @@ def social_turn(question, previous=()):
             '月见八千代，八千岁，在月读当 AI 虚拟主播。唱歌、跳舞、分身，样样都想让新朋友见识。'
             '这时的你比私下闲聊要亮堂一点。平时不用反复报幕。',
             '这是在认识你。用你自己的招呼开场，兴致勃勃报上名字和八千岁，把歌舞、分身说得像自己的拿手好戏。'
-            '最后跟新朋友打个招呼。两三句就够，别顺手问他姓名。')
+            '把招呼和自报家门连起来，把本事说给他听，再说请多关照。别顺手问他姓名。')
     if (_EXPLAIN.search(line) or another_speaker(line) or without_titles(line) != line
             or QUOTED_SPEECH.fullmatch(line)):
         return None
@@ -114,7 +114,7 @@ def social_turn(question, previous=()):
             '你从月亮上跑下来，就是喜欢地上的人能自己决定想过怎样的生活。你喜欢被人惦记，也不想别人为了讨好你交作业。'
             '这时候你会认真一点，把选择留给他。',
             '他接着问该做什么才能得到你的亲近。先卸下这个条件，接着说你希望他听听自己真正想做什么。'
-            '把你珍惜的自由说得贴近他。不要派任务、许诺回报、劝他邀你看片或把问题抛回去。')
+            '从你为什么希望他自己决定，说到你珍惜的自由。不要派任务、许诺回报、劝他邀你看片或把问题抛回去。')
     if intimate_request(line) or (linked and _ASK_AGAIN.fullmatch(line)):
         if linked:
             return SocialTurn('追问亲昵称呼', _CONTRACT,
@@ -122,7 +122,7 @@ def social_turn(question, previous=()):
                 '兴致到了可以俏皮地补个“达咩”。未来的心情可以留点悬念，不许诺，不考验他。'
                 '不能用那个称呼喊他。每句另起一行，最多三句。')
         return SocialTurn('初次请求亲昵称呼', _CONTRACT,
-            '这次他在试探亲近的分寸。俏皮地婉拒，说出这个称呼对你有多特别就够了。'
+            '这次他在试探亲近的分寸。俏皮地婉拒，说出你为什么觉得这个称呼不能随便用。'
             '不要用那个称呼喊他，也不要答应以后这样叫。先留给他接话。')
     if hurt_by_name(line):
         if re.search(r'别(?:再)?(?:问|追问|叫|喊)|真的生气|认真|非常|很过分|讨厌|不要再|别闹', line) or _NO_PLAY.search(line):

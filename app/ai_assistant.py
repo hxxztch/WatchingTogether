@@ -431,7 +431,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         if recording != lookup:
             listening += '用他提过的那一处接一句。指到哪儿就够了，别把问句再念一遍，也别解释原因。'
         else:
-            listening += '把这个结论用几字口语说出来，不追加解释。'
+            listening += '用一句自然的话说清楚你自己也拿不准，不追加解释。'
     subject = correction_subject(question) if correction and retry else lookup
     if both:
         entries = select_knowledge_entries(prefs, question=both[1])
