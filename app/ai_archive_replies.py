@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 from io import BytesIO
 import json
+import re
 from typing import Optional, Tuple
 
 from app.ai_author import ConversationSample, Material
@@ -29,6 +30,25 @@ _SOURCES = {
     },
 }
 
+STUDY_CATEGORY = '提示词试读'
+
+
+def _layout(item):
+    # Only the reduced pair files in a dedicated category are readable. Never
+    # index the experiment log with full requests, scores or a judge's notes.
+    if item.category == STUDY_CATEGORY and re.fullmatch(r'[A-Za-z0-9_-]{1,32}\.json', item.name):
+        return 'study'
+    return _SOURCES.get(item.category, {}).get(item.name)
+
+
+@dataclass(frozen=True)
+class StudySide:
+    case: str
+    repeat: int
+    series: str
+    side: str
+    assembled: str
+
 
 # Identify short reading suggestions by their source, never the answer, a
 # matching keyword or a previous score. Do not ship any of the original lines.
@@ -48,6 +68,7 @@ class ArchivedReply:
     # None means no transcript in this source. An empty tuple is an explicit first turn.
     context: Optional[Tuple[Tuple[str, str], ...]] = None
     starter: str = ''
+    study: Optional[StudySide] = None
 
     @property
     def reference(self):
@@ -92,7 +113,7 @@ def _text(value, limit):
 
 
 def _source_rows(library, db, item):
-    layout = _SOURCES.get(item.category, {}).get(item.name)
+    layout = _layout(item)
     if not layout or not 0 < item.size <= 128 * 1024:
         raise ValueError()
     with BytesIO() as output:
@@ -112,13 +133,22 @@ def _read_row(item, layout, position, row):
         raise ValueError()
     context = None
     turn = 0
-    if layout == 'history':
+    if layout == 'study':
+        if (set(row) != {'case', 'repeat', 'history', 'A', 'B', 'inputs'}
+                or not isinstance(row['case'], str) or not re.fullmatch('[A-Z]{1,6}[0-9]{1,5}', row['case'])
+                or type(row['repeat']) is not int or not 1 <= row['repeat'] <= 200
+                or not isinstance(row['inputs'], dict) or set(row['inputs']) != {'A', 'B'}
+                or any(not isinstance(s, str) or not re.fullmatch('[a-f0-9]{64}', s) for s in row['inputs'].values())):
+            raise ValueError()
+    if layout in ('history', 'study'):
         history = row.get('history')
         if not isinstance(history, list) or len(history) > 19 or len(history) % 2 != 1:
             raise ValueError()
         text = []
         for i, line in enumerate(history):
             if not isinstance(line, dict) or line.get('role') != ('assistant' if i % 2 else 'user'):
+                raise ValueError()
+            if layout == 'study' and set(line) != {'role', 'content'}:
                 raise ValueError()
             text.append(_text(line.get('content'), 1200 if i % 2 else 600))
         question = text.pop()
@@ -139,18 +169,47 @@ def _read_row(item, layout, position, row):
     if stage in ('before', 'after', 'boundary'):
         origin += ' · ' + {'before': '调整前', 'after': '调整后', 'boundary': '边界检查'}[stage]
     replies = []
-    for field in (('A', 'B') if layout == 'pair' else ('answer',)):
-        suffix = field if layout == 'pair' else 'R'
+    for field in (('A', 'B') if layout in ('pair', 'study') else ('answer',)):
+        suffix = field if layout in ('pair', 'study') else 'R'
         answer = _text(row.get(field), 1200)
         sample = ConversationSample(question, answer, turn=turn,
                                     archive_ref=f'{item.uid}:{position}{suffix}')
         sample.validate()
         label = origin + (' · 原题 ' + field if layout == 'pair' else '')
-        replies.append(ArchivedReply(sample, label + '\n' + item.name, context, starter))
+        study = None
+        if layout == 'study':
+            study = StudySide(row['case'], row['repeat'], item.name[:-5], field, row['inputs'][field])
+            version = '相同输入' if row['inputs']['A'] == row['inputs']['B'] else ('原版' if field == 'A' else '候选')
+            label = f'内部模拟 · {study.case} · 第 {study.repeat} 次 · {version}'
+        detail = study.series if study else item.name
+        replies.append(ArchivedReply(sample, label + '\n' + detail, context, starter, study))
     return replies
 
 
-def read_archive(library):
+def study_content(series, rows):
+    """Check the whole blind reading with the same parser used for later reviews."""
+    if not isinstance(series, str) or not re.fullmatch('[A-Za-z0-9_-]{1,32}', series):
+        raise ValueError('请使用简短的匿名批次编号。')
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 200:
+        raise ValueError('每份试读需要 1 到 200 对回答。')
+    data = json.dumps(rows, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+    if len(data) > 128 * 1024:
+        raise ValueError('试读文件太大，请分题组准备。')
+    item = Material(series + '.json', STUDY_CATEGORY, len(data), '')
+    seen = set()
+    for index, row in enumerate(rows, 1):
+        try:
+            entry, _ = _read_row(item, 'study', index, row)
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f'请核对第 {index} 对回答的格式、长度和隐私内容。') from exc
+        key = entry.study.case, entry.study.repeat
+        if key in seen:
+            raise ValueError('同一题的采样序号不能重复。')
+        seen.add(key)
+    return data
+
+
+def read_archive(library, *, studies=False):
     """Read each newest source once. A corrupt item never falls back to an older edition."""
     seen, replies = set(), []
     skipped = unreadable = 0
@@ -161,7 +220,8 @@ def read_archive(library):
         for row in db.execute('SELECT id, meta FROM materials ORDER BY rowid DESC'):
             item = library._load(row, Material)
             source = item.category, item.name
-            if source in seen or item.name not in _SOURCES.get(item.category, {}):
+            layout = _layout(item)
+            if source in seen or not layout or (layout == 'study') != studies:
                 continue
             seen.add(source)
             try:
@@ -216,9 +276,13 @@ def check_pair(library, pair):
     with library.connect() as db:
         if db is not None:
             db.execute('BEGIN')
+        confirmed = []
         for sample in pair:
             sample.validate()
-            original_reply(library, db, sample)
+            confirmed.append(original_reply(library, db, sample))
+        if (any(entry.study for entry in confirmed)
+                and confirmed[0].reference[:-1] != confirmed[1].reference[:-1]):
+            raise StoreError('提示词试读只能比较同一批次、同一情境、同一次采样的两句回答。')
 
 
 def revisit(library, sample):

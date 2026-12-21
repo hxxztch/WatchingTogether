@@ -29,7 +29,7 @@ from app.ai_conversation import recall_exchange, rejected_reply, revisit_search
 from app.ai_providers import PROVIDERS, profile, profile_changes, service_for, valid_endpoint
 from app.ai_http import open_api_request as _open_chat
 from app.ai_search import search, search_query
-from app.ai_persona import (INFERENCE_CORRECTION, LISTENER_CORRECTION, LISTENER_PRAISE, split_voice_feedback,
+from app.ai_persona import (CHOICE_KEPT, INFERENCE_CORRECTION, LISTENER_CORRECTION, LISTENER_PRAISE, split_voice_feedback,
                             correction_at, everyday_outlook,
                             experience_correction, implied_critique, listener_guidance,
                             persona_prompt, recording_subject, reply_correction, rephrase_only, restatement_request,
@@ -397,7 +397,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     if event_reply:
         listening = event_reply
         growth.skip_nomination()
-    elif correction in (INFERENCE_CORRECTION, LISTENER_CORRECTION, LISTENER_PRAISE):
+    elif correction in (CHOICE_KEPT, INFERENCE_CORRECTION, LISTENER_CORRECTION, LISTENER_PRAISE):
         listening = correction
         growth.skip_nomination()
     if after_search and not (direct_quote or sourced or listening):

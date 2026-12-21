@@ -6,7 +6,7 @@ from app.ai_experiences import event_denial
 from app.ai_knowledge import wants_sources
 from app.ai_memory_requests import memory_request, temporary_scope
 from app.ai_personal_context import personal_issue
-from app.ai_persona import correction_at
+from app.ai_persona import CHOICE_KEPT, correction_at
 from app.ai_search import search_query, sensitive_text
 from app.ai_story import story_moments
 from app.ai_turn import RECENT_MESSAGES, active_request, another_speaker, describes_someone_remembering, titles
@@ -90,7 +90,11 @@ def rejected_reply(history, index):
     if not 0 < len(text) <= 240 or active_request(text) != text:
         return False
     denial = event_denial(text)
-    rejected = denial.rejects_reply(before['content'], answer['content']) if denial else bool(correction_at(history, index + 1))
+    if denial:
+        rejected = denial.rejects_reply(before['content'], answer['content'])
+    else:
+        # Rejecting a follow-up question doesn't invalidate a choice she made.
+        rejected = correction_at(history, index + 1) not in ('', CHOICE_KEPT)
     return rejected and not wants_sources(text) and not original_dialogue_requested(text) and search_query(text) is None
 
 

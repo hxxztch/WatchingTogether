@@ -269,6 +269,10 @@ def opening_key(answer):
     text = without_titles(text)
     if re.match(r'(?:…|这首歌|那首歌)(?:是|就是|算是)(?:我的?|八千代的?)?(?:第一首歌|出道曲)', text):
         return '介绍出道曲'
+    # A short stock apology can recur with a different filler each time.
+    repair = re.match(r'^(?:是我|我)?给?([问说听记接弄][反岔错])(?:了|啦)?(?:[，,。！？!?… ]|$)', text)
+    if repair:
+        return '纠正' + repair[1]
     first = re.split(r'[，,。！？!?…\n]', text.lstrip('…'), maxsplit=1)[0]
     letters = ''.join(c for c in first if c.isalnum()).casefold()
     # A work title, a filler sound or two ordinary replies of "嗯" are not a pattern.
@@ -285,10 +289,21 @@ def repeated_opening(replies):
     return False
 
 
+_TRANSLATE_QUOTE = re.compile(
+    r'(?:请|能不能|麻烦|可以|帮我|你|给我|把|将|这句(?:话)?|一下| ){0,7}'
+    r'(?:翻译(?:一下)?[：: ]*…|…(?:这句(?:话)?)?[，, ]*(?:(?:怎么)?(?:翻译?|译)[成为]\w{1,8}|'
+    r'怎么翻译|翻译一下|用\w{1,6}怎么说))[啊呀吗呢吧。！？!? ]*')
+
+
+def quoted_translation(text):
+    """A quoted task is input to translate, even if it sounds like direct feedback."""
+    return bool(QUOTED_SPEECH.search(text) and _TRANSLATE_QUOTE.fullmatch(QUOTED_SPEECH.sub('…', text.strip())))
+
+
 def requests_verbatim(text):
     """Declining an echo of one's question leaves normal speaking and delivery rules in force."""
     request = _REPEAT_OBJECTION.sub('', without_titles(text))
-    return any(w in request for w in VERBATIM)
+    return any(w in request for w in VERBATIM) or quoted_translation(text)
 
 
 def length_request(text):

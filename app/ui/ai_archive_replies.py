@@ -145,19 +145,26 @@ class AnswerPanel(QFrame):
 
 
 class ArchiveRepliesDialog(QDialog):
-    def __init__(self, parent, library):
+    def __init__(self, parent, library, *, studies=False):
         super().__init__(parent)
         self.library = library
         self.selected_review = ''
         self.current_question = ''
         self.positions = [0, 1]
-        self.setWindowTitle('八千代 · 旧回答试读')
+        self.studies = studies
+        title = '提示词试读' if studies else '旧回答试读'
+        self.setWindowTitle('八千代 · ' + title)
         self.resize(990, 618)
-        self.reading = read_archive(library)
+        self.reading = read_archive(library, studies=studies)
         self.starters = self.reading.starters()
         self.groups = {}
         for entry in self.reading.replies:
-            self.groups.setdefault(entry.sample.question, []).append(entry)
+            # A correction can be word-for-word identical for two different
+            # conversations. The reading unit is a single original pair.
+            key = entry.reference[:-1] if studies else entry.sample.question
+            self.groups.setdefault(key, []).append(entry)
+            if studies and entry.study.repeat == 1:
+                self.starters[key] = entry.study.case + ' · ' + entry.sample.question
         random = SystemRandom()
         for choices in self.groups.values():
             random.shuffle(choices)
@@ -169,17 +176,20 @@ class ArchiveRepliesDialog(QDialog):
         layout.setContentsMargins(19, 16, 19, 15)
         layout.setSpacing(10)
         header = QHBoxLayout()
-        header.addWidget(_label('旧回答试读', 'font-size: 18px; font-weight: 600;'), 1)
+        header.addWidget(_label(title, 'font-size: 18px; font-weight: 600;'), 1)
         self.reveal = QCheckBox('显示出处和评价')
         self.reveal.toggled.connect(self.render)
         header.addWidget(self.reveal)
         layout.addLayout(header)
-        layout.addWidget(_label('只读本机资料，不请求模型。每次打开打乱同题回答的顺序。'
-                                 '各条的前文和设定可能不同，请按说法逐条评价。'))
+        description = ('两边是同一情境的模拟回答，左右顺序随机。请按自己的感受分别评价。'
+                       '只读本机资料，不请求模型，不改变日常聊天。' if studies else
+                       '只读本机资料，不请求模型。每次打开打乱同题回答的顺序。'
+                       '各条的前文和设定可能不同，请按说法逐条评价。')
+        layout.addWidget(_label(description))
         filters = QHBoxLayout()
         self.query = QLineEdit()
         self.query.setAccessibleName('在原问题中搜索')
-        self.query.setPlaceholderText('搜索原问题，例如 Remember')
+        self.query.setPlaceholderText('搜索题号、前文或原问题' if studies else '搜索原问题，例如 Remember')
         self.query.setClearButtonEnabled(True)
         self.scope = QComboBox()
         self.scope.setAccessibleName('按选题、同题回答数量和评价进度筛选')
@@ -188,7 +198,9 @@ class ArchiveRepliesDialog(QDialog):
             self.scope.addItem(name, key)
         if self.starters:
             self.scope.insertItem(1, f'先读这 {len(self.starters)} 题', 'starter')
-            self.scope.setToolTip('先读几题按话题选取，和旧回答的评价无关。')
+            self.scope.setToolTip('每道题先读第一次采样。' if studies else '先读几题按话题选取，和旧回答的评价无关。')
+            if studies:
+                self.scope.setCurrentIndex(1)
         self.feature = QComboBox()
         self.feature.setAccessibleName('按旧回答特点找问题')
         self.feature.addItem('不限回复特点', '')
@@ -214,7 +226,7 @@ class ArchiveRepliesDialog(QDialog):
         self.question = _text('试读原问题')
         self.question.setStyleSheet('QPlainTextEdit { background: #f9f2e9; color: #5b3825; border: none;'
                                     'padding: 8px; font-size: 15px; border-radius: 7px; }')
-        self.question.setMaximumHeight(91)
+        self.question.setMaximumHeight(125 if studies else 91)
         detail.addWidget(self.question)
         both = QHBoxLayout()
         self.panels = tuple(AnswerPanel(self, i) for i in range(2))
@@ -251,7 +263,9 @@ class ArchiveRepliesDialog(QDialog):
         self.refresh()
 
     def saved_reviews(self):
-        return {sample.archive_ref: sample for sample in self.library.samples() if sample.archive_ref}
+        refs = {e.reference for e in self.reading.replies} if self.studies else None
+        return {sample.archive_ref: sample for sample in self.library.samples() if sample.archive_ref
+                and (refs is None or sample.archive_ref in refs)}
 
     def refresh(self, *_):
         query = self.query.text().strip().casefold()
@@ -269,7 +283,15 @@ class ArchiveRepliesDialog(QDialog):
         rated = matched = total = 0
         for question in (self.starters if scope == 'starter' else self.groups):
             choices = self.groups[question]
-            if query not in question.casefold() or (scope == 'multiple' and len(choices) < 2):
+            entry = choices[0]
+            label = searchable = question
+            if self.studies:
+                # Two requests can end in the same "I was asking you".
+                topic = entry.context[-1][0] if entry.context else entry.sample.question
+                label = f'{entry.study.case} · {topic}'
+                searchable = ' '.join([entry.study.case, entry.sample.question,
+                                        *(s for pair in entry.context for s in pair)])
+            if query not in searchable.casefold() or (scope == 'multiple' and len(choices) < 2):
                 continue
             indices = [i for i, entry in enumerate(choices)
                        if (scope != 'rated' or entry.reference in self.reviews)
@@ -284,10 +306,12 @@ class ArchiveRepliesDialog(QDialog):
             rated += done
             matched += len(indices)
             total += len(choices)
-            title = (self.starters[question] if scope == 'starter' else
-                     self.questions.fontMetrics().elidedText(' '.join(question.split()), Qt.ElideRight, 204))
+            title = (self.starters[question] if scope == 'starter' and not self.studies else
+                     self.questions.fontMetrics().elidedText(' '.join(label.split()), Qt.ElideRight, 204))
             info = (f'{len(choices)} 条说法' if len(indices) == len(choices)
                     else f'匹配 {len(indices)} / {len(choices)} 条')
+            if self.studies:
+                info = f'第 {entry.study.repeat} 次 · {len(choices)} 条'
             self.questions.addItem(f'{title}\n{info}　已评 {done}')
         index = self.visible.index(previous) if previous in self.visible else (0 if self.visible else -1)
         self.questions.setCurrentRow(index)
@@ -302,6 +326,8 @@ class ArchiveRepliesDialog(QDialog):
                 self.notice.setText('本机没有可核对的小说对白索引。')
             elif self.groups:
                 self.notice.setText('没有符合这些条件的题目。可以换个关键词或取消筛选。')
+            elif self.studies:
+                self.notice.setText('本机暂无可核对的提示词对照。')
             else:
                 self.notice.setText('本机没有可试读的旧回答。可先在作者资料库归档已有的研究资料。')
         if self.reading.skipped or self.reading.unreadable:
@@ -321,16 +347,26 @@ class ArchiveRepliesDialog(QDialog):
         self.render()
 
     def render(self, *_):
-        if self.question.toPlainText() != self.current_question:
-            self.question.setPlainText(self.current_question)
         choices = self.groups.get(self.current_question, ())
+        prompt = self.current_question
+        if self.studies and choices:
+            first = choices[0]
+            prior = ''.join(f'你　{q}\n八千代　{a}\n' for q, a in first.context)
+            prompt = prior + '你　' + first.sample.question
+        if self.question.toPlainText() != prompt:
+            self.question.setPlainText(prompt)
+            if self.studies:
+                self.question.verticalScrollBar().setValue(self.question.verticalScrollBar().maximum())
         for panel, n in zip(self.panels, self.positions):
             panel.display(choices, n)
         self.contrast.setEnabled(len({p.entry.sample.answer for p in self.panels if p.entry}) == 2)
         if not choices:
             return
         selected = [p.entry.context for p in self.panels if p.entry]
-        if len(selected) == 1:
+        if self.studies:
+            study = choices[0].study
+            note = f'题号 {study.case} · 第 {study.repeat} 次模拟。评价会单独留在历史试读中。'
+        elif len(selected) == 1:
             note = '这题只有一种说法。'
         elif None in selected:
             note = '前文不齐，无法判断两次对话是否从相同的情境开始。'
@@ -349,7 +385,7 @@ class ArchiveRepliesDialog(QDialog):
         try:
             check_pair(self.library, pair)
             self.render()
-            panel = VoiceContrastDialog(self, self.current_question, (('说法 A', pair[0].answer, False),),
+            panel = VoiceContrastDialog(self, pair[0].question, (('说法 A', pair[0].answer, False),),
                                         ('说法 B', pair[1].answer, False), note=self.notice.text())
             try:
                 if panel.exec() != QDialog.Accepted or not panel.selected_key:

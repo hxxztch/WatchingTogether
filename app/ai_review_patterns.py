@@ -9,7 +9,7 @@ from app.ai_reply import (AUTO_DELIVERY_LIMIT, CHAT_LENGTH, _sentences, _whole_r
                           gesture_note, multipart_question, question_groups)
 from app.ai_turn import (QUOTED_SPEECH, active_request, assigned_pair, length_request, opening_key,
                          requests_verbatim, without_titles)
-from app.ai_voice import story_handoff
+from app.ai_voice import floor_reply
 
 
 FEATURES = {
@@ -107,7 +107,7 @@ def reply_clues(question, answer, *, retry=False):
         clues.append('several')
     if not whole and question_groups(answer, question):
         clues.append('question_run')
-    if story_handoff(question, answer):
+    if floor_reply(question, answer) in ('pick', 'question', 'story'):
         clues.append('handoff')
     if asks_for_approval(question, answer, retry=retry):
         clues.append('approval')

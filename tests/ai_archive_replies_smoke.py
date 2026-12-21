@@ -15,6 +15,7 @@ from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QApplication, QDialog, QLabel, QMessageBox
 
 from app import config
+from app.ai_archive_replies import STUDY_CATEGORY, study_content
 from app.ai_author import AuthorLibrary, ConversationSample, archive
 from app.ai_edition import Preview
 from app.ai_memory_store import MemoryStore
@@ -324,6 +325,48 @@ def main():
             tune.reject()
         assert not lib.samples()
         assert len(lib.materials()) == 2 and not lib.notes()
+        assert founder.read_studies.isHidden()
+        rows = [dict(case=code, repeat=n, history=[dict(history[0], content=topic), *history[1:]],
+                     inputs={'A': 'a' * 64, 'B': 'b' * 64}, A=reply, B=other)
+                for n in (1, 2) for code, topic in (('Y07', context), ('X28', '我想知道松饼的事。'))]
+        archive(lib, io.BytesIO(study_content('P1-demo', rows)), 'P1-demo.json', STUDY_CATEGORY)
+        second = AuthorDialog()
+        second.show()
+        app.processEvents()
+
+        def read_pairs(reader):
+            assert reader.studies and reader.scope.currentData() == 'starter'
+            assert len(reader.visible) == 2 and len(reader.groups) == 4
+            assert '松饼' in reader.questions.item(1).text()
+            assert context in reader.question.toPlainText() and question in reader.question.toPlainText()
+            assert all(p.source.isHidden() and not p.source.text() for p in reader.panels)
+            for choices in reader.groups.values():
+                assert len(choices) == 2 and choices[0].context == choices[1].context
+                assert choices[0].reference[:-1] == choices[1].reference[:-1]
+            reader.scope.setCurrentIndex(reader.scope.findData('all'))
+            assert len(reader.visible) == 4
+            reader.query.setText('松饼')
+            assert len(reader.visible) == 2
+            assert '松饼' in reader.question.toPlainText() and context not in reader.question.toPlainText()
+            left = next(p for p in reader.panels if p.entry.sample.answer == reply)
+            expected = left.entry.reference
+            modal(left.rate, SampleDialog, save)
+            rated = lib.samples()
+            assert len(rated) == 1 and rated[0].archive_ref == expected and rated[0].kind == 'miss'
+            assert not reader.reveal.isChecked()
+            reader.reveal.click()
+            assert all('内部模拟' in p.source.text() for p in reader.panels)
+            assert {t for t in ('原版', '候选') if any(t in p.source.text() for p in reader.panels)} == {'原版', '候选'}
+            reader.reveal.click()
+            assert all(p.source.isHidden() and not p.source.text() for p in reader.panels)
+            reader.scope.setCurrentIndex(reader.scope.findData('rated'))
+            assert len(reader.visible) == 1
+            assert reader.panels[0].entry.reference == expected
+            lib.delete_sample(rated[0])
+
+        modal(second.read_studies, ArchiveRepliesDialog, read_pairs)
+        second.reject()
+        assert not lib.samples() and not lib.notes()
         assert not MemoryStore().records() and Preview.current() == original
         http.assert_not_called()
         search.assert_not_called()

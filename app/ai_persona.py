@@ -10,9 +10,10 @@ from app.ai_taste import REMEMBER_NAMES
 from app.ai_turn import (QUOTED_SPEECH, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
                          denied_inference, describes_someone_remembering,
                          expand_previous, invites_guess, length_complaint, length_request, mistaken_listener,
-                         reference_scope, singing_now, titles, topic_transition, without_declined_detail, without_titles)
-from app.ai_voice import (direct_retry, feedback, invites_question, ordinary_voice_request, requests_question_list,
-                          requests_question_set, story_handoff)
+                         quoted_translation, reference_scope, singing_now, titles, topic_transition, without_declined_detail,
+                         without_titles)
+from app.ai_voice import (direct_retry, feedback, floor_reply, invites_question, ordinary_voice_request,
+                          requests_question_list, requests_question_set)
 
 CHARACTER_NAME = '八千代'
 
@@ -407,6 +408,8 @@ def taste_answer_guidance(taste):
 def listener_guidance(question, recent=()):
     """Short exchanges led by the other person. No persistent mode or scripted reply."""
     q = question.strip()
+    if quoted_translation(q):
+        return '他要翻译引号里的话。照目标语言保留原意和口气。没说要译成哪种语言就简短问清。'
     # A whole-turn invitation like “要不要问我” contains the substring “不要问”.
     if invites_question(q):
         if requests_question_set(q):
@@ -486,7 +489,8 @@ _AS_LISTENER = re.compile(
     r'(?:我(?:又|可|才|明明)?不是彩[叶葉][啊呀啦嘛哦]?[，,。！! ]*)?'
     r'(?:我)?(?:只是|就是|只不过是|不过是)(?:个|一个|个普通的?|一个普通的?)?'
     r'(?:喜欢(?:听)?(?:你唱(?:的歌|歌)?|你的歌|这首歌|那首歌|…)(?:的)?(?:普通的?)?)?'
-    r'(?:听众|歌迷|粉丝)?[啦了啊呀嘛哦。！!~～ ]*')
+    r'(?:听众|歌迷|粉丝)?[啦了啊呀嘛哦]*'
+    r'(?:[，,。！! ]+我(?:又|可|才|明明)?不是彩[叶葉])?[啦了啊呀嘛哦。！!~～ ]*')
 _REJECT_WORDING = re.compile(r'(?:别|不要|不用)(?:老|总|再|老是|总是|一直)?(?:说|用|回|写)…(?:这种|那种|这样|了|$)')
 _TONE_ONLY = re.compile(r'^(?:好重的|一股|有点|太|还是|又是)?(?:ai\s*味儿?|客服腔|像客服)'
                         r'(?:太重|很重|好重|有点重|好浓|太浓)?[了啊呀吧！!。. ]*$')
@@ -494,6 +498,14 @@ _YOUR_STORY = re.compile(
     r'(?:你自己|你讲自己|你以前|你经历过|你唱).{0,14}?(?:怎么|为什么|干嘛|为啥)(?:还|又)?要?'
     r'(?:让|叫|问)?我(?:来|给你|告诉你|讲|说|回答)|'
     r'(?:明明|本来)?是我(?:在)?问你|我问的(?:明明)?是你(?:自己|啊|呀|的感受|的想法|[。？！?]|$)')
+_PERSONAL_RETRY = re.compile(
+    r'(?:八千代[，, ]*)?(?:我(?:是|刚才是)问你(?:自己)?|我(?:本来|本来是|是|就)?想听听?你的(?:看法|意见|想法)|'
+    r'我来听你(?:讲|说)的|我想听你(?:讲|说)[，, ]*(?:不是|没)(?:要|让)你问我|'
+    r'(?:(?:我(?:是|明明|刚才)?让你[选挑]|问你呢)[，, ]*)?(?:你)?(?:为什么|怎么|干嘛)(?:又|还|反倒|反过来)?'
+    r'(?:(?:要|让|叫|是)我(?:来)?[选挑]|(?:把问题)?(?:推|踢|抛)回给我))'
+    r'[啊呀呢嘛啦哦了吧。！？!?~～ ]*')
+CHOICE_KEPT = ('你已经选过了。他不想答后面那个问题，沿用刚才的选择，顺口接一句就好。'
+               '别重选，也别再追问。')
 _YOUR_FLOOR = re.compile(
     r'(?:^|[，,。！？!?；;])\s*(?:可是|明明|那|八千代)?(?:'
     r'我(?:是|才是|本来是)来听你(?:自己)?(?:说|讲|聊)的|'
@@ -584,12 +596,17 @@ def reply_correction(question, *, previous=()):
     if mistaken_listener(text):
         if (_AS_LISTENER.fullmatch(text.strip()) and any(w in text for w in ('听众', '歌迷', '粉丝', '喜欢'))):
             return LISTENER_PRAISE if '喜欢' in text else LISTENER_CORRECTION
-        return _take_floor(previous, '别把他当成彩叶，')
+        return _take_floor(_previous_floor(previous), '别把他当成彩叶，')
     if direct_retry(question):
         return '他已经想听了。从刚问到的地方接着讲，省掉客套和铺垫，别让他替你讲。'
-    if _YOUR_STORY.search(text) or _YOUR_FLOOR.search(text) or asked_back(text) or any(w in text for w in (
-            '为什么是听我说', '为什么要我讲', '怎么又问我', '我让你讲', '不是让你问我')):
-        return _take_floor(previous, '讲你自己的经历或感受，')
+    explicit = (_YOUR_STORY.search(text) or _YOUR_FLOOR.search(text) or asked_back(text) or any(w in text for w in (
+        '为什么是听我说', '为什么要我讲', '怎么又问我', '我让你讲', '不是让你问我')))
+    if explicit or (previous and _PERSONAL_RETRY.fullmatch(question.strip())):
+        reply = _previous_floor(previous)
+        if reply == 'chosen':
+            return CHOICE_KEPT
+        if explicit or reply:
+            return _take_floor(reply, '讲你自己的经历或感受，')
     if text != plain:
         return '他想听你自己怎么说。回到他问的事，照自己的感受讲，不报署名、不引原句。'
     if length_complaint(text):
@@ -619,7 +636,8 @@ _REPHRASE = re.compile(
 
 def rephrase_only(text):
     """Only a correction with no new subject may reuse the previous private lookup."""
-    if implied_critique(text) or direct_retry(text) or _YOUR_FLOOR.fullmatch(text.strip(' 。！？?!')):
+    if (implied_critique(text) or direct_retry(text) or _YOUR_FLOOR.fullmatch(text.strip(' 。！？?!'))
+            or _PERSONAL_RETRY.fullmatch(text.strip())):
         return True
     if not text or len(text) > 240 or any(c in text for c in '《“「"‘'):
         return False
@@ -697,10 +715,18 @@ def song_impression(question, subjects, recent=()):
             '不喜欢的地方也听得进去。不讲来历，不猜他为什么喜欢或不喜欢，也不用反问。')
 
 
-def _take_floor(previous, direction):
+def _previous_floor(previous):
+    return floor_reply(*previous) if previous and len(previous) == 2 else ''
+
+
+def _take_floor(reply, direction):
     cue = '他是来听你说的。' + direction + '别把话题递还给他。'
-    if previous and len(previous) == 2 and story_handoff(*previous):
-        cue += '刚才是你把话推给他了。先随口承认自己接反了，接着亲口讲他原来想听的那一点。'
+    if reply == 'pick':
+        cue += '刚才你让他拿主意，他点名要你选。顺口应下这句催促，告诉他你想选哪一个就好。'
+    elif reply == 'question':
+        cue += '刚才你只顾着问他，自己的答案还没给。先短短应他一声，接着就说你心里头一个冒出来的念头。'
+    elif reply == 'story':
+        cue += '他等你开口，你刚才却说要听他的。先顺口接住这句提醒，让他知道这回由你讲，接着就讲他想听的那一点。'
     return cue
 
 
@@ -754,6 +780,8 @@ def _after_question(question, replies):
         return '你问重了。要是他回答过，就接他原来说的那一点。找不到就认个错，别编答案或再问一遍。'
     if _ASK_FIRST.fullmatch(text):
         return '他让你先答。接着你刚才问的那件事，说你自己的想法，别替他作答或把问题又抛回去。'
+    if _PERSONAL_RETRY.fullmatch(question.strip()):
+        return '他仍在等你的意见。按已有的信息说自己的建议，别替他补一个口味。'
     if _MY_QUESTION.fullmatch(text):
         return '轮到他来问了。让他开口就好，别抢着出题，也别猜他要问什么。'
     return ''

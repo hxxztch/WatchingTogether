@@ -227,7 +227,12 @@ def main(argv=None):
         if args.author:
             if not author_workspace():
                 raise ValueError('需要已登记的作者工作区。')
-            signals = author_signals(AuthorLibrary().samples())
+            from app.ai_archive_replies import read_archive
+            from tools.yachiyo_prompt_pairs import study_progress
+            library = AuthorLibrary()
+            samples = library.samples()
+            signals = author_signals(samples)
+            studies = study_progress(report, read_archive(library, studies=True), samples)
     except (ValueError, StoreError, OSError) as exc:
         parser.error(str(exc))
     if args.json or args.sheet:
@@ -258,6 +263,14 @@ def main(argv=None):
                 print(FEATURES[k], v)
             for key, count in signals['related'].items():
                 print('可用 --lesson', key, '核对相似场景，涉及 %d 条评价。' % count)
+            if studies['counts']:
+                print('另列本机模拟回答的作者试读。相同输入指与本次组装一致，结果不计入实际聊天评分。')
+                for label, count in studies['counts'].items():
+                    print(label, count)
+                for code, counts in studies['comparisons'].items():
+                    print(code, '，'.join(f'{label} {count} 对' for label, count in counts.items()))
+                for key, codes in studies['revisit'].items():
+                    print('试读偏离，复查 --lesson', key, '、'.join(codes))
     return int(report['passed'] != len(report['cases']))
 
 

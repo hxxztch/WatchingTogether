@@ -146,6 +146,7 @@ class ConversationBoundaryTests(unittest.TestCase):
         song = pair('讲讲《Remember》吧。', '分别之后，我又听到了她的歌。')
         packet, _ = send(song, '我又不是彩叶。')
         self.assertNotIn('承认自己接反了', packet[-1]['content'])
+        self.assertNotIn('你刚才却说要听他的', packet[-1]['content'])
 
 
 if __name__ == '__main__':

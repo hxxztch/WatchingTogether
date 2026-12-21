@@ -5,10 +5,10 @@ from app.ai_experiences import clauses, disowned
 from app.ai_habit_context import SCOPES, UNASSIGNED, scoped_clauses, voice_scopes
 from app.ai_knowledge import invited_history, wants_sources
 from app.ai_taste import separate_requests, work_invitation
-from app.ai_turn import (CREDIT_TERM, LIST_CREDITS, PAIRS, QUOTED_SPEECH, active_request, asked_back, before_example,
-                         delivery_complaint, indirect_or_temporary, invites_guess,
+from app.ai_turn import (CREDIT_TERM, LIST_CREDITS, PAIRS, QUOTED_SPEECH, active_request, another_speaker, asked_back,
+                         assigned_pair, before_example, delivery_complaint, indirect_or_temporary, invites_guess,
                          length_complaint, length_request, masked_wording, mistaken_listener, requests_verbatim,
-                         timed_sections, without_approved_delivery, without_titles)
+                         timed_sections, titles, without_approved_delivery, without_titles)
 
 HABIT_NAMES = {
     'no_questions': '少用反问和连续追问',
@@ -276,6 +276,11 @@ def review_style_only(text):
     """
     masked = masked_wording(text)
     if _PAIR_CRITIQUE.fullmatch(masked):
+        return True
+    # These short corrections belong to a retry in the author review. They
+    # grant no permission to fetch private information for a new subject.
+    if re.fullmatch(r'(?:我问的是你(?:自己)?[，,。 ]+你?(?:怎么|干嘛|为什么)又问我|'
+                    r'别背(?:台词|原文)[，,。 ]+重(?:新)?[讲说](?:一次|一遍))[了啊呀。！？!? ]*', masked):
         return True
     if ('…' in masked.replace('你…我…', '').replace('我…你…', '')
             or any(w in masked for w in ('以后', '今后', '平时', '从现在起', '下次', '往后'))):
@@ -721,6 +726,42 @@ def _taking_turns(question):
         if _TAKING_TURNS.search(part) or ('问' in part and invites_question(part)):
             return True
     return False
+
+
+_HER_PICK = re.compile(r'你(?:自己|来|更|最|比较|会|想){0,3}(?:选|挑|决定|想看|喜欢哪)(?!的|过|了)|'
+                       r'你(?:自己)?(?:更|比较)喜欢.{1,32}还是')
+_HER_VIEW = re.compile(r'你(?:自己)?(?:觉得|怎么看|怎么想|喜欢什么|最喜欢|的看法|的想法)')
+_OFFER_BACK = re.compile(
+    r'(?:那|要不|还是|不如|先听听|我想听听)?你(?:自己|更|比较|来|先|想){0,3}'
+    r'(?:(?:选|挑|决定|定|说说|讲讲|呢)(?:一个|一部|一首|吧|呀|嘛|啊)?(?:[，, ]*我(?:来)?放)?|'
+    r'(?:呢|选|挑|想看|想听|喜欢|觉得|怎么看|怎么想|看哪|听哪|说说|讲讲)'
+    r'[^。！？!?…\n]{0,28}(?:[？?]|哪[个部首种]|什么|怎么样))'
+    r'[。！？!?…~～ ]*')
+_MY_PICK = re.compile(r'^(?:那|就|我|还是|我想|我更想|我喜欢|我更喜欢|我要){0,3}(?:看|听|选|挑|投)?…(?:[呀啊吧啦了！!，,。 ]|$)')
+
+
+def floor_reply(question, answer):
+    """Distinguish a bare counterquestion from a choice followed by one.
+
+    Only the adjacent exchange can supply this evidence. A recommendation for
+    the listener may legitimately need clarification about their taste.
+    """
+    if not question or not answer or max(len(question), len(answer)) > 240:
+        return ''
+    plain = QUOTED_SPEECH.sub(' ', without_titles(active_request(question)))
+    pick = _HER_PICK.search(plain)
+    if (another_speaker(question) or requests_verbatim(plain) or assigned_pair(plain)
+            or re.search(r'帮我|替我|给我推荐|适合我|我适合|猜我|按我的|翻译|假如|如果你|不(?:用|要)你|别让|没让', plain)):
+        return ''
+    # A response in quoted speech or a work title cannot itself be a handoff.
+    reply = QUOTED_SPEECH.sub('…', without_titles(answer)).strip()
+    if pick and titles(question) & titles(answer) and _MY_PICK.match(reply):
+        tail = re.split('[，,。！!\n]', reply)[-1].strip()
+        return 'chosen' if _OFFER_BACK.fullmatch(tail) else ''
+    story = story_handoff(question, answer)
+    if _OFFER_BACK.fullmatch(reply) and (story or (pick or _HER_VIEW.search(plain)) and not _taking_turns(question)):
+        return 'pick' if pick else 'question'
+    return 'story' if story else ''
 
 
 def story_handoff(question, answer):

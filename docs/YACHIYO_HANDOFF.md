@@ -35,7 +35,7 @@ py -3.13 -m venv .venv
 
 ## 接下来从哪里读代码
 
-先看[提示词工程与长期开发计划](YACHIYO_PROMPT_WORKFLOW.md)和[首轮实验记录](YACHIYO_PROMPT_TRIAL_001.md)。在项目根目录运行 `python -X utf8 tools/yachiyo_prompt_lab.py` 复核本机基线。下一项是用 `--lesson L01` 检查“听众请她讲，她把话推给了听众”及其反例。离线重放不需要密钥。
+先看[提示词工程与长期开发计划](YACHIYO_PROMPT_WORKFLOW.md)和[接话实验记录](YACHIYO_PROMPT_TRIAL_002.md)。运行 `python -X utf8 tools/yachiyo_prompt_lab.py` 复核公开输入。L01、L09 已有模拟对照，等待作者试读。本机从 **成长记录 → 作者资料库 → 提示词试读** 进入，随后用 `--author` 查看本人留下的评价对应哪些题。其他电脑没有原作者库时可以重放公开题，无法看到私人试读。下一项用 L02 检查聊歌的日常场景。离线重放和阅读已有回答都不需要密钥。
 
 | 工作内容 | 入口 | 预期行为 |
 | --- | --- | --- |

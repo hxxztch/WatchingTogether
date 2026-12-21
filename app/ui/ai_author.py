@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBox
                                QVBoxLayout, QWidget)
 
 from app.ai_author import AuthorLibrary, CATALOG, CharacterNote, NOTE_KINDS, SOURCE_TYPES, archive_file
+from app.ai_archive_replies import STUDY_CATEGORY
 from app.ai_memory_store import StoreError
 
 
@@ -120,6 +121,11 @@ class AuthorDialog(QDialog):
         self.read_answers = QPushButton('旧回答试读')
         self.read_answers.clicked.connect(self.read_old_answers)
         heading.addWidget(self.read_answers)
+        self.read_studies = QPushButton('提示词试读')
+        self.read_studies.setToolTip('隐藏版本，读同一段前文下的一对模拟回答。不调用模型。')
+        self.read_studies.clicked.connect(lambda: self.read_old_answers(studies=True))
+        self.read_studies.setVisible(any(m.category == STUDY_CATEGORY for m in self.materials))
+        heading.addWidget(self.read_studies)
         self.samples = QPushButton('对话评价')
         self.samples.clicked.connect(self.review_samples)
         heading.addWidget(self.samples)
@@ -334,17 +340,17 @@ class AuthorDialog(QDialog):
         except StoreError as exc:
             QMessageBox.warning(self, '试聊情境', str(exc))
 
-    def read_old_answers(self):
+    def read_old_answers(self, *, studies=False):
         from app.ui.ai_archive_replies import ArchiveRepliesDialog
         try:
-            dialog = ArchiveRepliesDialog(self, self.library)
+            dialog = ArchiveRepliesDialog(self, self.library, studies=studies)
             try:
                 if dialog.exec() == QDialog.Accepted:
                     self.review_samples(archive_review=dialog.selected_review)
             finally:
                 dialog.deleteLater()
         except StoreError as exc:
-            QMessageBox.warning(self, '旧回答试读', str(exc))
+            QMessageBox.warning(self, '提示词试读' if studies else '旧回答试读', str(exc))
 
     def review_samples(self, *, archive_review=''):
         from app.ui.ai_samples import SampleDialog
