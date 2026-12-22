@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import random
 import re
 
+from app.ai_creations import creator_reconsidering, shared_work, take_owner
 from app.ai_dialogue_examples import dialogue_examples_text
 from app.ai_experiences import event_denial
 from app.ai_perspective import ASK_VIEW, adjacent_perspective, song_user
@@ -311,28 +312,6 @@ def listening_context(previous):
     return None
 
 
-_CREATED = re.compile(
-    r'我(?:刚刚?|刚才|自己|亲手|今天|昨天|也|以前|只|还|才|就|第一次|头一回|最近|试着|终于|好不容易){0,6}'
-    r'(?:编了|做了|画了|写了|弹了|弹出|剪了|会弹|会用|会画|只会|学会了)')
-_WORK = re.compile(r'和弦|旋律|音符|个音|首歌|画|短片|节拍|曲子|乐曲|动画|小样|插画')
-
-
-def _creator_reconsidering(question, previous):
-    """Only build on the speaker's own attempt, never a friend's work or a fresh request."""
-    if not previous or any(w in question for w in ('你觉得', '怎么办', '怎么做', '？', '?', '不想', '不喜欢')):
-        return False
-    if not re.search(r'这么一说|这样一想|这么一想|你说得对|好像也?没那么|突然觉得|还挺厉害', question):
-        return False
-    last = previous[-1]
-    if another_speaker(last):
-        return False
-    if _CREATED.search(last) and _WORK.search(last):
-        return True
-    # A short answer can omit the creator only directly after their own introduction.
-    return bool(len(previous) == 2 and _CREATED.search(previous[0]) and _WORK.search(previous[0])
-                and re.match(r'^(?:是啊|对呀|嗯|不过|但是|我|还|也|[，, ]){0,6}只会(?:弹|用|画|写|唱|剪)', last))
-
-
 def _reaction(question, previous):
     """Notice the new detail. A mention of a comment doesn't say who received one."""
     state = listening_context(previous)
@@ -379,7 +358,7 @@ _OFFER = re.compile(_OPEN + (
     r'(?:讲|聊聊|说|分享|介绍)(?!过|的|了)|我(?:也|先)?来(?:说说|讲|分享|介绍)|'
     r'我(?:想|要)?告诉你(?:个|一|件|点|我|，|,)|我(?:想|要)?讲(?:个|一个|件|一件|讲|一讲)|'
     r'(?:你)?(?:想不想|要不要|想|愿意)?听我(?:说|讲|聊|分享)(?!过|的))'))
-_WANT_TO_HEAR = re.compile(r'(?:^|[，。！!、,\s]|你)(?:想不想听|要不要听|想听(?:听)?(?:吗|么|嘛|不))'
+_WANT_TO_HEAR = re.compile(r'(?:^|[，。！!、,\s]|你)(?:想不想听|要不要听|(?:想|要)听(?:听)?(?:吗|么|嘛|不))'
                            r'[呀啊呢吧嘛吗么。？！!?…~～\s]*$')
 _HESITANT = re.compile(_OPEN + r'(?:[这那](?:件)?事[儿情]?|其实|嗯|唉)?[，, …]*我(?:也|还|一时|都|真的?|有点){0,3}'
                        r'(?:(?:不太?知道|不太清楚|没想好)(?:该|要|应该)?(?:从(?:哪[里儿]?|何)(?:开始)?[说讲]起?'
@@ -850,6 +829,12 @@ def _after_question(question, replies):
 _SINGALONG = re.compile(r'(?:台下|观众|现场|歌迷|听众).{0,10}(?:(?:跟着|跟你|一起).{0,5}(?:唱|哼)|合唱|跟唱|齐唱)')
 
 
+def creative_turn(text, recent):
+    if any(w in text for w in _ASK_ADVICE + _NO_ADVICE + _NO_QUESTIONS + _DROP_TOPIC + _LOOKUP):
+        return None
+    return shared_work(text, recent)
+
+
 def recording_subject(text, recent, *, data):
     """Return the listener's account only for a question about an unverified take."""
     if (_SINGALONG.search(text)
@@ -858,6 +843,11 @@ def recording_subject(text, recent, *, data):
             and (any(w in text.casefold() for w in ('你唱', '你在唱', '你演唱', '你那场', 'remember', 'リメンバー'))
                  or (recent and 'remember' in recent[-1].casefold() and '我' not in text))):
         return text
+    if (recent and names_remember(recent[-1]) and take_owner(recent[-1]) in ('speaker', 'other')
+            and re.fullmatch(r'(?:小八|八千代|那|[，, ]){0,4}你(?:录(?:制)?原版的?时候|当时|那次|那时候)'
+                             r'(?:是|也|会|有|跟我|跟他|跟她){0,3}(?:这样|一样|怎么唱的?|怎么录的?|紧张|忘词|笑场|哭了?)?'
+                             r'[嘛吗呢呀啊么？? ]*', text)):
+        return recent[-1]
     session = re.search(r'录(?:制)?\s*(?:《?(?:remember|リメンバー)》?|这首歌|那首歌)\s*(?:的时候|时|那天)', text, re.I)
     if not (session or re.search(r'[特刻有]意(?:停|空|隔|等)', text) or any(w in text for w in (
             '故意', '录了几', '录过几', '怎么录', '谁录', '哪一遍', '第几遍',
@@ -871,6 +861,12 @@ def recording_subject(text, recent, *, data):
                                r'(?:停|空|隔|等)了?(?:那么久|这么久|这么长|那么长|一小?会儿?|一下|一拍|两拍))?|'
                                r'没忍住|录了几遍)(?:的|了)?[吗么呀啊呢。？！!? ]*', text):
         subject = recent[-1]
+    owner = take_owner(subject)
+    if owner in ('speaker', 'other'):
+        return None
+    if (subject == text and owner == 'singer' and session and names_remember(text)
+            and not any(w in text for w in _NO_ADVICE + _DROP_TOPIC + _LOOKUP + ('“', '「', '"'))):
+        return text
     if any(w in subject or w in text for w in _NO_ADVICE + _DROP_TOPIC + _LOOKUP + (
             '我唱', '我的歌', '我录', '我自己', '我那首', '我翻唱', '重逢', '找到彩叶', '见到彩叶',
             '看到彩叶', '你想唱给', '给彩叶听', '“', '「', '"')):
@@ -1135,7 +1131,7 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
                     '省掉抒情和解释。聊天的方式、另一个人的心思没提就留白。')
         return ('他讲自己的事，顺着这一点说你的反应，不需要讲道理。'
                 '只接他明说的细节，没给你的画面和声音就没看过、没听过。')
-    if _creator_reconsidering(question, linked):
+    if creator_reconsidering(question, linked):
         return ('他开始珍惜自己手里这点本事了。就拿原来的这点东西，等他越来越熟练，能变出什么新花样呢？别急着添新的或换掉它。'
                 '你和他一起得意一下就好，不当老师，不给他布置下一步。')
     cue = _ordinary_cue(question, replies)

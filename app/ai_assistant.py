@@ -34,7 +34,7 @@ from app.ai_search import search, search_query
 from app.ai_persona import (CHOICE_KEPT, INFERENCE_CORRECTION, LISTENER_CORRECTION, LISTENER_PRAISE, split_voice_feedback,
                             correction_at, everyday_outlook,
                             experience_correction, implied_critique, listener_guidance,
-                            persona_prompt, recording_subject, reply_correction, rephrase_only, restatement_request,
+                            creative_turn, persona_prompt, recording_subject, reply_correction, rephrase_only, restatement_request,
                             search_followup, song_impression, taste_answer_guidance,
                             STYLE_OPTIONS, TURN_REMINDER, turn_guidance, work_question_guidance)
 from app.ai_knowledge import (CHAT_BASE_IDS, food_preference, knowledge_text, load_knowledge, select_knowledge_entries,
@@ -404,8 +404,14 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         growth.skip_nomination()
     if after_search and not (direct_quote or sourced or listening):
         listening = search_followup(question)
-    social = None if (special_request or style_only or event_reply or retry or after_search
-                      or moving_on or correction or redirected) else social_turn(question, neighbours, data=load_knowledge())
+    social = None
+    if not (special_request or style_only or event_reply or retry or after_search
+            or moving_on or correction or redirected):
+        social = social_turn(question, neighbours, data=load_knowledge())
+        # A separate preference or correction in the same message must keep
+        # its chance to be reviewed, even when it follows a piece of good news.
+        if not (social or listening or (scene and scene[0]) or growth.ask or growth.proposals):
+            social = creative_turn(question, neighbours)
     if social:
         listening = social.cue
         growth.skip_nomination()

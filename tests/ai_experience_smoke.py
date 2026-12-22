@@ -12,7 +12,7 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
-from tools.yachiyo_experience import ROOT, STYLE, Window, Rate, ReviewList, StudyDialog
+from tools.yachiyo_experience import ROOT, STYLE, Window, Rate, ReviewList, StudyDialog, TopicPicker
 from tools.yachiyo_feedback import Feedback
 from app.ui.ai_trial import TrialInspectionDialog
 from app.ai_providers import profile
@@ -35,6 +35,7 @@ def run():
     with patch('app.ai_assistant._open_chat', side_effect=AssertionError('Demo must be offline')):
         w.demo.click()
         assert w.waiting and w.demonstrating and len(w.pane.speech) == 3
+        assert not w.find_topic.isEnabled()
         w.pane.show_part()
         assert '对不起' in w.pane.transcript.toPlainText() and 'fuju' not in w.pane.transcript.toPlainText()
         w.input.setPlainText('只写草稿')
@@ -142,11 +143,43 @@ def run():
 
     # Inspect a real long fixture in either direction, without sending 49 turns
     # or writing any history. The worker below is intercepted at its transport.
-    meta.update(topics=[('X130', '第 50 轮'), ('X47', '换气')])
+    meta.update(focus='试试「第 50 轮」', topics=[('X130', '第 50 轮'), ('X47', '换气'), ('X158', '舍不得换了')])
     w = Window(meta, deck, {}, dict(profile({}), api_key='test-transport'))
     w.show()
     ui.processEvents()
     assert w.beginning.isHidden()
+    with patch('app.ai_assistant._open_chat', side_effect=AssertionError('Topic search must stay offline')):
+        w.input.setPlainText('还没发的草稿')
+        picker = TopicPicker(w)
+        picker.show()
+        ui.processEvents()
+        picker.featured.click()
+        assert picker.matches.count() == 1 and picker.key == 'X130'
+        assert deck['X130']['prior'][-1][0] in picker.context.toPlainText()
+        picker.search.setText('还没发的草稿')
+        assert not picker.matches.count() and not picker.choose.isEnabled()
+        picker.featured.click()
+        picker.search.setText('五个音 舍不得')
+        assert picker.key == 'X158' and picker.question.text() == deck['X158']['ask']
+        assert deck['X158']['read'] not in picker.context.toPlainText()
+        picker.reject()
+
+        def pick(dialog):
+            dialog.search.setText('x158')
+            assert dialog.key == 'X158'
+            return TopicPicker.Accepted
+
+        with patch.object(TopicPicker, 'exec', pick), patch.object(QMessageBox, 'question', return_value=QMessageBox.No):
+            w.find_topic.click()
+            assert w.input.toPlainText() == '还没发的草稿' and w.menu.currentData() == 'X130'
+            assert not w.worker and not w.pane.history
+        w.input.clear()
+        with patch.object(TopicPicker, 'exec', pick):
+            w.find_topic.click()
+        assert w.active == 'X158' and w.input.toPlainText() == deck['X158']['ask'] and not w.worker
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+            w.clear()
+        w.menu.setCurrentIndex(w.menu.findData('X130'))
     with patch('app.ai_assistant._open_chat', side_effect=mock_service) as backend:
         w.load_case.click()
         ui.processEvents()

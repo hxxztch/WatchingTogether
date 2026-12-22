@@ -13,7 +13,8 @@ if __name__ == '__main__':
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPen
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, QFrame, QGridLayout, QHBoxLayout,
-                               QLineEdit, QMessageBox, QPlainTextEdit, QPushButton, QVBoxLayout)
+                               QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
+                               QPushButton, QVBoxLayout)
 
 from app.ai_author import SAMPLE_FOCUS, SAMPLE_KINDS, ConversationSample
 from app.ai_edition import Preview
@@ -510,6 +511,122 @@ class PairReader(QDialog):
             super().reject()
 
 
+class SideNote(QLabel):
+    """Budget all wrapped lines at the companion's minimum width."""
+    def __init__(self, layout, text=''):
+        super().__init__(text)
+        self.setTextFormat(Qt.PlainText)
+        self.setWordWrap(True)
+        self.setObjectName('subtle')
+        self.setMaximumWidth(300)
+        layout.addWidget(self)
+
+    def minimumSizeHint(self):
+        result = super().minimumSizeHint()
+        result.setHeight(max(result.height(), self.heightForWidth(250)))
+        return result
+
+
+class TopicPicker(QDialog):
+    """Search only the public exercises. Do not reveal the review criteria or a saved answer."""
+    def __init__(self, owner):
+        super().__init__(owner)
+        self.setWindowTitle('找话题 · 八千代')
+        self.resize(730, 490)
+        self.deck = owner.deck
+        self.rows = []
+        self.key = owner.menu.currentData()
+        for code, title_text in owner.meta['topics']:
+            case = self.deck[code]
+            turns = case.get('prior', ())
+            script = ' '.join(part for turn in turns for part in turn)
+            fields = f"{code} {title_text} {case['ask']} {script}".casefold()
+            self.rows.append((code, title_text, f'「{title_text}」' in owner.meta['focus'], fields))
+
+        panel = QVBoxLayout(self)
+        panel.setContentsMargins(18, 16, 18, 14)
+        panel.setSpacing(10)
+        top = row(panel)
+        self.search = QLineEdit()
+        self.search.setClearButtonEnabled(True)
+        self.search.setPlaceholderText('输入题名、编号或对白片段，多个词用空格隔开')
+        top.addWidget(self.search, 1)
+        self.featured = action('只看本轮推荐', self.refresh)
+        self.featured.setCheckable(True)
+        self.featured.setObjectName('rating')
+        self.featured.setVisible(any(s[2] for s in self.rows))
+        top.addWidget(self.featured)
+        body = row(panel)
+        self.matches = QListWidget()
+        self.matches.setMinimumWidth(202)
+        body.addWidget(self.matches, 2)
+        card = QFrame()
+        card.setObjectName('card')
+        body.addWidget(card, 3)
+        preview = QVBoxLayout(card)
+        preview.setContentsMargins(15, 15, 15, 15)
+        self.caption = section(preview, '', 'eyebrow')
+        self.question = section(preview, '', 'cardTitle')
+        self.context = QPlainTextEdit()
+        self.context.setReadOnly(True)
+        self.context.setPlaceholderText('这一题可以直接开口。')
+        preview.addWidget(self.context, 1)
+        bar = row(panel)
+        self.count = section(bar, '')
+        self.count.setWordWrap(False)
+        bar.addStretch()
+        bar.addWidget(action('取消', self.reject))
+        self.choose = action('填入这题', self.accept)
+        self.choose.setObjectName('primary')
+        self.choose.setDefault(True)
+        bar.addWidget(self.choose)
+
+        self.search.textChanged.connect(self.refresh)
+        self.matches.currentRowChanged.connect(self.show_question)
+        self.matches.itemActivated.connect(self.accept)
+        self.refresh()
+        self.search.setFocus()
+
+    def refresh(self):
+        terms = self.search.text().casefold().split()
+        current = self.key
+        self.matches.blockSignals(True)
+        self.matches.clear()
+        row_to_select = 0
+        for code, title_text, featured, fields in self.rows:
+            if (self.featured.isChecked() and not featured) or any(t not in fields for t in terms):
+                continue
+            if code == current:
+                row_to_select = self.matches.count()
+            item = QListWidgetItem(('★  ' if featured else '') + title_text)
+            item.setData(Qt.UserRole, code)
+            item.setToolTip(code + '   ' + title_text)
+            self.matches.addItem(item)
+        self.matches.setCurrentRow(row_to_select if self.matches.count() else -1)
+        self.matches.blockSignals(False)
+        self.show_question()
+        self.count.setText(f'找到 {self.matches.count()} 题　·　本机查找，填入不发送。')
+
+    def show_question(self):
+        item = self.matches.currentItem()
+        self.key = item.data(Qt.UserRole) if item else None
+        self.choose.setEnabled(bool(self.key))
+        if not self.key:
+            self.caption.setText('没有匹配的话题')
+            self.question.setText('试试更短的词，或取消只看推荐。' if self.featured.isChecked() else '试试更短的词。')
+            self.context.clear()
+            self.context.hide()
+            return
+        case = self.deck[self.key]
+        turns = case.get('prior', ())
+        self.caption.setText(f'{self.key}    /    ' + (f'{len(turns)} 轮示例前文' if turns else '新对话'))
+        self.question.setText(case['ask'])
+        self.context.show()
+        self.context.setPlainText('\n\n'.join(
+            f'{i}   你　{q}\n     八千代　{a}' for i, (q, a) in enumerate(turns, 1)))
+        self.context.verticalScrollBar().setValue(0)
+
+
 class Window(QDialog):
     def __init__(self, meta, deck, offline, transport, comparisons=None):
         super().__init__()
@@ -527,23 +644,28 @@ class Window(QDialog):
         layout.setContentsMargins(16, 16, 16, 16)
         layout.setSpacing(15)
         sidebar = QVBoxLayout()
+        sidebar.setSpacing(8)
         layout.addLayout(sidebar)
         section(sidebar, '八千代   /   固定体验版', 'eyebrow')
         section(sidebar, title(meta), 'cardTitle')
-        section(sidebar, meta['focus']).setMaximumWidth(300)
+        SideNote(sidebar, meta['focus'])
         self.pet = AIPetWidget()
         self.pet.setMaximumWidth(315)
         sidebar.addWidget(self.pet, 1)
         self.demo = action('离线演示逐句回复', self.demonstrate)
         self.demo.setToolTip('播放三句预写对白，试试等待和停止。不会请求模型或写入聊天历史。')
         sidebar.addWidget(self.demo)
+        studies = row(sidebar)
         self.drafts = action('我来改对白', self.edit_drafts)
-        sidebar.addWidget(self.drafts)
+        studies.addWidget(self.drafts)
+        self.compare = action('同题盲选', self.compare_experiment)
+        self.compare.setToolTip('只读本机保存的历史实验，无需接口。')
+        self.compare.setVisible(Comparisons.path().is_file())
+        studies.addWidget(self.compare)
         self.service = box(sidebar, {key: v[0] for key, v in PROVIDERS.items()})
         self.service.setCurrentIndex(self.service.findData(transport['provider']))
         self.service.activated.connect(self.change)
-        self.privacy = section(sidebar, '')
-        self.privacy.setMaximumWidth(310)
+        self.privacy = SideNote(sidebar)
         card = QFrame()
         card.setObjectName('card')
         layout.addWidget(card, 1)
@@ -553,16 +675,16 @@ class Window(QDialog):
         top = row(main)
         self.menu = box(top, dict(meta['topics']))
         top.setStretch(0, 1)
+        self.find_topic = action('找话题', self.choose_topic)
+        self.find_topic.setToolTip('在本版的公开题里查找和预览，不发送内容。Ctrl+K')
+        self.find_topic.setShortcut('Ctrl+K')
+        top.addWidget(self.find_topic)
         self.load_case = action('填入话题', self.setup)
         self.read = action('离线试读', self.read_sample)
         self.read.setToolTip('查看预先保存的模拟回答。不会发送任何请求。')
         top.addWidget(self.load_case)
         top.addWidget(self.read)
         self.read.setVisible(bool(self.offline))
-        self.compare = action('同题盲选', self.compare_experiment)
-        self.compare.setToolTip('只读本机保存的历史实验，无需接口。')
-        self.compare.setVisible(Comparisons.path().is_file())
-        top.addWidget(self.compare)
         self.beginning = action('看开头', self.jump_history)
         self.beginning.hide()
         self.beginning.setToolTip('在这段试聊的第一轮和最后一轮之间切换，不发送消息。')
@@ -661,9 +783,21 @@ class Window(QDialog):
         bar = self.pane.transcript.verticalScrollBar()
         bar.setValue(0 if bar.value() > bar.maximum() // 2 else bar.maximum())
 
-    def setup(self):
+    def choose_topic(self):
+        if self.waiting:
+            return
+        picker = TopicPicker(self)
+        try:
+            if picker.exec() == QDialog.Accepted and picker.key:
+                self.setup(picker.key)
+        finally:
+            picker.deleteLater()
+
+    def setup(self, key=None):
         if not self.clear():
             return
+        if key:
+            self.menu.setCurrentIndex(self.menu.findData(key))
         self.active = self.menu.currentData()
         case = self.deck[self.active]
         if case.get('prior'):
@@ -845,7 +979,7 @@ class Window(QDialog):
         self.inspection_available()
         self.pane.transcript.set_waiting(value)
         for button in (self.demo, self.drafts, self.reset, self.pane.more, self.pane.reveal, self.pane.send_button,
-                       self.load_case, self.menu, self.service, self.compare):
+                       self.load_case, self.find_topic, self.menu, self.service, self.compare):
             button.setEnabled(not value)
         self.stop.setVisible(value)
         self.rate.setEnabled(bool(self.last) and not value and self.last != getattr(self, 'saved', None))

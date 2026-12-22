@@ -1,0 +1,214 @@
+"""Small, local cues for someone sharing what they made. No claims about unseen media."""
+import re
+
+from app.ai_social import SocialTurn
+from app.ai_turn import QUOTED_SPEECH, another_speaker, quoted_translation, requests_verbatim, without_titles
+
+
+# Work titles are objects. The first person inside a title, quote or forwarded story
+# cannot establish who created or sang anything.
+_SONG = r'(?:…|remember|リメンバー|(?:这|那)一?首歌)'
+_NOW = r'(?:刚刚?|刚才|今天|昨天|昨晚|最近|这两天|第一次|头一回|终于|总算|自己|在|试着|亲手|也|都|正|又|还|才|好不容易)'
+_TIME = r'(?:(?:刚刚?|今天|刚才|最近|昨天|这两天|昨晚|终于|头一回|这回|小八|八千代)[，, ]*){0,3}'
+_SELF = re.compile(_TIME + r'(?:我' + _NOW + r'{0,6}|(?:刚刚?|终于|第一次|试着|好不容易){1,3})')
+_ART = r'(?:首歌|首曲子|曲子|旋律|乐曲|小调|小样|首新歌|首自己的歌|动画|短片|动图|表情包|幅画|插画)'
+# Require completion, not "我在写一首歌", and keep the noun whole. A song
+# title, an essay about a song and the first frame are different creations.
+_END = r'(?=$|[。，,、！!…啦了呢啊呀哟～~ ]|给你|送你|以后|之后|的时候|用的|只用)'
+_MEASURE = r'(?:第一次做的|第[一二三两0-9]+|自己(?:写的|做的|的)?|人生|很短的|[一这那我新小部张幅段个支版的]){0,6}'
+_MADE = re.compile(r'(?:给(?:自己|你|朋友))?(?:写|编|做|画|剪|谱|录)(?:完了?|好了?|出了?|成了?|了)'
+                   + _MEASURE + _ART + _END + r'|(?:把)?' + _MEASURE + _ART +
+                   r'(?:终于|也|刚刚?|总算|给){0,3}(?:写|做|画|剪|编|谱|录)(?:完|好|出|成)' + _END)
+_COVER = re.compile(r'(?:(?:录制?|弹|唱|翻唱|哼|演奏|翻弹)(?:完|好|了|过|到|着){0,2}(?:一[次遍])?' + _SONG +
+                    r'(?:$|[，,。！!～~… ]|的?(?:时候|最后|副歌|开头|翻唱|那|时)|给|去|唱|了|想)'
+                    r'|(?:录|唱)(?:完|好|了){1,2}一?首(?:自己的|翻唱的)?歌' + _END +
+                    r'|把' + _SONG + r'(?:的.{1,8})?(?:改|唱|录|翻唱|弹|编|做|换|哼)(?:成|完|好|了|出|过|到))', re.I)
+_OTHER = re.compile(_TIME + r'(?:[他她]们?|(?:我[家的]?)?(?:室友|同学|同桌|朋友|同事|哥哥?|弟弟?|姐姐?|妹妹?|队友|邻居))'
+                    + _NOW + r'{0,5}')
+_COMPARISON = re.compile(r'(?:[，,。！？?! ]|^)(?:那|小八[，, ]*)?你(?:在录|录|当时|那(?:时|天|次)|原来唱|唱原版|唱的那)'
+                         r'.{0,16}(?:[？?]|吗|呢|几遍|是不是|有没有)')
+_LIMIT = re.compile(r'(?:是啊|对呀|其实|说起来|我|可惜|可是?|只不过|但是|不过|还是|就|呢|啦|啊|[，, ]){0,8}'
+                    r'(?:只会|总共就会|就会|一共只会|只用了?|只用上了|会的只有|用上了(?:自己)?会的(?:全部)?)'
+                    r'(?:弹|按|用|写|唱|画|这|一共|了){0,3}[一二三四五六七八九十两几0-9]{1,3}'
+                    r'(?:个|种|支|根|把|张|条)?(?:和弦|音符|音|键|笔|颜色|线条|圆圈)')
+_HEARD = re.compile(r'你.{0,8}(?:都没听|又没听|还没听|又没看|还没看|真听过|听到了吗|听过吗|觉得(?:好听|好看))|'
+                    r'没给你(?:看|听)|你怎么知道.{0,5}(?:好听|好看)|你(?:也)?听出来|还没(?:唱|弹|放|发)给你|'
+                    r'^(?:(?:小八|那|所以|你|觉得|[，, ]){0,5})(?:好听|好看|听过了?|看过了?|听见了?|听到了?)'
+                    r'[吗么嘛呢吧啊呀？?！!。]*$|你喜欢我(?:的声音|唱的|写的|画的)|(?:传|发)(?:给你|过来|过去)了[，, ]*你(?:听|看)')
+_UNRELATED = re.compile(r'如果|假如|要是|本来想|不是我|我没|我不曾|谁|怎么|为什么|哪[个里天位]|帮我|'
+                        r'写给|原唱|原版|作词|作曲|官方|署名|查一|查查|来源|翻译|教我|评价|建议|'
+                        r'录屏|录播|录下来|录下了|播放器|声卡|视频教程|下载|版权|字幕|[？?]|吗|么$|'
+                        r'记住|以后(?:别|不|请|都|叫|喊)|不想提|不想说|不想聊|别这么|别再|不开心|好难过|很难过|伤心|受伤|摔伤|出事|求助|着急|害怕|很痛苦')
+
+
+def _line(text):
+    line = re.sub(r'《\s*(?:remember|リメンバー)\s*》', 'remember', text.strip(), flags=re.I)
+    return re.sub(r' *… *', '…', without_titles(line))
+
+
+def _performance(action):
+    if not _COVER.match(action):
+        return False
+    # A title by itself could be a novel, broadcast or a movie. Changing a
+    # phone setting is also different from arranging music.
+    if re.match(r'录(?:制)?(?:完|好|了|过){0,2}…(?!的翻唱)', action):
+        return False
+    if action.startswith('把'):
+        if re.search(r'闹[铃钟]|铃声|背景(?:音|乐)|提示音|彩铃|来电|手机|视频|剪辑|伴奏带|剪成|翻译', action):
+            return False
+        if re.match(r'把' + _SONG + r'(?:改|做|换|编)', action, re.I) and not re.search(
+                r'琴|管弦|弦乐|吉他|变奏|调子|拍子|节拍|旋律|八音盒|小调|舞曲|摇篮曲|华尔兹|清唱|合唱|'
+                r'独奏|重奏|三拍|乐器|和声|伴奏|钢片|节奏|降[调半]|升[调半]|舒缓|摇滚|爵士|蓝调|民谣|电子乐', action):
+            return False
+    return True
+
+
+# A performance can just be the setting of a more important event. Reserve
+# the strong reaction for a bare announcement or a detail of the work itself.
+_DETAIL = re.compile(
+    r'只会|用上|只用|和弦|音符|调子|音色|旋律|人声|颤音|编曲|节拍|音准|节奏|副歌|最后一[句段拍]|'
+    r'唱[到完整错破出过]|跟唱|合唱|一起唱|走音|跑调|忘了?词|换气|[故特刻有]意(?:停|留)|停了|笑场|笑了一下|没(?:有)?忍住|忍不住笑|'
+    r'想起(?:你|朋友|家人|同学|同桌|他|她)|想到你|唱给|弹给|给你听|给你看|想让你|送给你|手.{0,3}抖|紧张|害羞|开心|高兴|'
+    r'脚.{0,4}打结|八音盒|转好久|八拍|小节|颜色|画面|分镜|结尾|镜头|一帧|画了|剪了|写了|'
+    r'第一次(?:录|试|填|唱|画|剪)|终于做完|太不容易|好久|好几[遍次天晚]|一整[晚夜天]|嘿嘿|哈哈')
+_UNSURE = re.compile(r'不太?好[听看]|[真很太]糟|不满意|没底|不喜欢它|有点[丑差难]|我觉得.{0,6}一般|没什么大不了')
+_SIDETRACK = re.compile(r'不想提|做梦|想问|另外|其实只录|没[有]?人|视频|实况|出事|吵架|生气|很难受')
+
+
+def _foreground(line):
+    if _SIDETRACK.search(line):
+        return False
+    line = line[re.match(_TIME, line).end():]
+    pieces = [part.strip() for part in re.split(r'[，。！？,!?；;]+', line) if part.strip()]
+    if not pieces:
+        return False
+    if len(pieces) > 1:
+        return bool(_DETAIL.search(pieces[-1]) or _UNSURE.search(pieces[-1]))
+    end = re.search(_SONG + r'的?(?:时候|时)(.+)', line, re.I)
+    return not end or bool(_DETAIL.search(end[1]) or _UNSURE.search(end[1]))
+
+
+def _work(line):
+    actor = _SELF.match(line)
+    if not actor:
+        return ''
+    action = line[actor.end():]
+    if _performance(action):
+        return 'cover' if _foreground(line) else ''
+    if _MADE.match(action):
+        return 'piece' if _foreground(line) else ''
+    return ''
+
+
+def take_owner(text):
+    """Distinguish a cover from a direct question comparing it with her original."""
+    line = _line(text)
+    if _COMPARISON.search(line):
+        return 'singer'
+    singer = _SELF.match(line)
+    if singer and _performance(line[singer.end():]):
+        return 'speaker'
+    for clause in re.split(r'[。！？，,!?]', line):
+        actor = _OTHER.match(clause.lstrip())
+        if actor and _performance(clause.lstrip()[actor.end():]):
+            return 'other'
+    return ''
+
+
+# Keep the feeling and its object together. "突然觉得" alone can perfectly
+# well introduce a new subject. A change of mind about a friend isn't about a work.
+_PREFACE = re.compile(
+    r'^(?:诶|哎呀?|啊|原来|这么看|[听被]你|你说得对|你这么一?说|这样|这么|一说|一想|这下|'
+    r'刚刚|现在|倒是?|突然|我|好像|觉得|有点|真的?|也|还|都|[，,！! ]){1,24}')
+_THING = (r'(?:它们?|[这那][点些]|(?:这|那|原来[那这]?|我的?)?[一二三四五六七八九十两几0-9个段张种首支只]{0,4}'
+          r'(?:音符?|和弦|键|旋律|颜色|笔画|曲子|圆圈|小样|首歌|幅画|动画|片子))')
+_PLEASED = (r'(?:没(?:有)?那么(?:普通|差|糟糕?|没用|简单|不起眼|笨)|'
+            r'(?:还|也|蛮|挺){1,3}(?:厉害|争气|能干|了不起|不错|出息|有用))')
+_KEEP = (r'(?:舍不得|不太想|不想再)(?:把' + _THING + r')?(?:换|扔|丢|删|拿|改|放弃)(?:掉|走)?'
+         r'(?:' + _THING + r')?(?=[了啦呀呢啊诶哦吧。，,！!… ]|$)')
+_RETHINK = re.compile(_THING + r'?(?:其实|好像|我|也|还|都|倒是?|有点){0,4}(?:' + _PLEASED + '|' + _KEEP + ')')
+_BARE_LIMIT = re.compile(r'(?:是啊|对呀|嗯|不过|但是|我|还|也|[，, ]){0,6}只会(?:弹|按|用|画|写|唱|剪)')
+
+
+def _context(text):
+    if (not text or len(text) > 145 or another_speaker(text) or QUOTED_SPEECH.search(text)
+            or requests_verbatim(text) or quoted_translation(text)):
+        return ''
+    line = _line(text)
+    return '' if _UNRELATED.search(line) else line
+
+
+def creator_reconsidering(question, previous):
+    """The speaker can share a work, mention their means and then warm to them."""
+    if not previous or any(w in question for w in ('你觉得', '怎么办', '怎么做', '？', '?', '不喜欢')):
+        return False
+    if not _RETHINK.match(_PREFACE.sub('', _context(question))):
+        return False
+    last = _context(previous[-1])
+    if _work(last) or ('我' in last and _LIMIT.match(last)):
+        return True
+    # A short reply can omit the creator only following their own introduction.
+    return bool(len(previous) == 2 and (_LIMIT.match(last) or _BARE_LIMIT.match(last))
+                and _work(_context(previous[0])))
+
+
+def shared_work(question, recent=()):
+    """Offer one reaction at a time. A short follow-up needs contiguous evidence."""
+    if (not 3 <= len(question) <= 145 or another_speaker(question) or QUOTED_SPEECH.search(question)
+            or quoted_translation(question) or requests_verbatim(question)):
+        return None
+    line = _line(question)
+    current = _work(line)
+    previous = _context(recent[-1]) if recent else ''
+    previous_work = _work(previous)
+    if re.fullmatch(r'(?:小八|八千代|[，, ]){0,3}你(?:知不知道|知道|知道不知道)我为什么(?:会|要|想)?'
+                    r'(?:(?:录|唱|翻唱|弹|改编|哼)(?:了|过)?' + _SONG +
+                    r'|(?:写|做|剪|画)(?:了|出)?(?:这|那)(?:首歌|段旋律|部动画|幅画|支曲子)|'
+                    r'这么做|这样做)[嘛呢吗么啊呀？?。 ]*', line, re.I) and (previous_work or '翻唱' in line):
+        return SocialTurn('为什么偏偏选了它',
+            '能让一个人想亲手做点什么的，有时候就那么一件小事。只要他肯说，你其实很想知道。',
+            '他把自己的缘由留在了话头上。已经说过就沿着那件事聊，没说过就让他揭晓。'
+            '你可以猜，但别讲成你早知道的事，也不用复述歌曲背景。')
+    if ((current or previous_work or _LIMIT.match(previous)) and _HEARD.search(line)
+            and not re.search(r'查|原版|原唱|教我|怎么改|如果|别人|他[的说]|她[的说]|你的|你唱|你写|其他人|另[一外]', line)):
+        return SocialTurn('还没听到的作品',
+            '你在意他亲手做了什么，也很想听到成品。这点喜欢还用不着他交一份满分的作品来换。',
+            '他在问你凭什么这么说。你目前只读到他的描述，没听过也没看过成品。'
+            '刚才夸过头就顺口认了，把你真正在高兴的那件事讲明白，不评价效果，也别催着他发。')
+    if _UNRELATED.search(line):
+        return None
+    owner = '' if current else take_owner(question)
+    if ((owner == 'speaker' or (owner == 'other' and _SIDETRACK.search(line)))
+            and re.search(_SONG + r'的?(?:时候|时).+', line, re.I)):
+        return SocialTurn('唱歌时发生的另一件事',
+            '你当然喜欢聊歌。不过朋友正好在唱歌的时候遇到了什么事，你想先听他把那件事讲完。',
+            '歌名只交代了那会儿正在做什么。先回应后来发生的事，留意他是什么心情。别把话题带回歌曲或录音。')
+    if owner == 'other' and not _SIDETRACK.search(line):
+        return SocialTurn('他在说另一位演唱者',
+            '你对同一首歌到了不同的人手里，会多出什么小插曲很感兴趣。',
+            '唱或录的是他提到的那个人。只聊对方讲的那件小事，不替人猜用意，更别认作你自己的录音经历。')
+    if current and _UNSURE.search(line):
+        return SocialTurn('刚做完又有点拿不准',
+            '你也会把刚录完的歌来回放，同一句听久了，有时连自己喜欢哪一遍都拿不准。',
+            '他刚做完就说起自己不满意的地方。先对他说的顾虑有个反应，还没听过或看过，别急着替他下结论。'
+            '不用硬夸他好厉害，也别急着做老师。')
+    last_clause = re.split(r'[，,。！!]', line.rstrip('。！! '))[-1].strip()
+    if (previous_work and _LIMIT.match(line)) or (current and _LIMIT.match(last_clause)):
+        return SocialTurn('手边只有这么一点',
+            '一段旋律在你手里唱过好多回，每一回又有点不一样。你很喜欢这件事。',
+            '他提到自己会的那一点。想想就凭这几样，他刚刚做成了什么呀。'
+            '让他听出你也替这几样东西有点得意。别夸没听到的效果，也别急着多教他一招。')
+    if current == 'cover':
+        return SocialTurn('有人把歌唱成自己的样子',
+            '你喜欢唱，也喜欢轮到自己当听众。有人把一首歌带回去，按他的心意重新唱一遍，'
+            '你就会好奇，到了他手里，哪一点变得最像他。',
+            '这回在唱或改编的是他。哪件小事让你一下子想听他那一版了？顺着他说的那个细节聊。'
+            '若他提起想到了你，先回应这份心意。还没听见，别说听出了什么，也不用讲原曲的来历。')
+    if current == 'piece':
+        return SocialTurn('他刚做出了自己的作品',
+            '你知道从脑子里冒出一点旋律，到真能把它唱给别人听，中间隔着多少小事。'
+            '有人刚做完就跑来告诉你，你很容易跟着他雀跃。',
+            '他在跟你分享亲手做的东西。先让他听到你最自然的第一反应，一句完整的惊喜也够了。'
+            '他若有些没底，先听听他的顾虑。没说是第一次就不替他加，没听过或看过就不打分。'
+            '他已经告诉你的事不用重新问，别接连采访。')
+    return None

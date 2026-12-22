@@ -105,7 +105,9 @@ def _run_case(row, prefs, scenes):
         for fragment in check.get('avoid', ()):
             if fragment in text:
                 errors.append(prefix + '不应带入 ' + fragment)
-        if 'outlook' in check and scenes.get(check['outlook']) != refs.outlook:
+        # Knowledge perspectives have stable IDs. Local social turns expose
+        # a title directly. In both cases compare the exact public title.
+        if 'outlook' in check and scenes.get(check['outlook'], check['outlook']) != refs.outlook:
             errors.append(prefix + '日常反应不符')
         if 'memory' in check:
             recall = _recall(row)
