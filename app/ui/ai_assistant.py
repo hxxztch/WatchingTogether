@@ -13,12 +13,13 @@ from app.ai_assistant import (PUBLIC_RULES, CURRENT_TOOL_CAPABILITIES,
                               complete, preferences, private_preferences, save_preferences, transport_preferences)
 from app.ai_private import FIELDS, merge_edits
 from app.ai_personal_context import private_field
+from app.ai_plans import local_plan_turn
 from app.ai_providers import PROVIDERS
 from app.ai_baseline import MODES, author_workspace, combined_habits, personal_settings
 from app.ai_habit_context import SCOPES
 from app.ai_edition import PUBLIC_HEADING, Preview, base_signature
 from app.ai_growth import GrowthTurn
-from app.ai_learning import current_nickname, habit_note, habit_record, mixed_note, record_label
+from app.ai_learning import current_nickname, habit_note, habit_record, mixed_note, plan_date, record_label
 from app.ai_memory_requests import memory_request, temporary_scope
 from app.ai_memory_store import MemoryStore, NotebookSnapshot, StoreError, review_rows
 from app.ai_voice import HABIT_NAMES, habit_label, scoped_key
@@ -177,7 +178,8 @@ class MixedNoteDialog(QDialog):
                     text = habit_label(r.key, r.enabled) + '\n原话　' + r.evidence
                 else:
                     kind = record_label(r) if r.kind == 'event' else '称呼' if r.key == 'name' else '偏好'
-                    text = kind + '　' + r.text
+                    day = plan_date(r)
+                    text = kind + ('　约在 ' + day if day else '') + '　' + r.text
                 lines.append(state + text)
             label = QLabel(title + '   ·   ' + str(len(lines)) + ' 条')
             label.setStyleSheet('color: #784c2b; font-weight: 600;')
@@ -1471,7 +1473,7 @@ class AIAssistantDialog(QDialog):
         # Failed validation and local actions leave the rest available.
         if self.long_reply:
             self._stop_reply()
-        self.history.append({'role': 'user', 'content': message})
+        self.history.append(local_plan_turn(message))
         self.transcript.user(message)
         self.message.clear()
 

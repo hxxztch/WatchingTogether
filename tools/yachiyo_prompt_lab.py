@@ -1,6 +1,8 @@
 """Offline regression of public Yachiyo inputs. No generation, votes or learning."""
 import argparse
 from collections import Counter
+from dataclasses import replace
+from datetime import date, timedelta
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -61,6 +63,10 @@ def _recall(row):
     # not just their count. Never export the random/time-based database IDs.
     records = [personal_record(kind, text, pending=state == 'pending')
                for kind, text, state in row.get('records', ())]
+    if 'record_days_ago' in row:
+        today = date.today()
+        records = [replace(r, recorded=(today - timedelta(days=days)).isoformat())
+                   for r, days in zip(records, row['record_days_ago'])]
     probe = inspect_memory(records, row['ask'])
     if not probe.checked:
         raise ValueError(row['id'] + ' 未能试查合成记忆')

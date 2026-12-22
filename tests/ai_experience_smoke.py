@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 from tools.yachiyo_experience import ROOT, STYLE, Window, Rate, ReviewList, StudyDialog, TopicPicker
 from tools.yachiyo_feedback import Feedback
+from app.ui.ai_plan_preview import PlanPreview
 from app.ui.ai_trial import TrialInspectionDialog
 from app.ai_providers import profile
 
@@ -22,6 +23,48 @@ def mock_service(request, **kwargs):
     messages = json.loads(request.data)['messages']
     assert all('测试评语' not in m['content'] for m in messages)
     return BytesIO(json.dumps({'choices': [{'message': {'content': '最后那声换气呀，我也拿不准。'}}]}).encode())
+
+
+def inspect_calendar(ui, w):
+    w.input.setPlainText('没有发送的草稿')
+    found = []
+
+    def inspect(dialog):
+        dialog.show()
+        ui.processEvents()
+        expected = [[[], [3], [], [1]], [[3], [4], [2], [1]], [[4], [], [], [1]]]
+        for day, results in enumerate(expected):
+            dialog.days.button(day).click()
+            for button, rows in zip(dialog.examples, results):
+                button.click()
+                used = [i for i, (frame, _, _) in enumerate(dialog.rows) if frame.property('match') == 'yes']
+                assert used == rows, (day, button.text(), used)
+        dialog.days.button(1).click()
+        dialog.question.clear()
+        assert not dialog.check.isEnabled()
+        dialog.question.setText('我们今晚看啥来着？')
+        assert not any(hit.text() for _, _, hit in dialog.rows)
+        QTest.keyClick(dialog.question, Qt.Key_Return)
+        assert dialog.rows[3][2].text() and '今天' in dialog.rows[3][1].text()
+        assert dialog.isVisible()
+        dialog.question.setText('我们说好明天晚上看哪一部？')
+        dialog.check.click()
+        assert dialog.rows[-1][2].text() and '明天' in dialog.rows[-1][1].text()
+        dialog.reject()
+        found.append(True)
+
+    with patch('app.ai_memory_store.MemoryStore._open', side_effect=AssertionError('No private notebook')), \
+            patch('app.ai_author.AuthorLibrary.connect', side_effect=AssertionError('No library')), \
+            patch('socket.socket.connect', side_effect=AssertionError('No network')), \
+            patch.object(PlanPreview, 'exec', inspect):
+        w.calendar.click()
+        w.busy(True)
+        assert not w.calendar.isEnabled()
+        w.show_calendar()
+        w.busy(False)
+        assert w.calendar.isEnabled()
+    assert found == [True] and w.input.toPlainText() == '没有发送的草稿' and not w.pane.history
+    w.input.clear()
 
 
 def run():
@@ -33,6 +76,7 @@ def run():
     w.show()
     ui.processEvents()
     with patch('app.ai_assistant._open_chat', side_effect=AssertionError('Demo must be offline')):
+        inspect_calendar(ui, w)
         w.demo.click()
         assert w.waiting and w.demonstrating and len(w.pane.speech) == 3
         assert not w.find_topic.isEnabled()

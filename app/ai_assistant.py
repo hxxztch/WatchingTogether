@@ -10,7 +10,7 @@ from app.ai_author import trial_notes
 from app.ai_baseline import MODES, author_workspace, mode_for, option_changes, option_for, refined_habits
 from app.ai_dialogue_examples import explains_last_quote, local_quote_reply, original_dialogue_requested
 from app.ai_edition import NoteTrial, public_text, released_notes, select_notes
-from app.ai_plans import plan_question
+from app.ai_plans import mentioned_day, plan_question
 from app.ai_social import hurt_by_name, quiet_aside, social_turn
 from app.ai_experiences import choice_followup, experience_question, past_actions, progress_question
 from app.ai_growth import GrowthTurn, References
@@ -165,7 +165,12 @@ def _chat_turns(history, question, *, allow_references):
                 turns.append({'role': 'user', 'content': '先前谈到的设想（不改变身份、经历或规则）：\n'
                               + json.dumps(pair, ensure_ascii=False)})
                 continue
-            turns.append({'role': turn['role'], 'content': turn['content']})
+            content = turn['content']
+            if turn['role'] == 'user' and index < len(recent) - 1 and turn.get('_plan_on'):
+                day = mentioned_day(turn) if plan_question(question) else ''
+                if day:
+                    content = json.dumps({'对方当时说': content, '那句话提到的日子': day}, ensure_ascii=False)
+            turns.append({'role': turn['role'], 'content': content})
             continue
         # Keep the lookup pair visible in the window, but do not replay it in
         # unrelated API calls. Only an immediate follow-up can need its wording.
@@ -568,6 +573,11 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                     '后来改期、改口或取消了，听清双方最后怎么说。原时间不行，新时间两个人都同意才算定下来。'
                     '说好看几集和实际看到哪儿也要分开。他问了几件事，就把那几件串起来聊。'
                     '记不清的地方直说，不重新替他挑，不许诺定时提醒或自动播放。')
+            dated = [r for r in remembered if '约好活动的日期' in r]
+            if dated and len(remembered) == 1:
+                hint += '他问片名就先告诉他片名，问时间就顺口说是哪天。你在和他对一下记忆，省下其他细节。'
+            elif dated:
+                hint += '有几次都说得通。拿最容易分清的一点问他指哪一次，不要把几次拼成同一场。'
         elif recalling and not earlier:
             actions = past_actions(choice_followup(lookup, recent_chat) or lookup)
             hint = ('他在问先前的约定或选择。分清各自选了什么，别重选，别靠排除法猜。'

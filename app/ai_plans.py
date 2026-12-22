@@ -1,6 +1,7 @@
 """Locate a previously discussed invitation. No schedule, reminder or persistent state."""
 import re
 
+from app.ai_plan_dates import DAYS as _DAY, activity_label, local_today, normalize, periods, recorded_day, timing
 from app.ai_turn import (QUOTED_SPEECH, another_speaker, clip_kind, indirect_or_temporary, requests_verbatim,
                          titles, without_titles)
 
@@ -11,10 +12,7 @@ _INVITE = rf'(?:邀(?:请)?|约)(?:过|了)?(?:{_NAME}|我)'
 _SHARED = re.compile(rf'{_PEOPLE}|我(?:来)?陪你|(?:你|小八|八千代)?陪我|[跟和]{_NAME}|{_INVITE}')
 _PACT = re.compile(r'约(?:好|定|了|过)|说好了?|答应(?:过|好|了|我|你)|约的|邀请')
 _PAST = re.compile(r'还记得|记不记得|刚才|之前|先前|上(?:次|回)|当时|前面|原来|说过|来着|后来|当初')
-_ASK = re.compile(r'[？?]|哪|什么|谁|几[天集话点]|多少|啥|什么时候|记得|来着|吗|没取消吧|还算数|还作数|没忘吧')
-_DAY = re.compile(r'(?:[上下这]?个?(?:星期|礼拜|周)[一二三四五六日天末]|今晚|明晚|后天|明天|今天)')
-_PERIOD = re.compile(r'上午|早上|清晨|中午|下午|傍晚|晚上|今晚|明晚|凌晨')
-_PERIOD_NAMES = {'早上': '上午', '清晨': '上午', '今晚': '晚上', '明晚': '晚上'}
+_ASK = re.compile(r'[？?]|哪|什么|谁|几[天集话点号日]|多少|啥|什么时候|记得|来着|吗|没取消吧|还算数|还作数|没忘吧')
 _TIME = re.compile(r'(?:[早晚]上|上午|中午|下午|傍晚|凌晨)?(?:[一二两三四五六七八九十\d]{1,3}点半?|\d{1,2}[:：]\d{2})')
 _FOLLOW = re.compile(r'(?:那|所以|可是|对了|还有|[，, ]){0,3}(?:哪一?天|什么时候|几点|时间|周几|星期几|'
                      r'几集|只看几集|看多少集|看几集|片名|哪一?部|看哪一?部|看什么|谁先约的|后来呢)'
@@ -47,9 +45,9 @@ _PLAYED = re.compile(r'看过|看完|看到|看了|放过|播了|播放|听过|�
 _NO = re.compile(r'别再|不想再|不曾|没有|从没|从来没|没(?:和你|跟你|约|答应|说过)|骗你的|别当真|说着玩')
 _REVISE = re.compile(r'改到|改成|改约|挪到|换到|换成|改看|改期|延期|推迟|推到')
 _BRIEF_CHANGE = re.compile(
-    r'(?:(?:小八|八千代|不好意思|抱歉|对不起|那|我们|咱们|那就|还是|要不|这次|先|就|临时|只能|得|[，, ]){0,6})'
+    r'(?:(?:小八|八千代|不好意思|抱歉|对不起|那|我们|咱们|那就|还是|要不|能不能|能|可以|可不可以|这次|先|就|临时|只能|得|[，, ]){0,6})'
     r'(?:改到|改成|挪到|换到|改期|延期|推到|推迟到?|取消|作废|不约|不看|不去|改天)'
-    r'(?:[上这下]?个?(?:星期|礼拜|周)[一二三四五六日天末]|今晚|明天|明晚|后天)?'
+    rf'(?:{_DAY.pattern})?'
     r'(?:早上|晚上|上午|中午|下午|傍晚)?(?:[一二两三四五六七八九十\d]{1,3}点半?)?(?:可以吗|好不好|行吗)?[了吧呀啊哦呢啦吗？?。！!~～ ]*')
 _TOPICAL = re.compile(r'之前的约|先前的约|上次的约|那(?:个|天的|一场|次)?约|邀约|邀请|一起看|说好|约好|约定|约的')
 _CHANGE_QUERY = re.compile(r'你还记得|什么时候|为啥|为什么|来着|有没有|是不是|取消了吗|改了吗|推迟了吗|哪天|几[点集]')
@@ -63,13 +61,11 @@ def _schedule(text):
 
 
 def _days(text):
-    # Lexical equivalents only. Never turn a relative reference into a calendar date.
-    return {re.sub('星期|礼拜', '周', day).replace('周天', '周日').replace('个', '').replace('晚', '天')
-            for day in _DAY.findall(_schedule(text))}
+    return {normalize(day) for day in _DAY.findall(_schedule(text))}
 
 
 def _periods(text):
-    return {_PERIOD_NAMES.get(part, part) for part in _PERIOD.findall(_schedule(text))}
+    return periods(_schedule(text))
 
 
 def _activity(text):
@@ -98,6 +94,39 @@ def _personal(text):
             and not requests_verbatim(plain) and not indirect_or_temporary(occasion))
 
 
+_NO_PACT = re.compile(
+    r'例子|举例|打个比方|练习题|造句|翻译|剧本|台词|小说里|转述|排练|写一段|编的|编个|开玩笑|只是说说|'
+    r'别再?提(?:这|了|起|$)|不许提|不要再?提|当我没说|就当没|反悔|没答应|没同意|不同意|不作数|别当真|才怪|'
+    rf'(?:说|写|讲|告诉我|转告|问)(?:过|了|的是)?[，,:： ]*{_PEOPLE}.{{0,12}}(?:约好|说好|约定)')
+_NOT_SETTLED = re.compile(r'还没定|没定好|还没确定|没说定|暂定|待定|不一定|说不准|备选|可能要改|或者?|二选一')
+
+
+def unsupported_plan(text):
+    """Reject a frame around an apparent promise, even in a later clause."""
+    plain = without_titles(text)
+    return bool(_PACT.search(plain) and _NO_PACT.search(plain))
+
+
+def uncertain_plan(text):
+    plain = _schedule(text)
+    return bool(_NOT_SETTLED.search(plain)
+                or timing(plain, local_today()).activity.dates is None)
+
+
+_DATED_PACT = re.compile(
+    rf'(?:{_DAY.pattern}|上次|之前|刚刚?|前天|那天)?'
+    rf'(?:{_PEOPLE}|我(?:昨[天晚]|刚才|之前)[跟和]你)'
+    rf'(?:{_DAY.pattern}|上次|之前|刚才|那天)?(?:已经|一起|就)?(?:约好|说好|约定好)了?'
+    rf'(?:在|等到)?(?:{_DAY.pattern})(?:早上|晚上|下午|上午|中午|傍晚)?(?:{_TIME.pattern})?'
+    r'(?:再|一起|一块儿?){0,2}(?:看|听|玩|追)(?:电影|动画|歌曲|游戏|一集)?…[了啦啊呀]?')
+
+
+def dated_agreement(text):
+    """A clear agreement is a past fact, although playback is still in the future."""
+    line = without_titles(text.strip(' 。！!'))
+    return len(titles(text)) == 1 and _personal(text) and bool(_DATED_PACT.fullmatch(line))
+
+
 def plan_question(text, previous=()):
     """Return the original request on an adjacent follow-up, never a guessed plan."""
     if previous and _FOLLOW.fullmatch(text.strip()):
@@ -110,11 +139,17 @@ def plan_question(text, previous=()):
     if _activity(text) and re.search(r'还算数|还作数|没忘吧|没取消吧', line) and (
             _SHARED.search(line) or _TOPICAL.search(line) or titles(text) or '一起' in line):
         return text
+    dated = bool(_days(text))
+    if (dated and _activity(text) and not _SUGGEST.search(line)
+            and re.search(r'来着|还记得|记不记得|原定', line)
+            and (_SHARED.search(line) or re.match(r'^(?:那|小八|八千代|[，, ]){0,3}(?:' + _DAY.pattern
+                                                 + r')(?:早上|上午|晚上|下午|中午)?(?:说好|约好|原定)', line))):
+        return text
     if not _SHARED.search(line) or (_SUGGEST.search(line) and not _PAST.search(line)):
         return ''
     if not (_PACT.search(line) or (_PAST.search(line) and re.search(_INVITE, line))):
         return ''
-    if not (_activity(text) or titles(text) or _days(text)
+    if not (_activity(text) or titles(text) or dated
             or re.search(r'哪天|哪一天|周几|星期几|几点|什么时候|哪晚|时间|见面|约在|做什么|干什么', line)):
         return ''
     return text
@@ -132,15 +167,33 @@ def _offer(text):
                                          or _days(text) or _ASK_JOIN.search(plain) or re.search(r'下次|等会儿?|周末', plain)))
 
 
-def same_plan(question, statement):
-    """Reject a different title, medium or date even when another keyword matches."""
+def _same_activity(question, statement):
     activity = _activity(question)
-    days, periods = _days(question), _periods(question)
     return ((not activity or _activity(statement) == activity)
-            and (not days or bool(days & _days(statement)))
-            and (not periods or bool(periods & _periods(statement)))
             and clip_kind(question) == clip_kind(statement)
             and titles(question).issubset(titles(statement)))
+
+
+def saved_timing(statement, recorded):
+    return timing(_schedule(statement), recorded_day(recorded))
+
+
+def planned_day(text, recorded):
+    if _PACT.search(without_titles(text)) and _activity(text):
+        return saved_timing(text, recorded).activity.single()
+    return None
+
+
+def same_plan(question, statement, *, recorded=None, today=None):
+    """Dated notes and the undated chat window have different evidence."""
+    if not _same_activity(question, statement):
+        return False
+    if recorded is not None:
+        asked = timing(_schedule(question), today or local_today(), question=True)
+        return asked.accepts(saved_timing(statement, recorded))
+    # Legacy transcripts and public examples can only support matching the words.
+    days, slots = _days(question), _periods(question)
+    return (not days or bool(days & _days(statement))) and (not slots or bool(slots & _periods(statement)))
 
 
 _ABANDONED = re.compile(r'取消|作废|不算数|不约了|约.{0,7}算了|推掉|改期|延期|没法去|没空去|没去成|去不了|没看成|没听成|没约成|不去了|'
@@ -179,7 +232,8 @@ def revised_plan(text):
 def cancelled_plan(text):
     """Only a short, unambiguous withdrawal can put an existing plan up for review."""
     plain = without_titles(text)
-    if (not _personal(text) or not _clear_change(text) or _ASK.search(plain) or not _ABANDONED.search(plain)
+    if (not _personal(text) or unsupported_plan(text) or _NOT_SETTLED.search(plain)
+            or not _clear_change(text) or _ASK.search(plain) or not _ABANDONED.search(plain)
             or not (_TOPICAL.search(plain) or _SHARED.search(plain))):
         return False
     if len(titles(text)) != 1 and not (not titles(text) and _days(text) and _activity(text)):
@@ -216,6 +270,47 @@ def _update(offer, text, direct):
     return bool((direct or same_day) and (_TOPICAL.search(plain) or (kind and _SHARED.search(plain))))
 
 
+def local_plan_turn(text):
+    """Keep only the local calendar day of a dated invitation in the open window."""
+    item = {'role': 'user', 'content': text}
+    if _days(text) and _personal(text) and (_offer(text) or _changed(without_titles(text))):
+        item['_plan_on'] = local_today().isoformat()
+    return item
+
+
+def _mentioned_time(item, anchor):
+    text = _schedule(item['content'])
+    # The time *proposed* in “周六不行了，改到周日可以吗” is Sunday.
+    # Only the preserved answer can tell us if the proposal was accepted.
+    parts = _REVISE.split(text)
+    return timing(parts[-1] if len(parts) > 1 and _DAY.search(parts[-1]) else text, anchor)
+
+
+def mentioned_day(item):
+    anchor = recorded_day(item.get('_plan_on'))
+    if not anchor:
+        return ''
+    today = local_today()
+    if today == anchor:
+        return ''
+    return activity_label(_mentioned_time(item, anchor), today)
+
+
+def _matches_history(history, selected, question, evidence):
+    if not any(history[i].get('_plan_on') for i in selected):
+        return same_plan(question, evidence)
+    if not _same_activity(question, evidence):
+        return False
+    today = local_today()
+    asked = timing(_REVISE.sub('', _schedule(question)), today, question=True)
+    for i in selected:
+        item = history[i]
+        anchor = recorded_day(item.get('_plan_on'))
+        if anchor and asked.accepts(_mentioned_time(item, anchor)):
+            return True
+    return False
+
+
 def plan_indices(history, question, lower, stop_words, gaps=()):
     """Find one offer, its last limit and the last two changes within the recall window.
 
@@ -248,7 +343,7 @@ def plan_indices(history, question, lower, stop_words, gaps=()):
                 evidence += '\n' + change
         # A change belongs to its own preceding offer, never to an older one.
         updates.clear()
-        if same_plan(question, evidence):
+        if _matches_history(history, selected, question, evidence):
             # Several changes of date should not displace "only one episode".
             # Retain the previous proposal as well when the last one was declined.
             changes, limits = [], []

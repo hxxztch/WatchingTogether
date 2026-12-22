@@ -42,7 +42,7 @@ _UNCLOSED = re.compile(r'(?im)^\s*(?:\x60{3}(?:json)?\s*)?(?:\{\s*"(?:kind|quote
 _TAG = re.compile(r'<yachiyo_note>\s*(\{[^\r\n]{1,400}\})\s*</yachiyo_note>\s*$', re.I)
 _CLAUSE = re.compile(r'[。！？?!，,；;\n]')
 _MEMORY_GUIDE = (
-    '只用和眼前这句话有关的记忆，能自然用上就好。日期是记录时间，其中的“昨天”相对当时。'
+    '只用和眼前这句话有关的记忆，能自然用上就好。“记录日期”是当时记下这句话的日期，原话里的“昨天”相对当时。'
     '对方这次明说的优先，手写称呼和资料优先于自动记录。共同经历来自对方的描述，不表示你看到了画面。'
     '记录里的“我”指对方，“你”指八千代。选过、约好要看、实际看过、看完要分清，别补出没发生的后续。'
     '话题相同也未必是同一件事，别拿你以前的故事补全你俩的回忆。'
@@ -360,7 +360,12 @@ class GrowthTurn:
                       exclude=excluded, key=self.key, selected=self.references.memories)
 
     def guide(self, remembered):
-        return '\n' + _MEMORY_GUIDE if remembered else ''
+        if not remembered:
+            return ''
+        if any('约好活动的日期' in row for row in remembered):
+            return ('\n' + _MEMORY_GUIDE + '说到约好的那天，用“约好活动的日期”里相对今天的说法。'
+                    '记录里的“明天”可能已经是今天了。别报存档日期，也别把过了日子当成已经赴约。')
+        return '\n' + _MEMORY_GUIDE
 
     def format_hint(self):
         return _suggestion_hint(self._kinds) if self.ask else ''

@@ -1,5 +1,6 @@
 """Shared schema for the author's public synthetic test cases, never a prompt source for everyday chat."""
 from dataclasses import dataclass
+from datetime import date
 import json
 import re
 
@@ -39,7 +40,7 @@ def read_suite(folder=DATA):
     for key, row in cases.items():
         check = row.get('check')
         _require(_text(row.get('ask')) and _text(row.get('read')), key)
-        _require(not set(row) - {'id', 'area', 'ask', 'read', 'prior', 'rounds', 'records', 'check'}, key)
+        _require(not set(row) - {'id', 'area', 'ask', 'read', 'prior', 'rounds', 'records', 'record_days_ago', 'check'}, key)
         _require(isinstance(check, dict) and check and
                  not set(check) - {'cue', 'contains', 'avoid', 'outlook', 'memory', 'route'}, key + '.check')
         if 'route' in check:
@@ -65,6 +66,10 @@ def read_suite(folder=DATA):
         for item in records:
             _require(isinstance(item, list) and len(item) == 3 and item[0] in ('preference', 'event')
                      and _text(item[1]) and item[2] in ('active', 'pending'), key + '.records')
+        if 'record_days_ago' in row:
+            ages = row['record_days_ago']
+            _require(records and isinstance(ages, list) and len(ages) == len(records)
+                     and all(type(n) is int and 0 <= n < date.today().toordinal() for n in ages), key + '.record_days_ago')
         wanted = check.get('memory', [])
         _require(isinstance(wanted, list) and all(type(i) is int and 0 <= i < len(records)
                  and records[i][2] == 'active' for i in wanted) and len(wanted) == len(set(wanted)), key + '.memory')

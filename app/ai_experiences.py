@@ -236,11 +236,20 @@ def explicit_partial(text):
     return ''
 
 
+def completed_agreement(plain):
+    # “说好要看的《…》，最后看完了吗？” needs evidence of playback.
+    return re.search(r'(?:约好|约定|说好).{0,50}([看听玩])(?:完|过|了)', plain)
+
+
 def past_actions(text):
     """Return an action filter only when the question is about an earlier experience."""
     plain = prose(text)
     if plan_question(text):
         return {'pact'}
+    done = completed_agreement(plain)
+    if done and _ASK.search(plain) and _PARTICIPANTS.search(plain):
+        action = {'看': 'watch', '听': 'listen', '玩': 'play'}[done[1]]
+        return {action}
     # “约好下次看了吗” asks about an earlier agreement even with a future date.
     if (_PARTICIPANTS.search(plain) and _ACTIONS['pact'].search(plain) and _ASK.search(plain)
             and not re.search(r'要不要|能不能|可不可以|不如|如果|要是|想不想', plain)):

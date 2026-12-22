@@ -4,9 +4,11 @@ import re
 import unicodedata
 
 from app.ai_dialogue_examples import original_dialogue_requested
-from app.ai_plans import cancelled_plan, plan_interaction, plan_question, revised_plan, same_plan, unrelated_plan
+from app.ai_plan_dates import activity_label, local_today
+from app.ai_plans import (cancelled_plan, dated_agreement, plan_interaction, plan_question, revised_plan, same_plan,
+                          saved_timing, uncertain_plan, unrelated_plan, unsupported_plan)
 from app.ai_experiences import (SPEAKER_PAIR, activities, agreed_plan, attributed_choices, choice_followup, clauses, clip_kind,
-                                corrected_text, denies_attribution, disowned, event_correction, event_denial,
+                                completed_agreement, corrected_text, denies_attribution, disowned, event_correction, event_denial,
                                 experience_question, explicit_partial, fictional_experience, named_details, negated_claim, outside_experience,
                                 past_actions, position_known, progress_clauses, progress_question, prose, reported_event,
                                 shared_progress)
@@ -376,7 +378,7 @@ def _already_shared(phrase):
     activity = re.sub(r'《[^》]+》', '《作品》', first)
     if activity.endswith(('吧', '吧啊', '对不对', '才怪')) or re.search(r'要不|不如|能不能|可不可以|好不好|行不行', activity):
         return False
-    if agreed_plan(first):
+    if agreed_plan(first) or dated_agreement(first):
         return True
     return ((_SHARED.search(activity) or shared_progress(first))
             and not negated_claim(phrase) and not any(w in activity for w in _NOT_EVENT))
@@ -572,12 +574,22 @@ def record_label(row, *, short=False):
     return '经历' if short else '共同经历'
 
 
+def plan_date(row, *, today=None):
+    """The planned date is a display hint, never a replacement for the original words."""
+    if (row.kind != 'event' or row.key.startswith('pact/') or row.origin in ('dispute', 'choose_event')
+            or activities(row.text) != {'pact'}):
+        return ''
+    return activity_label(saved_timing(row.text, row.first_recorded), today or local_today())
+
+
 def _plan_disputes(text, records, key):
     if not records or not cancelled_plan(text) or not safe_personal(text, key):
         return []
+    today = local_today()
     matches = [r for r in records if r.kind == 'event' and r.state == 'active' and r.enabled
                and not r.key.startswith('pact/') and activities(r.text) == {'pact'}
-               and safe_to_keep(r.text, key) and not other_company(r.text) and same_plan(text, r.text)]
+               and safe_to_keep(r.text, key) and not other_company(r.text)
+               and same_plan(text, r.text, recorded=r.first_recorded, today=today)]
     return _verify_events(matches, text, False)
 
 
@@ -734,10 +746,18 @@ def proposals_for(message, key='', *, records=()):
                                   r'也(?:很|挺|更|不太|不)?(?:喜欢|爱[吃喝看听玩]|讨厌)', obj)
                 proposals.append(_taste_proposal(taste, preceding, uncertain or bool(mixed), key))
         elif (_PACT.fullmatch(phrase) or _already_shared(phrase)) and not other_company(text) and not asks_instead_of_tells(phrase):
-            if changed_plan and activities(phrase) == {'pact'}:
+            pact = activities(phrase) == {'pact'} and not _PACT.fullmatch(phrase)
+            if pact and (changed_plan or unsupported_plan(text)):
                 continue
-            proposals.append(personal_record('event', phrase, pending=uncertain))
-            if not uncertain and not _PACT.fullmatch(phrase):
+            pending = uncertain
+            if pending and not correction and dated_agreement(phrase):
+                # “明晚” and “明天晚上” are the same degree of certainty. Keep all
+                # other doubt markers, including those elsewhere in the message.
+                pending = any(w in plain for w in _UNCERTAIN if w != '明天')
+            if pact and uncertain_plan(text):
+                pending = True
+            proposals.append(personal_record('event', phrase, pending=pending))
+            if not pending and not _PACT.fullmatch(phrase):
                 preceding_event = proposals[-1]
     # An explicit replacement in the same message settles the matter on its own.
     stated = {r.subject for r in proposals if r.kind == 'preference' and r.origin != 'dispute'}
@@ -864,7 +884,8 @@ def _invited_work(row, invitation, scopes):
                      or reported_event(row.text)))
 
 
-def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exclude=(), key='', selected=None):
+def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exclude=(), key='', selected=None,
+           today=None):
     """Return a few relevant, approved data points. No prompts or notebook metadata."""
     follow = choice_followup(question, previous)
     if (not eligible(question, key) or denied_inference(question) or event_denial(question) or event_correction(question)
@@ -900,7 +921,8 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
     named_pact = _PACT_TERM.search(words_only) if actions == {'pact'} else None
     invitation_subject = plan_question(subject) if actions == {'pact'} and not named_pact else ''
     # A fresh invitation or an update should not retrieve earlier viewings by title.
-    if not actions and (plan_interaction(subject) or revised_plan(subject)):
+    if ((not actions and plan_interaction(subject))
+            or (revised_plan(subject) and not invitation_subject)):
         return []
     if reconsidered(subject) and _MY_TASTE.search(words_only):
         return []
@@ -948,6 +970,10 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
     general_taste = _GENERAL_TASTE.fullmatch(plain)
     details = named_details(subject, actions)
     clip = clip_kind(subject)
+    if actions != {'pact'} and completed_agreement(words_only) and not works:
+        # A past plan does not identify which of the completed works they mean.
+        return []
+    today = today or local_today()
     ranked = []
     for r in usable_records(records):
         if (r.book != 'memories' or not r.enabled
@@ -956,8 +982,13 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
         if invitation and not _invited_work(r, invitation, scopes):
             continue
         if r.kind == 'event' and r.origin == 'chat' and (
-                other_company(r.text) or reported_event(r.text) or (negated_claim(r.text) and not explicit_partial(r.text))):
+                other_company(r.text) or reported_event(r.text) or unsupported_plan(r.text)
+                or (negated_claim(r.text) and not explicit_partial(r.text))):
             # Ignore older automatic misattributions without erasing the user's original record.
+            continue
+        if (r.kind == 'event' and not actions and not general_event and activities(r.text) == {'pact'}
+                and not r.key.startswith('pact/')):
+            # Mentioning a title or wishing to watch it does not ask about our plans.
             continue
         if r.kind == 'event' and my_taste and not history:
             continue
@@ -1006,7 +1037,7 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
                           or (works and not works.intersection(titles(r.text)))
                           or (actions == {'choice'} and not works.issubset(titles(r.text)))):
             continue
-        if invitation_subject and not same_plan(invitation_subject, r.text):
+        if invitation_subject and not same_plan(invitation_subject, r.text, recorded=r.first_recorded, today=today):
             continue
         if actions.intersection({'watch', 'listen'}) and clip_kind(r.text) != clip:
             continue
@@ -1088,5 +1119,10 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
         ranked = first + [pair for pair in ranked if pair not in first]
     if selected is not None:
         selected.extend((r.uid, r.changed) for _, r in ranked[:3])
-    return [{'种类': record_label(r), '内容': r.text, '记录日期': r.first_recorded[:10]}
-            for _, r in ranked[:3]]
+    def describe(r):
+        note = {'种类': record_label(r), '内容': r.text, '记录日期': r.first_recorded[:10]}
+        label = plan_date(r, today=today)
+        if label:
+            note['约好活动的日期'] = label
+        return note
+    return [describe(r) for _, r in ranked[:3]]

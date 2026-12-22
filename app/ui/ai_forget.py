@@ -3,6 +3,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QComboBox, QDialog, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QListWidgetItem, QMessageBox, QPushButton, QVBoxLayout)
 
+from app.ai_learning import plan_date, record_label
 from app.ai_memory_store import MemoryStore, StoreError, disputed_versions
 from app.ai_voice import habit_label
 
@@ -19,7 +20,10 @@ def _summary(row):
     if row.kind == 'habit':
         return ('跟随默认 · ' + habit_label(row.key) if row.origin == 'reset'
                 else '交流习惯 · ' + habit_label(row.key, row.enabled))
-    return ('偏好 · ' if row.kind == 'preference' else '共同经历 · ') + row.text
+    if row.kind == 'preference':
+        return '偏好 · ' + row.text
+    day = plan_date(row)
+    return record_label(row) + (' · 约在 ' + day if day else '') + ' · ' + row.text
 
 
 class MemoryRemovalDialog(QDialog):
@@ -117,7 +121,8 @@ class MemoryRemovalDialog(QDialog):
             state = {'active': '当前', 'replaced': '已替换', 'pending': '待确认'}[row.state]
             if row.version in paused:
                 state = '待核对'
-            text = row.changed[:10] + '  ·  ' + state + '    ' + summary
+            text = ((row.first_recorded[:10] + ' 记下' if row.kind == 'event' else row.changed[:10])
+                    + '  ·  ' + state + '    ' + summary)
             if row.evidence and row.evidence != row.text:
                 text += '\n原话  ' + row.evidence
             item = QListWidgetItem(text)

@@ -1,0 +1,173 @@
+"""A self-contained example of the calendar used when recalling an agreement."""
+from dataclasses import replace
+from datetime import date, timedelta
+
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import (QButtonGroup, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QPushButton, QSizePolicy, QVBoxLayout)
+
+from app.ai_learning import personal_record, plan_date, recall
+
+
+_BASE = date(2026, 12, 31)
+_EXAMPLES = (
+    (-3, '我们约好明晚八点一起看《灯下小猫》。'),
+    (-2, '昨晚我们一起看完了《窗边的风车》。'),
+    (0, '我们约好明天早上一起看《风筝》。'),
+    (0, '我们约好明晚八点一起看《纸船邮局》。'),
+    (0, '咱们说好后天晚上一起看《青苔邮筒》。'),
+)
+_QUESTIONS = (
+    ('今晚', '我们今晚看什么来着？'),
+    ('明晚', '咱们约好明晚一起看哪部？'),
+    ('今天早上', '记得我们约好今天早上看什么吗？'),
+    ('看完了哪部', '我们上次一起看完了哪一部？'),
+)
+_STYLE = """
+QFrame#planRows { background: #fdfbf8; border: 1px solid #e7dfd5; border-radius: 12px; }
+QFrame#planRow { background: transparent; border: 1px solid transparent; border-radius: 8px; }
+QFrame#planRow[match="yes"] { background: #fae9da; border-color: #db9a6c; }
+QLabel#stamp { color: #806453; font-size: 12px; }
+QLabel#state { color: #964d27; font-weight: 600; }
+QLabel#words { color: #483832; font-size: 14px; }
+QLabel#local { color: #426853; padding: 4px 10px; background: #e4efe4; border-radius: 10px; }
+QPushButton#date { padding: 8px 12px; }
+QPushButton#date:checked { background: #7b4935; color: #ffffff; border-color: #7b4935; }
+"""
+
+
+def _example(day, words):
+    stamp = (_BASE + timedelta(days=day)).isoformat() + 'T19:20:00+08:00'
+    return replace(personal_record('event', words), recorded=stamp, changed=stamp)
+
+
+def _text(layout, value, style, stretch=0):
+    label = QLabel(value)
+    label.setObjectName(style)
+    label.setTextFormat(Qt.PlainText)
+    layout.addWidget(label, stretch)
+    return label
+
+
+def _button(parent, text, fn):
+    button = QPushButton(text)
+    button.setAutoDefault(False)
+    button.clicked.connect(fn)
+    parent.addWidget(button)
+    return button
+
+
+class PlanPreview(QDialog):
+    """Only five invented records in memory. No chat, profile or notebook handle."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle('跨日约定 · 离线试查')
+        self.setStyleSheet(_STYLE)
+        self.setMinimumWidth(632)
+        self.resize(742, 576)
+        self.records = tuple(_example(*pair) for pair in _EXAMPLES)
+        main = QVBoxLayout(self)
+        main.setContentsMargins(20, 16, 20, 16)
+        main.setSpacing(10)
+        header = QHBoxLayout()
+        main.addLayout(header)
+        _text(header, '换一天问，小八还记得吗？', 'cardTitle', 1)
+        _text(header, '离线试查', 'local')
+        _text(main, '下面有五条虚构记录。切换提问日期，看看同一句「今晚」会想起哪一场。', 'subtle')
+        days = QHBoxLayout()
+        main.addLayout(days)
+        self.days = QButtonGroup(self)
+        for offset, caption in enumerate(('12 月 31 日  ·  周四', '1 月 1 日  ·  周五', '1 月 2 日  ·  周六')):
+            day = _button(days, caption, self.inspect)
+            day.setCheckable(True)
+            day.setObjectName('date')
+            day.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            day.setAccessibleName('假如今天是 ' + caption)
+            self.days.addButton(day, offset)
+        self.days.button(1).setChecked(True)
+        query = QHBoxLayout()
+        main.addLayout(query)
+        self.question = QLineEdit(_QUESTIONS[0][1])
+        self.question.setAccessibleName('试查一句话')
+        self.question.setPlaceholderText('试试问你们约好了哪天看《风筝》')
+        self.question.setMaxLength(180)
+        self.question.returnPressed.connect(self.inspect)
+        self.question.textChanged.connect(self.reset)
+        query.addWidget(self.question, 1)
+        self.check = _button(query, '试查这句', self.inspect)
+        self.check.setObjectName('primary')
+        choices = QHBoxLayout()
+        main.addLayout(choices)
+        _text(choices, '换个问法', 'subtle')
+        self.examples = []
+        for caption, text in _QUESTIONS:
+            button = _button(choices, caption, lambda _, t=text: self.fill(t))
+            button.setToolTip(text)
+            self.examples.append(button)
+        choices.addStretch()
+        self.summary = _text(main, '', 'state')
+        self.summary.setAccessibleName('试查结果')
+        card = QFrame()
+        card.setObjectName('planRows')
+        main.addWidget(card, 1)
+        rows = QVBoxLayout(card)
+        rows.setContentsMargins(6, 6, 6, 6)
+        rows.setSpacing(1)
+        self.rows = []
+        for record in self.records:
+            line = QFrame()
+            line.setObjectName('planRow')
+            rows.addWidget(line, 1)
+            base = QHBoxLayout(line)
+            base.setContentsMargins(10, 5, 10, 5)
+            stamp = _text(base, record.first_recorded[5:10].replace('-', '/') + '  记下', 'stamp')
+            stamp.setMinimumWidth(75)
+            words = QVBoxLayout()
+            words.setSpacing(1)
+            base.addLayout(words, 1)
+            _text(words, record.text, 'words')
+            when = _text(words, '', 'stamp')
+            hit = _text(base, '', 'state')
+            hit.setMinimumWidth(65)
+            self.rows.append((line, when, hit))
+        footer = QHBoxLayout()
+        main.addLayout(footer)
+        _text(footer, '只查这里的示例，不读取私人记忆。你输入的话不会发送或保存。', 'subtle', 1)
+        _button(footer, '关闭', self.reject)
+        self.inspect()
+
+    def fill(self, text):
+        self.question.setText(text)
+        self.inspect()
+
+    def reset(self):
+        self.check.setEnabled(bool(self.question.text().strip()))
+        self.show_matches([])
+        self.summary.setText('按回车或点「试查这句」查看结果。')
+
+    def inspect(self):
+        question = self.question.text().strip()
+        if not question:
+            self.reset()
+            return
+        selected = []
+        recall(self.records, question, today=self.today, selected=selected)
+        self.show_matches(selected)
+        self.summary.setText(f'这句话会用到 {len(selected)} 条记录' if selected else
+                             '这五条里没有合适的记录。试试换一个日期或问法。')
+
+    @property
+    def today(self):
+        return _BASE + timedelta(days=self.days.checkedId())
+
+    def show_matches(self, selected):
+        for record, (line, when, hit) in zip(self.records, self.rows):
+            day = plan_date(record, today=self.today)
+            when.setText('约在 ' + day if day else '共同经历  ·  已看完')
+            match = (record.uid, record.changed) in selected
+            hit.setText('本轮用到' if match else '')
+            line.setProperty('match', 'yes' if match else 'no')
+            line.style().unpolish(line)
+            line.style().polish(line)
+            line.update()

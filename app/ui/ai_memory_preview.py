@@ -4,6 +4,7 @@ from PySide6.QtGui import QColor, QFont, QTextCursor
 from PySide6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QListWidget,
                                QPlainTextEdit, QPushButton, QTextEdit, QVBoxLayout)
 
+from app.ai_learning import plan_date, record_label
 from app.ai_memory_store import usable_records
 from app.ai_trial import compare_habit_example, compare_memory_example, inspect_memory
 
@@ -129,8 +130,12 @@ class MemoryPreviewDialog(QDialog):
         self.detail.show()
         for pointer in self.matches:
             row = self.records[pointer]
-            label = '共同经历' if row.kind == 'event' else '个人偏好'
-            self.items.addItem(row.first_recorded[:10] + '　' + label + '　' + row.text.replace('\n', ' '))
+            label = record_label(row)
+            stamp = row.first_recorded[:10]
+            day = plan_date(row)
+            if day:
+                stamp = '约在 ' + day + '　记录于 ' + stamp
+            self.items.addItem(stamp + '　' + label + '　' + row.text.replace('\n', ' '))
         self.items.setCurrentRow(0)
 
     def show_summary(self, text):

@@ -10,6 +10,7 @@ from uuid import uuid4
 from app.ai_baseline import author_workspace, local_root, refined_habits
 from app.ai_habit_context import UNASSIGNED
 from app.ai_personal_context import check_personal
+from app.ai_plans import planned_day
 from app.ai_providers import _dpapi
 from app.ai_taste import REMEMBER_KEYS
 from app.ai_turn import titles
@@ -193,6 +194,23 @@ def move_habit(rows, proposal, *, reviewed=None):
                     origin='approval' if source.origin == 'approval' else 'confirmed',
                     evidence=(source.evidence + '　' + proposal.evidence)[:240])
     return MemoryStore._merge(rows, moved)
+
+
+def _event_key(rows, item):
+    """Separate identical relative promises made on different dates, including pending reviews."""
+    same_text = [r for r in rows if r.kind == 'event' and r.state != 'replaced'
+                 and r.text == item.text and r.origin not in ('dispute', 'choose_event')]
+    if not same_text:
+        return item.key
+    planned = planned_day(item.text, item.first_recorded)
+    if planned:
+        for row in same_text:
+            if planned_day(row.text, row.first_recorded) == planned:
+                return row.key
+        # Use the same opaque family keys as edits. Never rename an existing row,
+        # which may already have a pending correction tied to its exact version.
+        return 'event/' + item.uid
+    return next((r.key for r in same_text if r.state == 'active' and r.key.startswith('event/')), item.key)
 
 
 def _check_reference(item, rows, paused):
@@ -382,10 +400,7 @@ class MemoryStore:
                 item = replace(item, key=group, targets='', evidence='', recorded=source.first_recorded)
         elif item.kind == 'event' and item.key.startswith('text/'):
             # A repeated statement after a correction must not create a second active copy.
-            group = next((r.key for r in rows if r.kind == 'event' and r.state == 'active'
-                          and r.key.startswith('event/') and r.text == item.text), None)
-            if group:
-                item = replace(item, key=group)
+            item = replace(item, key=_event_key(rows, item))
         kept = []
         for old in rows:
             if old.subject != item.subject:

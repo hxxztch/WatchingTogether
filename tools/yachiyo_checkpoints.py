@@ -29,6 +29,8 @@ FIXED = {
 # Optional additions. Checkpoints created before these features remain usable.
 EXTRA_FILES = {'evaluations/yachiyo/dialogue_02.md', 'tools/yachiyo_comparisons.py'}
 LIVE_TOPICS = {
+    'X217': '今晚看什么来着', 'X218': '她答应改期了吗', 'X219': '新窗口的同一个问题', 'X220': '今晚陪我看场电影',
+    'X221': '先别翻之前的聊天', 'X222': '说好的是小林和我',
     'X191': '从一张松饼到整个月读', 'X192': '谁发现脚下的秘密', 'X193': '一桶枫糖够吗', 'X194': '划一艘黄油小船',
     'X195': '真的统计过吗', 'X196': '公式书也这样说吗', 'X197': '那时你吃得到吗', 'X198': '只问地图的样子',
     'X199': '小八喜欢松饼吗', 'X200': '回到厨房', 'X201': '给松饼店取个名', 'X202': '两只不同色的袜子',

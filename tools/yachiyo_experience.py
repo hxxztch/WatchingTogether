@@ -25,6 +25,7 @@ from app.ai_trial import inspect_trial, trial_route
 from app.ai_turn import RECENT_MESSAGES
 from app.ui.ai_assistant import ChatWorker
 from app.ui.ai_pet import AIPetWidget
+from app.ui.ai_plan_preview import PlanPreview
 from app.ui.ai_trial import TrialInspectionDialog, TrialPane, label
 from app.ui.shell import WARM_STYLE
 from tools.yachiyo_feedback import Feedback, Review, read_study, verify
@@ -652,9 +653,13 @@ class Window(QDialog):
         self.pet = AIPetWidget()
         self.pet.setMaximumWidth(315)
         sidebar.addWidget(self.pet, 1)
-        self.demo = action('离线演示逐句回复', self.demonstrate)
+        offline_actions = row(sidebar)
+        self.demo = action('逐句演示', self.demonstrate)
         self.demo.setToolTip('播放三句预写对白，试试等待和停止。不会请求模型或写入聊天历史。')
-        sidebar.addWidget(self.demo)
+        offline_actions.addWidget(self.demo)
+        self.calendar = action('跨日约定', self.show_calendar)
+        self.calendar.setToolTip('用五条虚构记录试查约定。只在本机运行，不动真实记忆。')
+        offline_actions.addWidget(self.calendar)
         studies = row(sidebar)
         self.drafts = action('我来改对白', self.edit_drafts)
         studies.addWidget(self.drafts)
@@ -815,6 +820,15 @@ class Window(QDialog):
             self.status.setText(f"已填入 {len(case['prior'])} 轮虚构前文。点「看参考」离线核对会回看哪几轮。")
         else:
             self.status.setText('已填入示例。你可以改写，点击发送才会把问题和可见前文交给所选模型。')
+
+    def show_calendar(self):
+        if self.waiting:
+            return
+        dialog = PlanPreview(self)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def compare_experiment(self):
         if self.waiting:
@@ -978,7 +992,7 @@ class Window(QDialog):
         self.waiting = value
         self.inspection_available()
         self.pane.transcript.set_waiting(value)
-        for button in (self.demo, self.drafts, self.reset, self.pane.more, self.pane.reveal, self.pane.send_button,
+        for button in (self.demo, self.calendar, self.drafts, self.reset, self.pane.more, self.pane.reveal, self.pane.send_button,
                        self.load_case, self.find_topic, self.menu, self.service, self.compare):
             button.setEnabled(not value)
         self.stop.setVisible(value)

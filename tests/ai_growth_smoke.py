@@ -1,4 +1,6 @@
 """Exercise the real Qt worker, prompt and notebooks offline, using synthetic input only."""
+from dataclasses import replace
+from datetime import date, timedelta
 import io
 import json
 import os
@@ -18,7 +20,7 @@ from app import config
 from app.ai_assistant import preferences
 from app.ai_baseline import ROOT, local_root
 from app.ai_author import AuthorLibrary
-from app.ai_learning import habit_record
+from app.ai_learning import habit_record, personal_record
 from app.ai_memory_store import MemoryStore, StoreError
 from app.ai_providers import _dpapi
 from app.ai_prompt_suite import read_suite
@@ -855,6 +857,75 @@ def main():
         content = send(ask_plan)[1]['content']
         assert saturday in content and sunday not in content
         assert finished in send(ask_finished)[1]['content']
+        # Simulate asking one day after saving a promise. The literal text must
+        # remain editable, including the word "明晚", whatever today's date is.
+        w.clear_button.click()
+        promise = '我们约好明晚八点一起看《纸船邮局》'
+        send(promise)
+        target = next(r for r in MemoryStore().records() if r.text == promise)
+        today = date.fromisoformat(target.first_recorded[:10]) + timedelta(days=1)
+        w.clear_button.click()
+        with patch('app.ai_learning.local_today', return_value=today):
+            q = '我们今晚看什么来着？'
+            packet = send(q)
+            assert promise in packet[1]['content'] and '约好活动的日期' in packet[1]['content']
+            assert today.isoformat() in packet[1]['content'] and '今天' in packet[1]['content']
+
+            def inspect_dates(panel):
+                panel.query.setText('纸船邮局')
+                panel.tabs.setCurrentIndex(0)
+                assert panel.editor.toPlainText() == promise
+                assert '约在 ' + today.isoformat() in panel.detail.text()
+                panel.query.setText('约在 ' + today.isoformat())
+                assert panel.editor.toPlainText() == promise
+                assert panel.items.item(0).text().startswith('约在 ' + today.isoformat())
+
+                def preview_dates(dialog):
+                    dialog.question.setPlainText(q)
+                    dialog.check.click()
+                    assert len(dialog.matches) == 1 and dialog.detail.toPlainText() == promise
+                    assert '约在 ' + today.isoformat() in dialog.items.item(0).text()
+                    assert '约定' in dialog.items.item(0).text()
+
+                modal(panel.preview_memory.click, MemoryPreviewDialog, preview_dates)
+
+            modal(w.growth_button.click, GrowthDialog, inspect_dates)
+            w.clear_button.click()
+            assert promise not in send('咱们说好明晚看什么来着？')[1]['content']
+        # Identical words at different dates are separate occurrences, also in
+        # the review dialog where selecting the wrong one would hide it.
+        duplicate = replace(personal_record('event', promise),
+                            recorded=today.isoformat() + 'T18:30:00+08:00')
+        MemoryStore().add([duplicate])
+        with patch('app.ai_learning.local_today', return_value=today):
+            tomorrow = (today + timedelta(days=1)).isoformat()
+
+            def select_screening(dialog):
+                dialog.query.setText('纸船邮局')
+                assert len(dialog.rows) == 2
+                dialog.query.setText('约在 ' + tomorrow)
+                assert len(dialog.rows) == 1 and dialog.rows[0].uid == duplicate.uid
+                assert '约定' in dialog.items.item(0).text() and '明天' in dialog.items.item(0).text()
+                assert not dialog.selected()
+                dialog.items.item(0).setCheckState(Qt.Checked)
+                assert len(dialog.selected()) == 1
+
+            def withdraw_tomorrow(dialog):
+                select_screening(dialog)
+                dialog.withdraw.click()
+
+            def erase_tomorrow(dialog):
+                select_screening(dialog)
+                assert not dialog.withdraw.isEnabled()
+                with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+                    dialog.erase.click()
+
+            def inspect_day(panel):
+                modal(panel.organize.click, MemoryRemovalDialog, withdraw_tomorrow)
+                modal(panel.organize.click, MemoryRemovalDialog, erase_tomorrow)
+
+            modal(w.growth_button.click, GrowthDialog, inspect_day)
+            assert [r for r in MemoryStore().records() if r.text == promise] == [target]
         w.close()
         assert not failures, failures
 

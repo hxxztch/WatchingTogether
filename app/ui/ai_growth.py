@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabe
 from app.ai_assistant import save_preferences
 from app.ai_baseline import MODES, author_workspace, baseline, customizations, draft_baseline, refined_habits
 from app.ai_experiences import corrected_text, event_correction
-from app.ai_learning import personal_record, habit_record, record_label
+from app.ai_learning import personal_record, habit_record, plan_date, record_label
 from app.ai_memory_requests import MemoryRequest
 from app.ai_personal_context import omission_summary, personal_issue
 from app.ai_memory_store import (MemoryStore, StoreConflict, StoreError, disputed_versions, replacement_for,
@@ -315,12 +315,19 @@ class GrowthDialog(QDialog):
     def populate(self, *_):
         index = self.tabs.currentIndex()
         query = self.query.text().strip().casefold()
-        self.rows = [r for r in self.visible_records if _tab(r) == index and query in _title(r).casefold()]
+        self.rows = []
         self.items.blockSignals(True)
         self.items.clear()
-        for r in self.rows:
+        for r in self.visible_records:
+            if _tab(r) != index:
+                continue
+            day = plan_date(r)
+            stamp = '约在 ' + day if day else r.changed[:10]
             state = '待核对 · ' if r.version in self.paused_records else ''
-            self.items.addItem(r.changed[:10] + '    ' + state + _title(r))
+            name = stamp + '    ' + state + _title(r)
+            if query in name.casefold():
+                self.rows.append(r)
+                self.items.addItem(name)
         self.items.blockSignals(False)
         if self.rows:
             self.items.setCurrentRow(0)
@@ -384,6 +391,9 @@ class GrowthDialog(QDialog):
             meta += '   ·   已加强提醒'
         if r.recorded and r.recorded[:10] != r.changed[:10] and not r.targets:
             meta += '   ·   最初记录于 ' + r.recorded[:10]
+        day = plan_date(r)
+        if day:
+            meta += '   ·   约在 ' + day
         if r.kind != 'habit':
             self.detail.setToolTip('')
             if r.topic:
@@ -437,6 +447,9 @@ class GrowthDialog(QDialog):
                 if (row.state == 'active' and row.version in targets
                         and not (choose and row.version in self.paused_records)):
                     stamp = row.first_recorded[:16].replace('T', ' ') if choose else row.first_recorded[:10]
+                    day = plan_date(row)
+                    if day:
+                        stamp = '约在 ' + day + '　记录于 ' + stamp
                     self.original.addItem(stamp + '　' + row.text, row.version)
             index = 0 if len(targets) == self.original.count() == 1 else -1
             self.original.setCurrentIndex(index)

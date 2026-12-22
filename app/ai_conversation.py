@@ -4,7 +4,7 @@ import re
 from app.ai_dialogue_examples import original_dialogue_requested
 from app.ai_experiences import event_denial
 from app.ai_knowledge import wants_sources
-from app.ai_plans import plan_indices, plan_question, rescheduling, unrelated_plan
+from app.ai_plans import mentioned_day, plan_indices, plan_question, rescheduling, unrelated_plan
 from app.ai_memory_requests import memory_request, temporary_scope
 from app.ai_personal_context import personal_issue
 from app.ai_persona import CHOICE_KEPT, correction_at
@@ -164,6 +164,9 @@ def _invitation(history, question, key, visible, gaps, selected):
             exchange[f'对方{when}说'] = text
             if both:
                 exchange[f'你{when}回'] = reply['content']
+        day = mentioned_day(history[index])
+        if day:
+            exchange[('当时' if i == 0 else when) + '提到的那天'] = day
     if selected is not None:
         selected.extend(positions)
     return exchange
