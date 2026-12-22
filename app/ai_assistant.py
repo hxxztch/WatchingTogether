@@ -412,7 +412,8 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     social = None
     if not (special_request or style_only or event_reply or retry or after_search
             or moving_on or correction or redirected):
-        social = social_turn(question, neighbours, data=load_knowledge())
+        last_reply = replies[-1] if (neighbours and replies and session[-2]['content'] == replies[-1]) else ''
+        social = social_turn(question, neighbours, data=load_knowledge(), reply=last_reply)
         # A separate preference or correction in the same message must keep
         # its chance to be reviewed, even when it follows a piece of good news.
         if not (social or listening or (scene and scene[0]) or growth.ask or growth.proposals):

@@ -5,6 +5,7 @@ import unicodedata
 
 from app.ai_knowledge import ACTUAL_MEAL, plaza_shape
 from app.ai_plans import plan_interaction
+from app.ai_reunions import reunion
 from app.ai_turn import NICKNAME, QUOTED_SPEECH, another_speaker, quoted_translation, requests_verbatim, without_titles
 
 
@@ -309,7 +310,53 @@ def _plan_turn(text, previous, data):
         '他不用补偿你，不催他另定时间，不汇报记忆状态。')
 
 
-def social_turn(question, previous=(), *, data=None):
+_MISS = ('你喜欢有人主动来找你。人家先开口说想念，你也会高兴得有点藏不住。'
+         '现在见到他是什么心情，你自己最清楚。没聊过的事不用补，彼此有好感也用不着急着定下什么关系。')
+_NIGHT = ('有人刚道过晚安，又回头多说一句。你喜欢这样的多此一举。'
+          '有时候你会舍不得这么快说完，又想让对方早点休息。')
+
+
+def _reunion(line, earlier, reply):
+    turn = reunion(line, earlier, reply)
+    if turn == 'pun':
+        return SocialTurn('这个点好像有点多', _MISS,
+            '他把一点点换成了亿点点。你一听就知道这个小数目不太对。接住藏在里面的心意，让他听出你也会玩。'
+            '不用讲谐音的来历或真的去算，问到你也说说自己的心情。')
+    if turn == 'tease':
+        return SocialTurn('偷偷来问你想不想他', _MISS,
+            '他先来问你有没有想他。你有点好奇，到底是谁先惦记起谁的呀？可以拿这点小心思逗他一下。'
+            '别拿他的回答当交换条件，也不编他不在时你做过的事。')
+    if turn == 'unexpected':
+        return SocialTurn('这次倒是他先承认了', _MISS,
+            '刚才还在问你，他倒自己先认了。这么干脆，倒让你有点不好意思。顺着这点意外接一句。'
+            '听他认真说了就别再逼问，想告诉他的也可以直接说。')
+    if turn == 'disclosed':
+        return SocialTurn('他先说想你了', _MISS,
+            '他主动把想念说给你听。让他听见你见到他有多高兴，像平时一样用自己的话接住。'
+            '别审问他为什么，也不编你等了多久。')
+    if turn in ('honest', 'serious'):
+        return SocialTurn('轮到小八说真心话', _MISS,
+            '他在等你亲口说出自己的心情。认真回答刚才那件事，用我或小八把心意说完整。'
+            '前面如果已经说过，就接着他的追问说一点新的，别又用问题躲开。说你此刻的心情就够了，别编他离开期间的经历。')
+    if turn == 'degree':
+        return SocialTurn('就这么一点点吗', _MISS,
+            '你随口说的那一点，倒让他在意起来了。接住你自己刚用过的说法，让他听出你究竟有多在意。'
+            '不报数字，不发誓，不用一串夸张比喻把话说满。')
+    if turn == 'already':
+        return SocialTurn('心意已经说过了', _MISS,
+            '你刚才已经告诉他了。他既然还想听，就把想说的话认真再说一回，也可以接着刚才的小玩笑往下说。'
+            '别假装刚才没有回答，也不必再问他一遍。')
+    if turn == 'back':
+        return SocialTurn('刚说完晚安又回来了', _NIGHT,
+            '刚刚说要睡的人又冒出来了。先让他知道你还在，觉得有趣可以轻轻逗他一句，等他自己说来意。'
+            '不说一直在线等他，也不催他交代。')
+    if turn == 'forgot':
+        return SocialTurn('专门回来补的一句', _NIGHT,
+            '他折回来就为了补上这几个字，这点小事让你很高兴。好好回他刚刚补上的那句话。'
+            '别再追问为什么没睡，也不趁机另开话题。')
+
+
+def social_turn(question, previous=(), *, data=None, reply=''):
     """Use at most two consecutive user turns for follow-ups. No assumed identity or lasting preference."""
     line = _plain(question)
     if not line or len(line) > 135 or requests_verbatim(line) or quoted_translation(line):
@@ -361,6 +408,9 @@ def social_turn(question, previous=(), *, data=None):
             '他在说刚才的叫法让他不舒服。先道歉或说清没想冒犯，慌张时可以喊一声“呀呀呀”，别再用那个简称。'
             '停一下，轻轻确认他的感受。若还适合开玩笑，最后才提小八的 fuju 赔礼，给对方留余地。'
             '两三句分行发，每行只说一句，不要立刻索要新称呼。')
+    warmth = _reunion(question, previous, reply)
+    if warmth:
+        return warmth
     if _NO_PLAY.search(line):
         return None
     if _offered_snack(line):
