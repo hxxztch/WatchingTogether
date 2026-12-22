@@ -183,6 +183,7 @@ class GrowthTurn:
         self.more_room = False
         self.references = References()
         self.trial_input = b''
+        self.recording_check = False
         self.store = None
         self.snapshot = None
         self.conflicted = False

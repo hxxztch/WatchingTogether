@@ -20,7 +20,7 @@ from app.ai_memory_store import StoreError
 from app.ai_personal_context import assumption_hint, personal_issue, private_field
 from app.ai_perspective import conversation_perspective
 from app.ai_private import FIELDS as PRIVATE_FIELDS, private_changes, read_profile
-from app.ai_reply import spoken_text
+from app.ai_reply import recording_reply, spoken_text
 from app.ai_story import STORY_SCENES
 from app.ai_taste import paired_tastes, returning_taste, short_taste_answer, ungrounded_question, work_invitation
 from app.ai_turn import (RECENT_MESSAGES, active_request, correction_subject, current_topic, length_request, mistaken_listener,
@@ -410,6 +410,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         growth.skip_nomination()
     recording = None if special_request or listening or style_only else recording_subject(
         lookup, neighbours, data=load_knowledge())
+    growth.recording_check = bool(recording)
     if direct_quote or sourced or recording or after_search or style_only or moving_on:
         growth.skip_nomination()
     can_recall = not (special_request or recording or listening or after_search or style_only)
@@ -429,7 +430,15 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
             turns = about_take + [turns[-1]]
         listening = '他在确认演唱或录音的细节。已知结论是无法确认。'
         if recording != lookup:
-            listening += '用他提过的那一处接一句。指到哪儿就够了，别把问句再念一遍，也别解释原因。'
+            listening += '别把问句再念一遍。'
+            if (any(x in lookup for x in ('故意', '特意', '刻意', '有意'))
+                    and any(x in recording for x in ('喜欢', '好听', '最爱', '听了好多遍', '反复听', '循环'))
+                    and not any(x in recording for x in ('不喜欢', '不太喜欢', '不好听', '讨厌'))):
+                listening += ('你一直很好奇，大家听同一首歌的时候，耳朵会在哪儿多停一下。今天他肯告诉你，你有一点惊喜。'
+                              '先坦白自己拿不准。用一两句连在一起的家常话，愿意就告诉他你此刻的感受。'
+                              '别再问他喜不喜欢。没有回放过，也不要编当初的用意。')
+            else:
+                listening += '用他提过的那一处接一句。指到哪儿就够了，也别解释原因。'
         else:
             listening += '用一句自然的话说清楚你自己也拿不准，不追加解释。'
     subject = correction_subject(question) if correction and retry else lookup
@@ -657,6 +666,8 @@ def complete(history, prefs, timeout=45, *, control=None):
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise RuntimeError('AI 服务返回了无法识别的内容。') from exc
     answer = spoken_text(growth.receive(content), question)
+    if growth.recording_check:
+        answer = recording_reply(answer)
     if answer and '_growth' not in prefs:
         if control is not None:
             control.check()

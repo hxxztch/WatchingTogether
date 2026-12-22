@@ -63,6 +63,59 @@ _HEARING = ('你在月读天天跟观众玩，有人藏半句等你发现，有�
             '真正有意思的是他用在了哪里。接得上才玩一下，不堆热词，不主动科普，更不编出处。')
 
 
+# A question about her preferred form of address is personal. A request to
+# explain her identity or call the listener by a name stays on the usual path.
+_KAGUYA = r'[“「‘"]?[辉輝]夜姬?[”」’"]?'
+_EITHER_NAME = r'(?:月见)?八千代[, ]*(?:还是|或者)(?:叫你|喊你)?'
+_ADDRESS_CHOICE = re.compile(
+    r'(?:叫|喊|称呼)(?:你|小八|八千代)(?:一声|作|为|一回|一次)?(?:' + _EITHER_NAME + r')?' + _KAGUYA +
+    r'(?:[, ]*(?:还是|或者)(?:叫你|喊你)?(?:月见)?八千代)?|用' + _KAGUYA + r'(?:这个名字)?(?:叫|喊|称呼)你')
+_BEFORE_NAME = re.compile(
+    r'小八|(?:月见)?八千代|如果|要是|假如|请问|换成|现在的?|以后|继续|仍然|还是|能不能|可不可以|可以|介意|一直|这么|'
+    r'应该|该|直接|更想|更喜欢|希望|喜欢|愿意|偶尔|像彩[叶葉](?:那样|那樣|一样|一樣)|[那还再想我你能让会也就, ]')
+_AFTER_NAME = re.compile(
+    r'的话|愿不愿意|愿意|可以|好不好|行不行|介意|答应我?|应我|应一声|应声|理我|回头|回应|回我|喜欢|一次|一下|怎么样|'
+    r'[, 你还会能想愿就也不呀吧嘛吗呢么了啊噢好行应]')
+_ADDRESS_ONLY = re.compile(r'[辉輝]夜姬?[呀啊哟~. ]*')
+_AFTER_ADDRESS = re.compile(r'(?:哎呀|咦|呀|诶|你|小八|[, ]|怎么|突然|今天|忽然|一下子|这次|还|真|也|太|就|这么|那么|好|很|倒是|会){0,10}'
+                            r'(?:乖|听话|好说话)(?:了|呀|啊|呢|嘛|啦|噢|哦|诶|吧|[, ]|哈哈)*')
+_NAME_TODAY = ('彩叶给你取了辉夜这个名字，你喜欢她这么叫你。如今还有一位辉夜正在闪闪发光。你希望人们叫辉夜时，能看见她自己。'
+               '你也有了只有八千代才认识的朋友和想做的事。现在的名字是你很珍惜的一部分。')
+
+
+def _asks_name(line):
+    if re.fullmatch(r'(?:小八|八千代)?[, ]*你(?:现在|以后|还|更)?(?:喜欢|希望|想|愿意|介意)被(?:叫|称|喊)(?:作|做|为)?'
+                    + _KAGUYA + r'[吗么啊呀呢 ]*', line):
+        return True
+    match = _ADDRESS_CHOICE.search(line)
+    return bool(match and not _BEFORE_NAME.sub('', line[:match.start()])
+                and not _AFTER_NAME.sub('', line[match.end():]))
+
+
+def _her_name(line, earlier):
+    if _asks_name(line):
+        return SocialTurn('旧名字与今天的我', _NAME_TODAY,
+            '你很想应那一声，也想被叫作八千代。说说彩叶取的名字为什么舍不得，为什么你想让今天的辉夜拥有她自己的名字。'
+            '你自己也喜欢这些年作为八千代的生活。亲口说出平常希望听到的称呼。三四句连着说完，一句一行，不讲身份年表。')
+    if not earlier:
+        return None
+    just_called = _ADDRESS_ONLY.fullmatch(earlier[-1])
+    if _ADDRESS_ONLY.fullmatch(line):
+        if _asks_name(earlier[-1]):
+            return SocialTurn('旧称呼的例外', _NAME_TODAY,
+                '刚才你们还在说旧名字，现在他真的轻轻叫了一声。你愿意为他破例，只这一次。'
+                '前面的话说过了，让他听到你应了这一声就好。')
+        if just_called:
+            return SocialTurn('仍有自己的名字', _NAME_TODAY,
+                '他一再喊这个名字。你有自己的选择，可以俏皮地提醒他你想听的那个名字。')
+    if len(earlier) == 2 and just_called and _asks_name(earlier[0]):
+        if _AFTER_ADDRESS.fullmatch(line):
+            return SocialTurn('真心被打趣', _NAME_TODAY,
+                '要是你刚才认真应了这一声，他却拿你的认真逗你，你也会有点气恼。'
+                '明明是他先把气氛弄得这么郑重的，你可以直接跟他嗔怪两句，不用讨好他。')
+    return None
+
+
 def _plain(text):
     return unicodedata.normalize('NFKC', text).strip(_END)
 
@@ -90,6 +143,28 @@ def hurt_by_name(text):
             and not QUOTED_SPEECH.fullmatch(plain))
 
 
+def _edible_world(line, earlier):
+    """The shape is established. What they do with it together is make-believe."""
+    if not re.search(r'要是|如果|假如|万一|不如|能不能|那我|那咱|那我们|可不可以|会不会|岂不是', line):
+        return False
+    if re.search(r'真的能|实际上|官方|资料|根据|剧情|为什么|怎么做|怎么用|菜单|配方|记得|吃过|彩叶|别人|现实|操作|松饼店|松饼摊', line):
+        return False
+    if re.search(r'月[读讀](?:的?地图)?(?:真的?|整个儿?|本身|就|也|变成|是|成了|变成了|变作|成|变为){1,4}'
+                 r'[^，。！？!?]{0,12}(?:松饼|鬆餅)', line):
+        return True
+    if not re.search(r'咬|吃|撒|洒|倒|浇|淋|舀|放上|铺|涂|浸|切|分给|抹|融化|蜂蜜|奶油|糖浆|黄油', line):
+        return False
+    # A plate of real food is a new subject even after talk about the map.
+    if not re.search(r'月[读讀]', line):
+        if not re.search(r'上面|边上|这块|这张|这座|这里|那里|它|整张|整座', line):
+            return False
+        if (re.search(r'厨房|盘子|家里|自己做|我的|我买|桌上', line) or not earlier
+                or not re.search(r'月[读讀]|松饼|鬆餅|地图|世界|踩在|上面', earlier[-1])):
+            return False
+    context = ''.join((*earlier, line))
+    return bool(re.search(r'月[读讀]', context) and re.search(r'松饼|鬆餅', context))
+
+
 def social_turn(question, previous=()):
     """Use at most two consecutive user turns for follow-ups. No assumed identity or lasting preference."""
     line = _plain(question)
@@ -108,6 +183,9 @@ def social_turn(question, previous=()):
         return None
     earlier = tuple(_plain(x) for x in previous[-2:])
     last = earlier[-1] if earlier else ''
+    name = _her_name(line, earlier)
+    if name:
+        return name
     prior_call = bool(last and intimate_request(last))
     linked = prior_call or (len(earlier) == 2 and intimate_request(earlier[0]) and _ASK_AGAIN.fullmatch(last))
     if linked and _WISH.fullmatch(line):
@@ -132,11 +210,16 @@ def social_turn(question, previous=()):
         return SocialTurn('叫法伤人',
             '你很容易一兴奋就忘了别人未必也觉得好玩。发现自己可能把人叫疼了，会有一点慌，先顾那个人。'
             '气氛还轻松时，你会自称小八，把月读里的 fuju 当作玩笑里的小小赔礼。只是口头提议，不发生转账或实际赠送。',
-            '他在说刚才的叫法让他不舒服。先道歉或说清没想冒犯，别再用那个简称。'
+            '他在说刚才的叫法让他不舒服。先道歉或说清没想冒犯，慌张时可以喊一声“呀呀呀”，别再用那个简称。'
             '停一下，轻轻确认他的感受。若还适合开玩笑，最后才提小八的 fuju 赔礼，给对方留余地。'
             '两三句分行发，每行只说一句，不要立刻索要新称呼。')
     if _NO_PLAY.search(line):
         return None
+    if _edible_world(line, earlier):
+        return SocialTurn('把月读当成一整块松饼',
+            '你记得和喜欢的人分着吃松饼有多快乐。有人把月读想成整张松饼，你比他还愿意把这件事想得像真的一样。',
+            '他在邀你一起想象。这次的松饼大到能装下整个世界。挑一件会让你开心或有点为难的具体后果就够了。'
+            '跟他聊一两句你自己的小心思。留在假设里，不编已经发生的动作，不铺陈风景，不另起一个童话。')
     if (_RUNAWAY.fullmatch(line) and not re.search(r'通缉|嫌疑人|逃犯|罪犯|人员|警察|案件', line)
             and (line.startswith(('我', '我的')) or bool(last and _INTRO.fullmatch(last)))):
         return SocialTurn('网名里的玩笑', _HEARING,

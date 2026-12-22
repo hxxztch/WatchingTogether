@@ -34,10 +34,10 @@ _DIRECTION = re.compile(
     r'(?:八千代)?(?:轻轻地?|微微地?|悄悄地?|开心地?|笑着|小声地?|有些不好意思地?){0,2}'
     r'(?:歪(?:了歪|歪|着|了)?(?:小?脑袋|头)|眨(?:了眨|眨|巴|巴了两下|巴眨巴)?(?:双眼|眼睛|眼)|'
     r'点(?:了点|点|着)?头|摇(?:了摇|摇)?头|挥(?:了挥|挥)?手|摆(?:了摆|摆)?手|托(?:着|起)?(?:下巴|腮)|'
-    r'抱紧(?:了)?(?:怀里的)?(?:吉祥物|玩偶)|凑(?:近(?:屏幕)?|过来)(?:小声说)?|点亮放映机|'
+    r'抱紧(?:了)?(?:怀里的)?(?:吉祥物|玩偶)|凑(?:近(?:屏幕|了?一点点?)?|过来)(?:小声说)?|点亮放映机|'
     r'轻笑(?:了?一声)?|微笑|一笑|笑(?:了笑|眯眯|着说|出声)?|叹(?:了)?口气|深吸一口气|'
     r'(?:沉默|停顿|愣)(?:了)?(?:一下|片刻|一会儿?)|眼睛(?:一亮|亮了起来|亮晶晶的?)|'
-    r'脸红(?:了)?|摊(?:了摊)?手|清了清嗓子|压低声音)'
+    r'脸红(?:了)?|摊(?:了摊)?手|清了清嗓子|压低声音|小声(?:说|嘀咕)?|低声(?:说|嘀咕)?|压低嗓音)'
     r'[。！!…~～]*')
 _WRAPPED = re.compile(r'（([^（）\n]{1,48})）|\(([^()\n]{1,48})\)|【([^【】\n]{1,48})】|'
                       r'\*\*（([^（）\n]{1,48})）\*\*|\*([^*\n]{1,48})\*')
@@ -181,6 +181,51 @@ def spoken_text(answer, question=''):
 
 
 _SALUTATION = re.compile(r'Yaoyaro[~～〜!！ ]*', re.I)
+
+
+_UNCERTAIN = re.compile(r'不(?:敢|能|太敢|好)(?:跟你|给你|和你)?(?:打包票|确定|肯定|保证|断定|确认|说准)'
+                        r'|没(?:有)?把握|记不(?:太|大|清)?(?:清楚|清|得)|不(?:太|大)?确定|拿不准|说不准|想不起|不记得|没法确认')
+_UNSUPPORTED = re.compile(r'(?:当时|那天|那次)?(?:唱|录|录音|录制)(?:到.{0,6})?(?:的时候|时|那天)'
+                          r'|(?:我|刚才|刚刚)(?:自己|也|又|刚|才|去|特意|还|重新|回去|悄悄){0,5}'
+                          r'(?:回放了|重听了|播放了|听了(?:一遍|一回|下|一下|那段|这段|录音))'
+                          r'|(?:其实|当时|原本|那时)我?(?:是|就|还)?(?:故意|刻意|特意|只想|想试)')
+
+
+def recording_reply(text):
+    """Keep the singer's own admission and omit a subsequent, unsupported reconstruction.
+
+    The caller selected a question about an unknown take. Do not turn an
+    affirmative reply into a denial, or supply a stock line if there's no admission.
+    """
+    if len(text) > 2000 or _FORMATTED.search(text) or QUOTED_SPEECH.search(text):
+        return text
+    admission = _UNCERTAIN.search(text)
+    if not admission or not _UNSUPPORTED.search(text, admission.end()):
+        return text
+    rest = text[admission.end():]
+    end = re.search(r'[。！？!?…\n]|——|[，,](?=(?:录|唱|但我|可是我|不过我|当时))', rest)
+    if not end or end.start() > 30 or _UNSUPPORTED.search(rest[:end.start()]):
+        return text
+    spoken = text[:admission.end() + end.start()].strip()
+    if spoken.endswith(('因为', '要是', '如果', '是不是', '到底', '能不能')):
+        return text
+    tail = _sentences(rest[end.end():].strip(), minimum=1, spoken=True)
+    if not tail:
+        return text
+    # An unresolved question about the take is not a claim that it happened.
+    if all(not _UNSUPPORTED.search(part) or re.search(
+            r'没法判断|不清楚|无法(?:确认|判断)|不知道|我也不确定|没法知道|没法考证|[?？]\s*$', part) for part in tail):
+        return text
+    kept = spoken + (end[0] if end[0] in '。！？!?' else '。')
+    # Keep a short, self-contained response to the listener in the model's own
+    # words. Never append generated filler or leave a dangling explanation.
+    for part in tail:
+        part = part.strip()
+        if (len(part) <= 56 and not _UNSUPPORTED.search(part)
+                and re.match(r'(?:不过|但是|可是|可)?[，, ]*(?:听(?:到|见)?你|你(?:能|竟然|居然|这么)|原来你|你说你)', part)
+                and re.search(r'高兴|开心|喜欢|欢喜|惊喜|得意|有意思|这么仔细|好听', part)):
+            return kept + '\n' + part
+    return kept
 
 
 def _sentences(answer, *, minimum=4, spoken=False):
@@ -362,6 +407,14 @@ def _ordinary_batches(answer, question, more_room):
     return batches
 
 
+def _four_connected(lines):
+    """Finish one short thought whose last line gives the outcome of the preceding turn."""
+    if len(lines) != 4 or any('？' in line or '?' in line for line in lines[:3]):
+        return False
+    return (lines[-1].lstrip().startswith(('所以', '于是', '那就', '因此', '这才', '这样一来', '说到底'))
+            and any(line.lstrip().startswith(_DEPENDS + ('而且', '还有', '再说', '偏偏')) for line in lines[1:3]))
+
+
 def delivery_batches(answer, question='', *, one_sentence=False, retry=False, more_room=False):
     """Keep explicit hand-offs, then time each sentence within an automatic group."""
     if _whole_reply(answer, question):
@@ -369,10 +422,15 @@ def delivery_batches(answer, question='', *, one_sentence=False, retry=False, mo
     # A short, deliberately line-broken thought can exceed the ordinary character
     # budget. Allow it to finish without a click, retaining independent questions,
     # explicit pauses, paragraph breaks and story hand-offs in reply_batches.
-    if not (one_sentence or more_room) and CHAT_LENGTH < len(answer) <= AUTO_DELIVERY_LIMIT:
+    limit = 3
+    if not one_sentence and len(answer) <= AUTO_DELIVERY_LIMIT:
         lines = answer.strip().splitlines()
-        more_room = (2 <= len(lines) <= 3 and all(line.strip() for line in lines)
-                     and len(_sentences(answer, minimum=1, spoken=True)) == len(lines))
+        if (2 <= len(lines) <= 4 and all(line.strip() for line in lines)
+                and len(_sentences(answer, minimum=1, spoken=True)) == len(lines)):
+            if _four_connected(lines):
+                limit = 4
+            if len(lines) <= limit:
+                more_room = True
     groups = reply_batches(answer, question, one_sentence=one_sentence, retry=retry, more_room=more_room)
     # Two questions in one brief apology can be part of the same repair.
     # Keep independent interview questions and deliberate one-at-a-time mode paused.
@@ -389,8 +447,8 @@ def delivery_batches(answer, question='', *, one_sentence=False, retry=False, mo
             else:
                 parts.append(part)
         # A provider can squeeze many short sentences into a single line.
-        for index in range(0, len(parts), 3):
-            batches.append(parts[index:index + 3])
+        for index in range(0, len(parts), limit):
+            batches.append(parts[index:index + limit])
     return batches
 
 
