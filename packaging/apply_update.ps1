@@ -9,16 +9,100 @@
     [string]$DownloadedDigest = '',
     [switch]$NoRestart,
     [switch]$Recover,
+    [switch]$InspectRecovery,
     [switch]$AcceptCurrent
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $installRoot = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\')
+$recoveryRoot = Join-Path $installRoot '.wt-update'
+$lockPath = Join-Path $installRoot '.wt-update.lock'
+
+function Assert-Manifest($data, [string]$from, [string]$to) {
+    if ($data.schema -ne 1 -or $data.from_version -ne $from -or $data.to_version -ne $to -or
+        $data.files -isnot [array] -or $data.removed -isnot [array]) {
+        throw 'Incomplete or mismatched update manifest'
+    }
+    $seen = @{}
+    foreach ($group in @('files','removed')) {
+        foreach ($item in $data.$group) {
+            if ($item.path -isnot [string] -or [string]::IsNullOrWhiteSpace($item.path) -or
+                $seen.ContainsKey($item.path)) { throw 'Invalid or duplicate update path' }
+            $seen[$item.path] = $true
+            # A missing field is incomplete metadata, never permission to remove a file.
+            if ($item.PSObject.Properties.Name -notcontains 'old_sha256' -or
+                ($null -eq $item.old_sha256 -and $group -ne 'files') -or
+                ($null -ne $item.old_sha256 -and
+                 ($item.old_sha256 -isnot [string] -or $item.old_sha256 -notmatch '^[a-f0-9]{64}$'))) {
+                throw 'Invalid update baseline'
+            }
+        }
+    }
+}
+
+function Read-RecoveryManifest($state) {
+    $path = Join-Path $recoveryRoot 'manifest.json'
+    $data = Get-Content -LiteralPath $path -Raw -Encoding UTF8 | ConvertFrom-Json
+    Assert-Manifest $data $state.from_version $state.to_version
+    return $data
+}
+
+function Get-RecoveryKind {
+    if (-not (Test-Path -LiteralPath $recoveryRoot)) { return 'clear' }
+    $folder = Get-Item -LiteralPath $recoveryRoot -Force
+    if (-not $folder.PSIsContainer -or ($folder.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $folder.Parent.FullName.TrimEnd('\') -ine $installRoot) { return 'incomplete' }
+    $empty = $true
+    $hasData = $false
+    $known = @('state.json','state.pending.json','manifest.json','apply_update.ps1','recover.cmd','keep-current.cmd')
+    foreach ($entry in Get-ChildItem -LiteralPath $recoveryRoot -Force) {
+        if ($entry.Attributes -band [IO.FileAttributes]::ReparsePoint) { return 'incomplete' }
+        if ($entry.PSIsContainer) {
+            if ($entry.Name -notin @('stage','backup')) { return 'incomplete' }
+            if (@(Get-ChildItem -LiteralPath $entry.FullName -Force | Select-Object -First 1).Count) {
+                $empty = $false
+                $hasData = $true
+            }
+        } else {
+            if ($entry.Name -notin $known) { return 'incomplete' }
+            $empty = $false
+        }
+    }
+    if ($empty) { return 'empty' }
+    try {
+        $record = Get-Content -LiteralPath (Join-Path $recoveryRoot 'state.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($record.schema -eq 1 -and $record.from_version -match '^(beta|test|v)\d+\.\d+\.\d+$' -and
+            $record.to_version -match '^(beta|test|v)\d+\.\d+\.\d+$' -and
+            $record.phase -in @('preparing','installing','installed')) {
+            if ($InspectRecovery -and $record.phase -ne 'preparing') { $null = Read-RecoveryManifest $record }
+            if ($record.phase -eq 'preparing' -and $hasData) { return 'prepared' }
+            return $record.phase
+        }
+    } catch {}
+    return 'incomplete'
+}
+
+if ($InspectRecovery) {
+    if (Test-Path -LiteralPath $lockPath) {
+        try {
+            $probe = [IO.File]::Open($lockPath, 'Open', 'Read', 'ReadWrite')
+            $probe.Dispose()
+        } catch { return 'busy' }
+    }
+    return (Get-RecoveryKind)
+}
+
 $updateLog = Join-Path $installRoot 'crash.log'
 function Write-UpdateLog([string]$message) {
     $line = '[{0}] INFO updater: {1}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss'), $message
-    try { [IO.File]::AppendAllText($updateLog, $line + [Environment]::NewLine, [Text.Encoding]::UTF8) }
-    catch { Write-Warning $line }
+    try {
+        # The client also holds crash.log open before exit and after restart.
+        # AppendAllText denies a second writer and loses both sets of records.
+        $bytes = [Text.Encoding]::UTF8.GetBytes($line + [Environment]::NewLine)
+        $share = [IO.FileShare]::ReadWrite -bor [IO.FileShare]::Delete
+        $stream = [IO.File]::Open($updateLog, 'Append', 'Write', $share)
+        try { $stream.Write($bytes, 0, $bytes.Length) } finally { $stream.Dispose() }
+    } catch { Write-Warning $line }
 }
 Write-UpdateLog "start from=$FromVersion to=$ToVersion process=$TargetProcessId"
 $tempParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\')
@@ -27,8 +111,6 @@ if (-not ([IO.Path]::GetFullPath($tempRoot).StartsWith($tempParent + '\', [Strin
     throw 'Invalid temporary directory'
 }
 New-Item -ItemType Directory -Path $tempRoot | Out-Null
-$recoveryRoot = Join-Path $installRoot '.wt-update'
-$lockPath = Join-Path $installRoot '.wt-update.lock'
 $updateLock = $null
 
 function Assert-InstallationIdle {
@@ -54,7 +136,7 @@ function Save-State([string]$value) {
 function Safe-Target([string]$relative) {
     if ([string]::IsNullOrWhiteSpace($relative) -or $relative.StartsWith('/') -or
         $relative.Contains('\') -or $relative.Contains(':') -or
-        @($relative.Split('/')) -contains '..' -or @($relative.Split('/')) -contains '.') {
+        $relative -match '[\x00-\x1f]|(^|/)(?:\.{0,2})(/|$)|[. ](/|$)') {
         throw "Unsafe update path: $relative"
     }
     if ($relative -in @('config.json', 'crash.log', 'crash.log.1', 'crash.log.2', 'crash.log.3', 'fatal.log', 'fatal.log.1')) { throw "Protected file: $relative" }
@@ -146,7 +228,13 @@ function Remove-OwnedTemporary([string]$path, [string]$fileName, [string]$prefix
             -not [IO.Path]::GetFileName($folder).StartsWith($prefix)) { return }
         if ((Get-Item -LiteralPath $folder).Attributes -band [IO.FileAttributes]::ReparsePoint) { return }
         if (Test-Path -LiteralPath $full -PathType Leaf) { Remove-Item -LiteralPath $full -Force }
-        if (-not @(Get-ChildItem -LiteralPath $folder -Force).Count) { Remove-Item -LiteralPath $folder }
+        if (-not @(Get-ChildItem -LiteralPath $folder -Force).Count) {
+            if ([Environment]::CurrentDirectory.TrimEnd('\') -ieq $folder) {
+                [Environment]::CurrentDirectory = $tempParent
+            }
+            if ((Get-Location).Path.TrimEnd('\') -ieq $folder) { Set-Location -LiteralPath $tempParent }
+            [IO.Directory]::Delete($folder, $false)
+        }
     } catch { Write-UpdateLog 'temporary cleanup deferred' }
 }
 
@@ -155,9 +243,11 @@ function Restore-PreviousVersion {
     # Validate every original before restoring even one file.
     foreach ($item in $affected) {
         $null = Safe-Target ([string]$item.path)
+        $saved = Join-Path $backup (([string]$item.path) -replace '/', '\')
         if ($item.old_sha256) {
-            $saved = Join-Path $backup (([string]$item.path) -replace '/', '\')
             Check-Hash $saved ([string]$item.old_sha256)
+        } elseif (Test-Path -LiteralPath $saved) {
+            throw 'Recovery metadata conflicts with an existing backup'
         }
     }
     foreach ($item in $affected) {
@@ -192,32 +282,40 @@ try {
         Wait-ClientExit $TargetProcessId $ExitWaitSeconds
         $clientExited = $true
     }
-    if (Test-Path -LiteralPath $recoveryRoot) {
-        if ((Get-Item -LiteralPath $recoveryRoot -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            throw 'Recovery directory must not be a link'
+    $phase = 'checking_recovery'
+    $kind = Get-RecoveryKind
+    if ($kind -eq 'incomplete') { throw 'Incomplete recovery data preserved; use a separate portable folder' }
+    if ($kind -notin @('clear','empty')) {
+        $state = Get-Content -LiteralPath (Join-Path $recoveryRoot 'state.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    }
+    if ($kind -eq 'empty' -or ($kind -eq 'preparing' -and -not ($Recover -or $AcceptCurrent) -and
+        $FromVersion -eq $state.from_version)) {
+        # No client files were touched. Remove only verified preparation files and empty folders.
+        Assert-InstallationIdle
+        foreach ($path in @($stage, $backup)) {
+            if ([IO.Directory]::Exists($path)) { [IO.Directory]::Delete($path, $false) }
         }
+        if ($kind -eq 'preparing') {
+            foreach ($name in @('state.pending.json','manifest.json','apply_update.ps1','recover.cmd','keep-current.cmd','state.json')) {
+                [IO.File]::Delete((Join-Path $recoveryRoot $name))
+            }
+        }
+        [IO.Directory]::Delete($recoveryRoot, $false)
+        if ($Recover) { return }
+        $kind = 'clear'
+    }
+    if ($kind -ne 'clear') {
         if (-not ($Recover -or $AcceptCurrent)) { throw 'Unfinished update exists; use the recovery controls first' }
-        $state = Get-Content -LiteralPath (Join-Path $recoveryRoot 'state.json') -Raw | ConvertFrom-Json
-        if ($state.schema -ne 1 -or $state.from_version -notmatch '^(beta|test|v)\d+\.\d+\.\d+$' -or
-            $state.to_version -notmatch '^(beta|test|v)\d+\.\d+\.\d+$') { throw 'Invalid recovery state' }
         if ($AcceptCurrent -and ($ToVersion -ne $state.to_version -or $state.phase -ne 'installed')) {
             throw 'Only the installed new version can be accepted'
         }
         $FromVersion = $state.from_version
         $ToVersion = $state.to_version
-        if ($Recover) {
-            $running = @(Get-Process | Where-Object {
-                $_.Path -and [IO.Path]::GetDirectoryName([IO.Path]::GetFullPath($_.Path)) -ieq $installRoot
-            })
-            if ($running.Count) { throw 'Close all clients in this installation before recovery' }
-        }
+        if ($Recover) { Assert-InstallationIdle }
         $ownsRecovery = $true
         $keepRecovery = $true
         if ($Recover -and $state.phase -ne 'preparing') {
-            $manifest = Get-Content -LiteralPath (Join-Path $recoveryRoot 'manifest.json') -Raw | ConvertFrom-Json
-            if ($manifest.from_version -ne $FromVersion -or $manifest.to_version -ne $ToVersion) {
-                throw 'Recovery manifest version mismatch'
-            }
+            $manifest = Read-RecoveryManifest $state
             $affected = @($manifest.files) + @($manifest.removed)
             Restore-PreviousVersion
         }
@@ -249,18 +347,14 @@ try {
     if ($null -eq $manifestEntry) { throw 'Missing update manifest' }
     $reader = New-Object IO.StreamReader($manifestEntry.Open(), [Text.Encoding]::UTF8)
     try { $manifest = $reader.ReadToEnd() | ConvertFrom-Json } finally { $reader.Dispose() }
-    if ($manifest.schema -ne 1 -or $manifest.from_version -ne $FromVersion -or
-        $manifest.to_version -ne $ToVersion) { throw 'Update version mismatch' }
+    Assert-Manifest $manifest $FromVersion $ToVersion
     Write-UpdateLog "manifest verified changed=$(@($manifest.files).Count) removed=$(@($manifest.removed).Count)"
     $affected = @($manifest.files) + @($manifest.removed)
-    $seen = @{}
     $phase = 'validating_files'
     foreach ($item in $affected) {
         $relative = [string]$item.path
-        if ($seen.ContainsKey($relative)) { throw "Duplicate update path: $relative" }
-        $seen[$relative] = $true
         $target = Safe-Target $relative
-        if ($null -eq $item.old_sha256 -or $item.old_sha256 -eq '') {
+        if ($null -eq $item.old_sha256) {
             if (Test-Path -LiteralPath $target) { throw "Unexpected existing file: $relative" }
         } else {
             Check-Hash $target ([string]$item.old_sha256)
@@ -380,14 +474,19 @@ try {
     throw
 } finally {
     if ($null -ne $archive) { $archive.Dispose() }
-    Remove-Item -LiteralPath $tempRoot -Recurse -Force
-    if ($ownsRecovery -and -not $keepRecovery) {
-        Remove-Item -LiteralPath $recoveryRoot -Recurse -Force
-    } elseif ($ownsRecovery) {
-        if (Test-Path -LiteralPath $stage) { Remove-Item -LiteralPath $stage -Recurse -Force }
-        Write-UpdateLog "recovery retained: $recoveryRoot; run recover.cmd after closing all clients"
+    try {
+        Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction SilentlyContinue
+        if ($ownsRecovery -and -not $keepRecovery) {
+            Remove-Item -LiteralPath $recoveryRoot -Recurse -Force
+        } elseif ($ownsRecovery) {
+            if (-not $Recover -and (Test-Path -LiteralPath $stage)) {
+                Remove-Item -LiteralPath $stage -Recurse -Force
+            }
+            Write-UpdateLog "recovery retained: $recoveryRoot"
+        }
+    } finally {
+        if ($updateLock) { $updateLock.Dispose() }
     }
-    if ($updateLock) { $updateLock.Dispose() }
     Remove-OwnedTemporary $DeltaZip 'portable.delta.zip' 'wt-full-update-'
     Remove-OwnedTemporary $PSCommandPath 'apply_update.ps1' 'wt-update-helper-'
     Remove-OwnedTemporary $PSCommandPath 'apply_update.ps1' 'wt-recovery-helper-'

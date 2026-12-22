@@ -7,6 +7,7 @@ import sys
 import tempfile
 import time
 import traceback
+import wave
 from unittest.mock import patch
 
 os.environ['QT_QPA_PLATFORM'] = 'offscreen'
@@ -18,7 +19,8 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication
 from app.player import mpv
 from app.ui.main_window import MainWindow
-from app.bilibili import QualityUnavailable
+from app.bilibili import BilibiliClient, QualityUnavailable
+from app.media_resolver import MediaResolver, MediaSource
 import app.config as config
 
 
@@ -125,9 +127,18 @@ def main():
                 edit('0')
                 QTest.keyClick(controls._time_editor, Qt.Key_Return)
                 wait_for(lambda: window._player.position < .3)
+                # File-local DASH audio must be present only on the requested load.
+                audio = Path(temporary) / '合成音轨.wav'
+                with wave.open(str(audio), 'wb') as stream:
+                    stream.setparams((1, 2, 8000, 0, 'NONE', ''))
+                    stream.writeframes(b'\x00\x00' * 8000 * 20)
+                window._player.load_dash(str(media), str(audio), False, 4)
+                wait_for(lambda: not window._player.is_loading and window._player.get_audio_tracks())
                 window._player.replace_flv(str(media), 5, False)
                 wait_for(lambda: not window._player.is_loading and abs(window._player.position - 5) < .3)
                 assert not window._player.is_playing
+                assert not window._player.get_audio_tracks(), "External audio leaked into the next video"
+                assert window._player._mpv_warning_count == 0, "Unexpected external audio warning"
                 failures = []
                 window._player.media_load_failed.connect(lambda: failures.append(True))
                 window._player.load(str(Path(temporary) / 'missing.mp4'))
@@ -135,20 +146,20 @@ def main():
                 assert not window._player.is_loading
                 window._player.replace_flv(str(media), 5, False)
                 wait_for(lambda: not window._player.is_loading and window._player.duration > 0)
-                # A result arriving after stop/open/close must never start its stream.
-                generation = window._quality_generation
-                window._invalidate_quality_request()
-                with patch.object(window._player, 'load_dash') as load:
-                    window._finish_quality_change(generation, (None, ('ignored', 'ignored', 80, {})))
+                session = window._media
+                bi = {"current_qn": 80, "quality_map": {"80": "1080P", "16": "360P"},
+                      "pages": [], "page": 1}
+                session.bili = bi
+                with patch.object(session.task, "start"), patch.object(window._player, "load_dash") as load:
+                    session.change_quality("16")
+                    session.cancel()
+                    session.task.completed.emit(MediaSource("ignored", "stale", "ignored", bi))
                     load.assert_not_called()
-                bi = {'current_qn': 80, 'quality_map': {'80': '1080P', '16': '360P'}}
-                window._bili_info = bi
-                with patch.object(window._player, 'load_dash') as load:
-                    window._finish_quality_change(window._quality_generation,
-                                                  (bi, QualityUnavailable(120, bi['quality_map'])))
+                    session.change_quality("16")
+                    exc = QualityUnavailable(120, bi["quality_map"])
+                    session.task.failed.emit(str(exc), exc.available)
                     load.assert_not_called()
-                    assert bi['current_qn'] == 80
-                window._bili_info = None
+                    assert bi["current_qn"] == 80 and controls._quality_combo.isEnabled()
                 window._on_stop()
                 assert controls._duration == 0
                 edit('1')
@@ -161,34 +172,35 @@ def main():
 
                 # The sidebar uses metadata from the existing resolve request;
                 # signed URL query strings must never become the visible title.
-                from types import SimpleNamespace
+                def inline(selection, resolve):
+                    session.task.completed.emit(resolve(selection))
+
                 bili_metadata = {'code': 0, 'data': {'aid': 1, 'cid': 2,
                     'title': '网页标题 <不是HTML>', 'pages': [
                         {'page': 1, 'cid': 2, 'part': '第一集'},
                         {'page': 2, 'cid': 3, 'part': '第二集'}]}}
-                with patch('app.ui.main_window.urllib.request.urlopen') as api, \
-                     patch.object(window, '_fetch_bilibili_streams', return_value=('video', 'audio', 80, {'80': '1080P'})), \
-                     patch.object(window._player, 'load_dash'), patch.object(window._player, 'play'):
-                    api.return_value.read.return_value = json.dumps(bili_metadata).encode('utf-8')
+                with patch('app.media_resolver.urllib.request.urlopen') as api, \
+                     patch.object(BilibiliClient, 'fetch_streams', return_value=('video', 'audio', 80, {'80': '1080P'})), \
+                     patch.object(session.task, 'start', side_effect=inline), \
+                     patch.object(window._player, 'load_dash'):
+                    api.return_value.__enter__.return_value.read.return_value = json.dumps(bili_metadata).encode('utf-8')
                     window._on_load_url('https://www.bilibili.com/video/BV1mfay6pEti/')
-                    assert controls._media_title.text() == '网页标题 <不是HTML>'
+                    assert controls._media_title.text() == '网页标题 <不是HTML> · 第一集'
                     assert controls._media_title.textFormat() == Qt.PlainText
-                    window._on_page_change(2)
+                    session.change_page(2)
                     assert controls._media_title.text().endswith(' · 第二集')
+                    assert controls._page_combo.currentData() == 2
                 fake_info = {'title': '一般网页视频', 'url': 'https://cdn.example.test/video.mp4?secret=hidden'}
-                with patch('app.ui.main_window.shutil.which', return_value='yt-dlp'), \
-                     patch('app.ui.main_window.subprocess.run', return_value=SimpleNamespace(returncode=0, stdout=json.dumps(fake_info))), \
-                     patch.object(window._player, 'load') as load, patch.object(window._player, 'play'):
+                with patch('yt_dlp.YoutubeDL') as extractor, \
+                     patch.object(session.task, 'start', side_effect=inline), \
+                     patch.object(window._player, 'load') as load:
+                    extractor.return_value.__enter__.return_value.extract_info.return_value = fake_info
                     window._on_load_url('https://example.test/watch?v=1')
                     assert controls._media_title.text() == '一般网页视频'
                     load.assert_called_once_with(fake_info['url'], resume_play=True)
-                with patch('app.ui.main_window.shutil.which', return_value=None), patch('yt_dlp.YoutubeDL') as extractor:
-                    extractor.return_value.__enter__.return_value.extract_info.return_value = fake_info
-                    assert window._resolve_ytdlp('https://example.test/watch?v=1') == fake_info['url']
-                    assert window._resolved_title == '一般网页视频'
-                with patch.object(window._player, 'load'), patch.object(window._player, 'play'), \
-                     patch.object(window, '_resolve_ytdlp', return_value=None):
+                with patch.object(window._player, 'load'), patch.object(MediaResolver, 'resolve') as resolve:
                     window._on_load_url('https://example.test/My%20Video.mp4?secret=hidden')
+                    resolve.assert_not_called()
                     assert controls._media_title.text() == 'My Video.mp4'
                     assert 'hidden' not in controls._media_title.toolTip()
                 window._on_stop()
@@ -196,37 +208,36 @@ def main():
                 print('PASS: local/Bilibili/episode/general-web titles, plain text, direct URL fallback, stop clears title', flush=True)
 
                 if live:
-                    anonymous = window._bili_api.fetch_streams(117369577936130, 42383181508, 120)
+                    anonymous = BilibiliClient().fetch_streams(117369577936130, 42383181508, 120)
                     assert anonymous[2] in (16, 32) and '120' not in anonymous[3]
                     assert '16' in anonymous[3]
                     print('PASS: anonymous actual quality list ' + ','.join(anonymous[3]), flush=True)
                     window._on_load_url('https://www.bilibili.com/video/BV1mfay6pEti/')
                     wait_for(lambda: not window._player.is_loading and bool(window._player.get_video_info().get('width')), 50)
-                    assert window._bili_info, 'Bilibili resolver failed'
+                    assert session.bili, 'Bilibili resolver failed'
                     for qn, width in [(120, 3840), (80, 1920), (64, 1280), (16, 640)]:
-                        assert str(qn) in window._bili_info['quality_map'], 'Account does not supply requested quality'
+                        assert str(qn) in session.bili['quality_map'], 'Account does not supply requested quality'
                         window._player.pause()
                         window._player.seek(10)
                         wait_for(lambda: abs(window._player.position - 10) < .5)
-                        window._on_quality_change(str(qn))
-                        wait_for(lambda: not window._quality_busy and not window._player.is_loading and
+                        session.change_quality(str(qn))
+                        wait_for(lambda: not session.task.busy and not window._player.is_loading and
                                  window._player.get_video_info().get('width') == width, 50)
-                        assert window._bili_info['current_qn'] == qn
+                        assert session.bili['current_qn'] == qn
                         assert abs(window._player.position - 10) < .5
                         assert not window._player.is_playing
                         assert window._player.get_audio_tracks(), 'External audio missing'
                         info = window._player.get_video_info()
                         print(f"PASS: qn={qn}, decoded={info['width']}x{info['height']}, paused at 10s, audio present", flush=True)
                     window._player.play()
-                    window._on_quality_change('80')
-                    wait_for(lambda: not window._quality_busy and not window._player.is_loading and
+                    session.change_quality('80')
+                    wait_for(lambda: not session.task.busy and not window._player.is_loading and
                              window._player.get_video_info().get('width') == 1920, 50)
                     assert window._player.is_playing and window._player.position >= 10
                     print('PASS: playing quality switch preserves playback', flush=True)
             finally:
                 window.close()
-                if window._player._player:
-                    window._player._player.terminate()
+                wait_for(lambda: window._shutdown_complete)
     assert not errors, errors
 
 

@@ -2,7 +2,7 @@
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtNetwork import QNetworkInterface, QAbstractSocket
 from app.hosting import EmbeddedHost, make_invitation, parse_invitation
-from app.tunnel import PublicTunnel
+from app.cloud import CloudHost
 import socket
 
 
@@ -23,7 +23,6 @@ class RoomController(QObject):
         self.owner = owner
         self.host = None
         self.stopping_hosts = set()
-        self.tunnel = None
         self.integrated = False
         self.pending = None
         self.name = ''
@@ -41,12 +40,17 @@ class RoomController(QObject):
         self.pending = message
         if not self.owner._reconnect_network(url):
             self.pending = None
+            if isinstance(self.host, CloudHost):
+                self.host = None
+                self.integrated = False
+            self._finish_loading()
             return
         self.panel.set_busy(True)
         public = url.startswith('wss://')
-        self.timer.start(90000 if public else 30000)
+        timeout = 60 if isinstance(self.host, CloudHost) else (90 if public else 30)
+        self.timer.start(timeout * 1000)
         if public:
-            self.panel.set_status('正在连接异地房间；新邀请可能需要等待域名生效，最长等待 90 秒。')
+            self.panel.set_status(f'正在连接异地房间，最长等待 {timeout} 秒。')
 
     def connected(self):
         if self.pending:
@@ -55,13 +59,16 @@ class RoomController(QObject):
 
     def create(self, name):
         self.cancel()
-        if self.panel.mode.currentIndex() == 0:
-            self._show_loading()
         self.name = name
         self.integrated = True
+        if self.panel.mode.currentIndex() == 0:
+            self._show_loading()
+            self.host = CloudHost()
+            self.connect(self.host.url, {'type': 'create_room', 'name': name})
+            return
         self.panel.set_busy(True)
         self.panel.set_status('正在启动房主服务…')
-        self.host = EmbeddedHost(lan=self.panel.mode.currentIndex() == 1, parent=self)
+        self.host = EmbeddedHost(lan=True, parent=self)
         self.host.ready.connect(self._host_ready)
         self.host.failed.connect(self._failed)
         self.host.start()
@@ -91,6 +98,17 @@ class RoomController(QObject):
         kind = message.get('type')
         if kind in ('room_created', 'room_joined'):
             self.timer.stop()
+            if isinstance(self.host, CloudHost):
+                self._finish_loading()
+                try:
+                    self.endpoint = self.host.guest_endpoint(message.get('guest_path'))
+                except ValueError:
+                    self.panel.set_invitation('')
+                    self.panel.tunnel_status.setText('未收到有效房间邀请，请退出后重新创建。')
+                    return
+                self.panel.set_invitation(make_invitation(self.endpoint, message['room']))
+                self.panel.tunnel_status.setText('公共通道已连接。')
+                return
             if self.integrated and not self.host and self.endpoint:
                 self.panel.set_invitation(make_invitation(self.endpoint, message['room']))
             if self.host and kind == 'room_created':
@@ -114,8 +132,6 @@ class RoomController(QObject):
                     self.panel.lan_address.blockSignals(False)
                     self.panel.lan_address.setVisible(True)
                     self.update_lan_invitation()
-                else:
-                    self._start_tunnel()
         elif kind in ('room_closed', 'session_expired'):
             if self.integrated:
                 self.cancel()
@@ -135,33 +151,6 @@ class RoomController(QObject):
             else:
                 self.panel.set_status('未找到可用局域网地址，请连接 Wi-Fi 或网线后重新创建。')
 
-    def _start_tunnel(self):
-        if not self.host or self.host.lan or self.tunnel is not None:
-            return
-        self._show_loading()
-        self.panel.set_invitation('')
-        self.panel.tunnel_status.setText('正在建立公共通道，最长等待 60 秒…')
-        self.tunnel = PublicTunnel(self)
-        self.tunnel.ready.connect(self._tunnel_ready)
-        self.tunnel.failed.connect(self._tunnel_failed)
-        self.tunnel.status.connect(self.panel.tunnel_status.setText)
-        self.tunnel.start(self.host.port)
-
-    def _tunnel_ready(self, endpoint):
-        if self.sender() is not self.tunnel or not self.host:
-            return
-        self._finish_loading()
-        self.endpoint = endpoint + self.host.guest_path
-        self.panel.set_invitation(make_invitation(self.endpoint, self.room))
-        self.panel.tunnel_status.setText('公共通道已连接。若通道中断，请退出房间后重新创建并分享新邀请。')
-
-    def _tunnel_failed(self, text):
-        if self.sender() is not self.tunnel:
-            return
-        self._finish_loading()
-        self.panel.set_invitation('')
-        self.panel.tunnel_status.setText(text + '\n请退出房间后重新创建，或使用其他连接方式。')
-
     def _failed(self, text):
         if self.sender() is not self.host:
             return
@@ -172,32 +161,24 @@ class RoomController(QObject):
         self.cancel()
         self.panel.set_status('连接房间超时，请检查邀请链接和网络后重试。', '#b36b4a')
 
-    def cancel(self):
+    def cancel(self, *, closing=False):
         self._finish_loading()
         self.timer.stop()
         self.pending = None
-        if self.host:
-            host, self.host = self.host, None
+        host, self.host = self.host, None
+        if isinstance(host, EmbeddedHost):
             self.stopping_hosts.add(host)
             host.finished.connect(lambda h=host: self._host_stopped(h))
             if host.stop(timeout_ms=0):
                 self._host_stopped(host)
-        if self.tunnel:
-            tunnel, self.tunnel = self.tunnel, None
-            tunnel.stop()
-            tunnel.deleteLater()
         if hasattr(self.owner, '_network'):
-            self.owner._network.stop()
+            self.owner._network.stop(timeout_ms=100 if closing else 5000, leave=self.integrated)
         self.integrated = False
         self.endpoint = ''
         self.panel.set_invitation('')
         self.panel.lan_address.hide()
         self.panel.tunnel_status.clear()
-        self.panel.set_in_room(False)
-        self.owner._room_code = ''
-        self.owner._room_ready = False
-        if hasattr(self.owner, '_player'):
-            self.owner._player.set_speed(1.0)
+        self.owner._clear_room()
         self.panel.set_status('已离开房间')
 
     def _show_loading(self):

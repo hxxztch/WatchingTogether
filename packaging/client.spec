@@ -27,14 +27,10 @@ if CLIENT_VERSION.startswith('test'):
         p2p_data += module_data
         p2p_bin += module_bin
         p2p_hidden += module_hidden
-import hashlib
-helper = root / 'tools/cloudflared.exe'
-from app.tunnel import CLOUDFLARED_SHA256
-if not helper.is_file() or hashlib.sha256(helper.read_bytes()).hexdigest() != CLOUDFLARED_SHA256:
-    raise RuntimeError('Run packaging/fetch_cloudflared.ps1 before building the integrated client')
-data = [(str(root / 'assets'), 'assets'), (str(helper), 'tools'),
-        (str(root / 'packaging/apply_update.ps1'), 'updater'),
-        (str(root / 'THIRD-PARTY-CLOUDFLARED.txt'), '.')] + yd_data + p2p_data
+# Keep source artwork and duplicate icons out of the portable runtime.
+assets = [(str(path), 'assets') for path in (root / 'assets').iterdir()
+          if path.name not in {'img.png', 'sync_icon.png', 'icon.ico'}]
+data = assets + [(str(root / 'packaging/apply_update.ps1'), 'updater')] + yd_data + p2p_data
 for package in ('PySide6', 'PySide6_Essentials', 'PySide6_Addons', 'shiboken6',
                 'python-mpv', 'websockets', 'segno', 'Pillow'):
     data += copy_metadata(package)

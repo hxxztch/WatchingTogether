@@ -36,6 +36,7 @@ class NetworkClient(QThread):
         self._loop = None
         self._runner = None
         self._stopping = threading.Event()
+        self._leave_on_stop = False
         self._send_queue = None
         self._generation = 0
         self._session = None
@@ -124,6 +125,14 @@ class NetworkClient(QThread):
                         for task in tasks:
                             task.cancel()
                         await asyncio.gather(*tasks, return_exceptions=True)
+                        # A cancelled room is different from a transient network loss.
+                        # Send the final event on this worker, before closing the socket.
+                        if self._leave_on_stop and self._session:
+                            try:
+                                await asyncio.wait_for(ws.send('{"type":"leave_room"}'), .75)
+                            except Exception:
+                                # A broken transport falls back to server-side grace expiry.
+                                pass
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
@@ -185,6 +194,9 @@ class NetworkClient(QThread):
 
     def _enqueue_command(self, message, generation):
         mtype = message.get("type")
+        if mtype == "load":
+            # Media paths and resolved URLs belong on this device only.
+            message = {"type": "load"}
         if mtype == "leave_room":
             self._forget_session()
             self._membership_pending = False
@@ -361,7 +373,8 @@ class NetworkClient(QThread):
         if self._runner is not None:
             self._runner.cancel()
 
-    def stop(self):
+    def stop(self, timeout_ms=5000, *, leave=False):
+        self._leave_on_stop = self._leave_on_stop or leave
         was_stopping = self._stopping.is_set()
         self._stopping.set()
         loop = self._loop
@@ -370,4 +383,4 @@ class NetworkClient(QThread):
                 loop.call_soon_threadsafe(self._cancel_runner)
             except RuntimeError:
                 pass
-        return self.wait(5000)
+        return self.wait(timeout_ms)

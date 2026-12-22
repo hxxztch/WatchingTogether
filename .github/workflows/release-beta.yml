@@ -18,6 +18,9 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          # A mirror that missed an earlier push needs the common ancestor.
+          fetch-depth: 0
       - name: Mirror beta source to Gitee
         shell: pwsh
         env:
@@ -90,7 +93,6 @@ jobs:
         if: needs.plan.outputs.build == 'true'
         shell: pwsh
         run: |
-          ./packaging/fetch_cloudflared.ps1
           New-Item -ItemType Directory -Force -Path "build/$env:RELEASE_VERSION" | Out-Null
           python packaging/build_integrated.py build 2>&1 | Tee-Object -FilePath "build/$env:RELEASE_VERSION/build-console.log"
           if ($LASTEXITCODE -ne 0) { throw 'Portable client build failed' }

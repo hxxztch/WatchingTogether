@@ -1,136 +1,116 @@
-"""Network media resolution, independent of widgets and playback state."""
-import os as _os
+"""Resolve a single media selection without depending on Qt or mpv."""
 import json
 import re
-import shutil
-import subprocess
 import urllib.request
-import urllib.parse
-from app.bilibili import BilibiliClient
+from dataclasses import dataclass
+from typing import Optional
+from urllib.parse import parse_qs, unquote, urlsplit
+
+from app.bilibili import BilibiliClient, BilibiliError, DEFAULT_HEADERS
+
+
+@dataclass
+class MediaSource:
+    url: str
+    title: str
+    audio: str = ""
+    bili: Optional[dict] = None
+
+
+def url_title(url):
+    parts = urlsplit(url)
+    return unquote(parts.path.rstrip("/").split("/")[-1]) or parts.hostname or "网页视频"
+
+
+def is_direct(url):
+    return urlsplit(url).path.lower().endswith(
+        (".mp4", ".mkv", ".avi", ".m3u8", ".flv", ".webm", ".mov"))
 
 
 class MediaResolver:
-    def __init__(self, cookie='', quality=120):
+    def __init__(self, cookie="", quality=120):
         self.cookie = cookie
         self.quality = quality
         self._bili_api = BilibiliClient()
-        self._bili_info = None
-        self._resolved_title = ''
-
-    def _fetch_bilibili_streams(self, avid, cid, qn, headers):
-        return self._bili_api.fetch_streams(avid, cid, qn, headers, cookie=self.cookie)
 
     def resolve(self, url):
-        bili = self._resolve_bilibili(url)
-        resolved = None if bili else self._resolve_ytdlp(url)
-        return bili, resolved, self._bili_info, self._resolved_title
+        if is_direct(url):
+            return MediaSource(url, url_title(url))
+        parts = urlsplit(url)
+        host = (parts.hostname or "").lower()
+        bvid = re.search(r"BV[a-zA-Z0-9]{10}", parts.path)
+        if bvid and (host == "bilibili.com" or host.endswith(".bilibili.com")):
+            return self._resolve_bilibili(bvid.group(), parts.query)
+        return self._resolve_ytdlp(url)
 
-    def _resolve_bilibili(self, url):
-        """Resolve a Bilibili video URL using the unified stream fetcher.
-
-        Uses DASH by default so that the initial load and quality switches share
-        the same playback path.  Falls back to FLV only when DASH is unavailable.
-        """
-        bvid_match = re.search(r"BV[a-zA-Z0-9]{10}", url)
-        if not bvid_match:
-            return None
-        bvid = bvid_match.group()
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-            "Referer": "https://www.bilibili.com/",
-        }
+    def _resolve_bilibili(self, bvid, query):
+        req = urllib.request.Request(
+            "https://api.bilibili.com/x/web-interface/view?bvid=" + bvid,
+            headers=DEFAULT_HEADERS)
+        with urllib.request.urlopen(req, timeout=15) as response:
+            resp = json.loads(response.read().decode("utf-8"))
+        if resp.get("code") != 0:
+            raise BilibiliError("未能获取视频信息，请检查链接后重试。")
+        data = resp["data"]
+        pages = data.get("pages") or []
         try:
-            req = urllib.request.Request(
-                f"https://api.bilibili.com/x/web-interface/view?bvid={bvid}",
-                headers=headers,
-            )
-            with urllib.request.urlopen(req, timeout=15) as response:
-                resp = json.loads(response.read().decode("utf-8"))
-            if resp.get("code") != 0:
-                return None
-            data = resp["data"]
-            avid, cid = data["aid"], data["cid"]
-            pages = data.get("pages", [])
-            from urllib.parse import urlsplit, parse_qs
-            page = int(parse_qs(urlsplit(url).query).get('p', ['1'])[0])
-            selected = next((p for p in pages if p.get('page') == page), None)
-            if selected:
-                cid = selected['cid']
-            page_list = [
-                (p.get("page", i + 1), p.get("part", "P" + str(i + 1)))
-                for i, p in enumerate(pages)
-            ]
+            requested = int(parse_qs(query).get("p", ["1"])[0])
+        except ValueError:
+            requested = 1
+        # Combo item data and Bilibili's p parameter are both one-based page numbers.
+        entries = [(int(item.get("page", i)), item) for i, item in enumerate(pages, 1)]
+        number, selected = next((entry for entry in entries if entry[0] == requested),
+                                entries[0] if entries else (1, {}))
+        title = data.get("title") or bvid
+        if len(entries) > 1:
+            title += " · " + (selected.get("part") or "P" + str(number))
+        info = {
+            "title": title, "bvid": bvid, "avid": data["aid"],
+            "cid": selected.get("cid") or data["cid"],
+            "pages": [(n, p.get("part") or "P" + str(n)) for n, p in entries],
+            "page": number,
+        }
+        return self._streams(info, strict=False)
 
-            video_url, audio_url, actual_qn, quality_map = self._fetch_bilibili_streams(
-                avid, cid, self.quality, headers
-            )
-            if not video_url:
-                return None
+    def resolve_quality(self, info):
+        return self._streams(info, strict=True)
 
-            title = data.get('title', bvid)
-            if selected and len(pages) > 1:
-                title += ' · ' + selected.get('part', 'P' + str(page))
-            current_desc = quality_map.get(str(actual_qn), str(actual_qn) + "P")
+    def _streams(self, info, strict):
+        video, audio, actual, qualities = self._bili_api.fetch_streams(
+            info["avid"], info["cid"], self.quality, cookie=self.cookie, strict=strict)
+        if not video:
+            raise BilibiliError("未能获取视频流，请稍后重试。")
+        return MediaSource(video, info["title"], audio,
+                           dict(info, current_qn=actual, quality_map=qualities))
 
-            self._bili_info = {
-                "title": title,
-                "bvid": bvid,
-                "avid": avid,
-                "cid": cid,
-                "headers": headers,
-                "quality_map": quality_map,
-                "current_qn": actual_qn,
-                "pages": page_list,
-                "page_index": max(0, page - 1),
-            }
-
-            return {
-                "title": title,
-                "video_url": video_url,
-                "audio_url": audio_url,
-                "quality_map": quality_map,
-                "current_qn": str(actual_qn),
-                "current_desc": current_desc,
-                "pages": page_list,
-                "page_index": max(0, page - 1),
-            }
-        except Exception:
-            return None
-
-
-    def _resolve_ytdlp(self, url):
-        """Use yt-dlp to resolve a site URL to a direct media URL."""
-        if any(urllib.parse.urlsplit(url).path.lower().endswith(e) for e in ('.mp4', '.mkv', '.avi', '.m3u8', '.flv', '.webm', '.mov')):
-            return None
-        ytdlp = shutil.which('yt-dlp')
-        if ytdlp:
-            try:
-                # Hide console window on Windows
-                si = None
-                if hasattr(subprocess, 'STARTUPINFO'):
-                    si = subprocess.STARTUPINFO()
-                    si.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-                flags = 0x08000000 if _os.name == 'nt' else 0  # CREATE_NO_WINDOW
-                r = subprocess.run(
-                    [ytdlp, '-f', 'best[ext=mp4]/best', '--dump-single-json', '--no-playlist', '--no-warnings', url],
-                    capture_output=True, text=True, timeout=60,
-                    startupinfo=si, creationflags=flags
-                )
-                if r.returncode == 0 and r.stdout.strip():
-                    info = json.loads(r.stdout)
-                    self._resolved_title = info.get('title') or ''
-                    return info.get('url') or (info.get('requested_formats') or [{}])[0].get('url')
-            except Exception:
-                pass
-        # Try Python module (fallback)
+    @staticmethod
+    def _resolve_ytdlp(url):
+        # The packaged Python extractor runs in the cancellable resolver process.
+        # Do not leave an external executable running after replacing a request.
         try:
             from yt_dlp import YoutubeDL
-            with YoutubeDL({'quiet': True, 'no_warnings': True, 'format': 'best', 'socket_timeout': 15, 'retries': 1, 'extractor_retries': 1, 'noplaylist': True}) as ydl:
-                info = ydl.extract_info(url, download=False)
-                if info:
-                    self._resolved_title = info.get('title') or ''
-                    u = info.get('url') or (info.get('requested_formats') or [{}])[0].get('url')
-                    return u
+            options = {"quiet": True, "no_warnings": True, "format": "best[ext=mp4]/best",
+                       "socket_timeout": 15, "retries": 1, "extractor_retries": 1,
+                       "noplaylist": True}
+            with YoutubeDL(options) as ydl:
+                info = ydl.extract_info(url, download=False) or {}
+                video = info.get("url") or (info.get("requested_formats") or [{}])[0].get("url")
+                if video:
+                    return MediaSource(video, info.get("title") or url_title(url))
         except Exception:
+            # mpv also understands direct sources without a recognized extension.
             pass
-        return None
+        return MediaSource(url, url_title(url))
+
+
+def resolve_in_child(output, resolve, selection):
+    """Keep work and credentials inside a spawned process and its private pipe."""
+    with output:
+        try:
+            result = resolve(selection)
+        except BilibiliError as exc:
+            output.send((None, str(exc), getattr(exc, "available", None)))
+        except Exception:
+            output.send((None, "网页视频解析失败，请检查链接后重试。", None))
+        else:
+            output.send((result, "", None))

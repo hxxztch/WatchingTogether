@@ -4,20 +4,16 @@ import os
 from app.runtime import (UPDATE_READY_ENV, confirm_updated_startup, configure_runtime,
                          configure_taskbar_identity, configure_qt_tls)
 
-configure_runtime()
-
-os.environ['QT_LOGGING_RULES'] = 'qt.qpa.mousegrab.warning=false'
-
-
-from app.diagnostics import log_qt_environment, record_action, setup_logging
-
-setup_logging()
-from PySide6.QtCore import QTimer
-from PySide6.QtWidgets import QApplication
-from app.ui.main_window import MainWindow
-
-
 def main():
+    configure_runtime()
+    os.environ['QT_LOGGING_RULES'] = 'qt.qpa.mousegrab.warning=false'
+
+    from app.diagnostics import log_qt_environment, record_action, setup_logging
+    setup_logging()
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QApplication
+    from app.ui.main_window import MainWindow
+
     update_receipt = os.environ.pop(UPDATE_READY_ENV, '')
     if "--package-check" in sys.argv:
         import argparse
@@ -39,11 +35,25 @@ def main():
     # Use the same application logo for the taskbar, dialogs and mini player.
     app.setWindowIcon(window.windowIcon())
     window.show()
-    QTimer.singleShot(500, lambda: window._shell.settings.check_updates(True))
+
+    def check_updates():
+        if not window._closing:
+            window._shell.settings.check_updates(True)
+
+    def confirm_startup():
+        if not window._closing:
+            confirm_updated_startup(update_receipt)
+            QTimer.singleShot(500, check_updates)
+
     if update_receipt:
-        QTimer.singleShot(2500, lambda: confirm_updated_startup(update_receipt))
+        QTimer.singleShot(2500, confirm_startup)
+    else:
+        QTimer.singleShot(500, check_updates)
     sys.exit(app.exec())
 
 
 if __name__ == "__main__":
+    # Dispatch PyInstaller's spawned media worker before initializing Qt or logs.
+    from multiprocessing import freeze_support
+    freeze_support()
     main()

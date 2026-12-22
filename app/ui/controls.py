@@ -217,6 +217,9 @@ class ControlsBar(QWidget):
             self.url_submitted.emit(url_input.text().strip())
 
 
+    def clear_danmaku(self):
+        self._bar_danmaku_input.setText("")
+
     def _send_danmaku(self, field):
         msg = field.text().strip()
         if msg:
@@ -313,6 +316,9 @@ class ControlsBar(QWidget):
             return
         self._current_quality = text
         self.quality_selected.emit(self._quality_combo.currentData() or text)
+
+    def set_resolution(self, label):
+        self._quality_label.setText("画质: " + label)
 
     def set_quality_busy(self, busy):
         self._quality_combo.setEnabled(not busy)

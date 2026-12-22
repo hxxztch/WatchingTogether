@@ -8,6 +8,7 @@ import sys
 import tempfile
 import threading
 import time
+from unittest.mock import patch
 
 os.environ['QT_QPA_PLATFORM'] = 'windows'
 ROOT = Path(__file__).resolve().parents[1]
@@ -29,7 +30,6 @@ def main():
     if '--logical-pointer' in sys.argv:
         # Shared interactive desktops may move the real pointer during tests.
         # This mode tests Qt behavior, not OS occlusion/hit-testing.
-        from unittest.mock import patch
         pointer_position = [QPoint(0, 0)]
         def set_position(*args):
             pointer_position[0] = QPoint(args[0]) if len(args) == 1 else QPoint(*args)
@@ -68,8 +68,7 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     def capture(widget, filename):
         QTest.qWait(150)
-        origin = widget.mapToGlobal(QPoint(0, 0))
-        widget.screen().grabWindow(0, origin.x(), origin.y(), widget.width(), widget.height()).save(str(output / filename))
+        widget.grab().save(str(output / filename))
     def hover_controls(window):
         target = window._player.mapToGlobal(QPoint(window._player.width() // 2, window._player.height() - 24))
         QCursor.setPos(target)
@@ -175,9 +174,9 @@ def main():
             host._on_seek(4)
             guest = MainWindow(legacy_autoconnect=True)
             windows.append(guest)
-            guest._player._player = mpv.MPV(vo='null', ao='null', keep_open='yes')
-            guest._player._setup_done = True
-            guest._player._player.play(str(media))
+            decoder = mpv.MPV(vo='null', ao='null', keep_open='yes')
+            with patch.object(mpv, 'MPV', return_value=decoder):
+                guest._player.load(str(media))
             wait(lambda: host._network._ws is not None and guest._network._ws is not None)
             host._on_create_room('host')
             wait(lambda: host._room_ready)
@@ -198,13 +197,20 @@ def main():
             wait(lambda: host._player.is_playing and guest._player.is_playing)
             hover_controls(host)
             host._shell.refresh_status()
-            host._poll_video_info()
+            host._media._refresh_info()
             capture(host, 'theatre-playing.png')
             # A transparent gap in the toolbar must show the decoded video,
             # rather than Qt's opaque parent background.
-            point = host._controls.mapToGlobal(QPoint(host._controls.width() // 2, host._controls.height() - 2))
-            color = host.screen().grabWindow(0, point.x(), point.y(), 1, 1).toImage().pixelColor(0, 0)
-            assert 195 <= color.red() <= 225 and abs(color.red() - color.blue()) < 5, color.name()
+            if '--logical-pointer' in sys.argv:
+                # Other desktop windows can cover a screen sample. Inspect the
+                # toolbar alpha and the native decoder independently in this mode.
+                frame = host._controls.grab().toImage()
+                assert frame.pixelColor(frame.width() // 2, frame.height() - 2).alpha() == 0
+                assert host._player.get_video_info().get('width') == width
+            else:
+                point = host._controls.mapToGlobal(QPoint(host._controls.width() // 2, host._controls.height() - 2))
+                color = host.screen().grabWindow(0, point.x(), point.y(), 1, 1).toImage().pixelColor(0, 0)
+                assert 195 <= color.red() <= 225 and abs(color.red() - color.blue()) < 5, color.name()
             leave_controls(host)
             wait(lambda: not host._controls.isVisible())
             capture(host, 'theatre-hidden.png')
@@ -223,8 +229,7 @@ def main():
             assert abs(host._player.position - guest._player.position) < .5
             host.grab().save(str(output / 'home-while-playing.png'))
             QTest.qWait(300)
-            origin = host._pip.mapToGlobal(QPoint(0, 0))
-            host._pip.screen().grabWindow(0, origin.x(), origin.y(), host._pip.width(), host._pip.height()).save(str(output / 'mini-player.png'))
+            capture(host._pip, 'mini-player.png')
             QTest.mouseClick(host._pip.mute, Qt.LeftButton)
             assert host._player.volume == 0
             QTest.mouseClick(host._pip.mute, Qt.LeftButton)
@@ -281,9 +286,7 @@ def main():
         finally:
             for window in windows:
                 window.close()
-                window._network.stop()
-                if window._player._player:
-                    window._player._player.terminate()
+            wait(lambda: all(window._shutdown_complete for window in windows))
             loop.call_soon_threadsafe(stop.set)
             thread.join(timeout=5)
     assert not exceptions

@@ -32,6 +32,27 @@ def file_hash(path, cancelled=lambda: False):
     return result.hexdigest()
 
 
+def baseline_entries(manifest):
+    """Only an explicit null denotes a new file that rollback may remove."""
+    seen = set()
+    for kind in ('files', 'removed'):
+        entries = manifest.get(kind)
+        if not isinstance(entries, list):
+            raise ValueError('Invalid delta file list')
+        for entry in entries:
+            if not isinstance(entry, dict) or 'old_sha256' not in entry:
+                raise ValueError('Missing delta baseline')
+            name = safe_path(entry.get('path'))
+            if name.casefold() in seen:
+                raise ValueError('Duplicate delta path')
+            seen.add(name.casefold())
+            digest = entry['old_sha256']
+            if not (digest is None and kind == 'files') and not (
+                    isinstance(digest, str) and re.fullmatch('[a-fA-F0-9]{64}', digest)):
+                raise ValueError('Invalid delta baseline hash')
+            yield name, digest
+
+
 def delta_matches_install(package, install, current, target, expected, cancelled=lambda: False):
     """Distinguish a different installed baseline from a damaged delta."""
     if expected.lower() != 'sha256:' + file_hash(Path(package), cancelled):
@@ -41,28 +62,21 @@ def delta_matches_install(package, install, current, target, expected, cancelled
         if item.file_size > 4 * 1024 ** 2:
             raise ValueError('Delta manifest is too large')
         manifest = json.loads(archive.read(item))
-    if (manifest.get('schema') != 1 or manifest.get('from_version') != current
+    if (not isinstance(manifest, dict) or manifest.get('schema') != 1 or manifest.get('from_version') != current
             or manifest.get('to_version') != target):
         raise ValueError('Delta version mismatch')
     install = Path(install).resolve()
-    seen = set()
     matches = True
-    for kind in ('files', 'removed'):
-        for entry in manifest[kind]:
-            if cancelled():
-                raise ValueError('Update preparation cancelled')
-            name = safe_path(entry['path'])
-            path = install / name
-            if name.lower() in seen or install not in path.resolve().parents:
-                raise ValueError('Invalid delta path')
-            seen.add(name.lower())
-            digest = entry.get('old_sha256')
-            if digest is None and kind == 'files':
-                matches = matches and not path.exists()
-            elif not isinstance(digest, str) or not re.fullmatch('[a-fA-F0-9]{64}', digest):
-                raise ValueError('Invalid delta baseline hash')
-            elif matches and (not path.is_file() or file_hash(path, cancelled) != digest.lower()):
-                matches = False
+    for name, digest in baseline_entries(manifest):
+        if cancelled():
+            raise InterruptedError('Update preparation cancelled')
+        path = install / name
+        if install not in path.resolve().parents:
+            raise ValueError('Invalid delta path')
+        if digest is None:
+            matches = matches and not path.exists()
+        elif matches and (not path.is_file() or file_hash(path, cancelled) != digest.lower()):
+            matches = False
     return matches
 
 

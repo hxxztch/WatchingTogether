@@ -205,6 +205,31 @@ class SocketTests(unittest.IsolatedAsyncioTestCase):
         await receive(ws, "ack")
         self.assertEqual(self.server.rooms[info["room"]].snapshot()["position"], 12.5)
 
+    async def test_empty_guest_cannot_rewind_room_at_twelve_minutes(self):
+        from app.playback import PlaybackController
+        from unittest.mock import Mock
+
+        host, info = await self.host()
+        await send(host, "seek", position=720, id="initial")
+        await receive(host, "ack")
+        guest = await self.socket()
+        await send(guest, "join_room", room=info["room"], name="Guest", protocol=2)
+        joined = await receive(guest, "room_joined")
+        self.assertEqual(joined["state"]["position"], 720)
+        messages = []
+        player = Mock(duration=0, position=0, is_playing=False, is_loading=False, has_media=False)
+        controls = PlaybackController(player, messages.append, Mock())
+        for action in ("toggle", "seek", "seek_rel"):
+            controls.control(action, 0, in_room=True, ready=True)
+        for message in messages:
+            await guest.send(json.dumps(message))
+        await send(guest, "load", id="media-ready")
+        await receive(guest, "ack")
+        room = self.server.rooms[info["room"]].snapshot()
+        self.assertEqual(room["position"], 720)
+        self.assertFalse(room["playing"])
+        self.assertEqual(messages, [])
+
     async def test_local_media_load_does_not_reset_room(self):
         ws, info = await self.host()
         await send(ws, "seek", position=42, id="seek")

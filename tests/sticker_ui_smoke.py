@@ -129,13 +129,17 @@ def main():
             picker = EmojiPicker(window)
             picker.show()
             chosen_images = []
-            picker.image_chosen.connect(chosen_images.append)
+            picker.upload_requested.connect(window._upload.choose)
+            window._upload.prepared.disconnect(window._on_chat_image)
+            window._upload.prepared.connect(lambda image, _: chosen_images.append(image))
             def choose_upload(owner, *_):
                 assert owner is window and not picker.isVisible()
                 return str(source), ''
             with patch.object(QFileDialog, 'getOpenFileName', side_effect=choose_upload):
                 QTest.mouseClick(picker.browser.upload_button, Qt.LeftButton)
-            assert chosen_images and not picker.isVisible()
+            wait(lambda: bool(chosen_images))
+            assert not picker.isVisible()
+            window._upload.prepared.connect(window._on_chat_image)
             picker.deleteLater()
             window._switch_page(1)
             window._room_code = '1234'
@@ -169,6 +173,7 @@ def main():
                 with patch.object(QFileDialog, 'getOpenFileName', side_effect=choose_chat_upload):
                     QTest.mouseClick(dialog.browser.upload_button, Qt.LeftButton)
                 assert not dialog.isVisible()
+                wait(lambda: send.called and not window._upload.busy)
                 assert send.call_args[0][0]['message'] == '[图片]'
                 assert field.text() == '你好世界'
                 send.reset_mock()
@@ -342,10 +347,9 @@ def main():
         finally:
             backend = window._player._player
             window.close()
+            wait(lambda: window._shutdown_complete)
             assert manager.worker is None or not manager.worker.isRunning()
             assert backend is None or not backend._event_thread.is_alive()
-            if window._player._player:
-                window._player._player.terminate()
             app.processEvents()
         assert not errors, errors
 

@@ -1,4 +1,5 @@
-import sys,tempfile,time
+import os,sys,tempfile,time
+os.environ["QT_QPA_PLATFORM"] = "offscreen"  # Keep test invitations off the Windows clipboard.
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT))
@@ -6,16 +7,10 @@ from app.runtime import configure_runtime
 configure_runtime()
 from PySide6.QtWidgets import QApplication
 from PySide6.QtTest import QTest
-from PySide6.QtCore import QMimeData
 from app.ui.main_window import MainWindow
 from app.room_share import make_share,parse_share
 import app.config as config
 app=QApplication([])
-previous_clipboard = QMimeData()
-current_clipboard = app.clipboard().mimeData()
-if current_clipboard:
-    for mime_format in current_clipboard.formats():
-        previous_clipboard.setData(mime_format, current_clipboard.data(mime_format))
 errors=[]
 sys.excepthook=lambda kind,value,tb:(errors.append(str(value)),sys.__excepthook__(kind,value,tb))
 def wait(check,timeout=10):
@@ -99,6 +94,8 @@ with tempfile.TemporaryDirectory() as tmp:
         assert shared.legacy and shared.endpoint == endpoint and shared.room == target._room_code
         print('PASS: legacy server invitation joins real room and can be shared without showing hosted link',flush=True)
     finally:
-        host.close();guest.close();target.close();app.processEvents()
-        app.clipboard().setMimeData(previous_clipboard)
+        windows = (host, guest, target)
+        for window in windows:
+            window.close()
+        wait(lambda: all(window._shutdown_complete for window in windows))
         assert not errors,errors

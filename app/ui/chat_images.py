@@ -249,6 +249,7 @@ class StickerBrowser(QWidget):
 class EmojiPicker(QDialog):
     text_chosen = Signal(str)
     image_chosen = Signal(str)
+    upload_requested = Signal()
 
     def __init__(self, parent):
         super().__init__(parent)
@@ -275,17 +276,8 @@ class EmojiPicker(QDialog):
     def upload(self):
         # A native file chooser must not be owned by a Qt.Popup: the popup
         # loses focus as the chooser opens and can close its own child window.
-        owner = self.parentWidget()
         self.close()
-        path, _ = QFileDialog.getOpenFileName(owner, '发送图片', '', IMAGE_FILTER)
-        if path:
-            try:
-                if Path(path).stat().st_size > MAX_ORIGINAL_BYTES:
-                    raise ValueError('原图超过 10 MB。')
-                self.image_chosen.emit(prepare_image(Path(path).read_bytes()))
-                self.accept()
-            except (OSError, ValueError) as exc:
-                QMessageBox.warning(self, '图片无法发送', str(exc))
+        self.upload_requested.emit()
 
 
 class StickerManager(QWidget):
@@ -424,7 +416,10 @@ class StickerManager(QWidget):
         except OSError as exc:
             self.note.setText('删除失败：' + str(exc))
 
-    def shutdown(self):
+    def shutdown(self, wait=True):
         if self.worker:
             self.worker.requestInterruption()
+            if not wait and self.worker.isRunning():
+                return False
             self.worker.wait()
+        return True

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections import OrderedDict, deque
+from http import HTTPStatus
 import json
 import logging
 import math
@@ -11,6 +12,7 @@ import random
 import secrets
 import time
 from app.version import SERVER_VERSION
+from app.cloud import HOST_PATH, is_guest_path
 from app.chat_media import MAX_MESSAGE_BYTES, MAX_HISTORY_BYTES, MAX_OUTBOX_BYTES, wire_size
 
 from websockets.asyncio.server import serve
@@ -85,6 +87,8 @@ class Member:
 class Room:
     def __init__(self, code):
         self.code = code
+        self.owner_token = None
+        self.guest_path = None
         self.members = {}
         self.position = 0.0
         self.playing = False
@@ -133,11 +137,20 @@ class Room:
         self.version += 1
 
 
+async def cloud_handshake(connection, request):
+    if (request.headers.get_all("Origin") or
+            (request.path != HOST_PATH and not is_guest_path(request.path))):
+        return connection.respond(HTTPStatus.NOT_FOUND, "Not found\n")
+
+
 class Server:
-    def __init__(self, grace_period=60, hosted=False):
+    MAX_CLOUD_ROOMS = 32
+    MAX_CLOUD_MEMBERS = 24
+
+    def __init__(self, grace_period=60, hosted=False, *, cloud=False):
         self.rooms = {}
-        self.hosted = hosted
-        self.owner_token = None
+        self.cloud = cloud
+        self.hosted = hosted or cloud
         self.grace_period = grace_period
         self._maintenance = None
 
@@ -154,7 +167,7 @@ class Server:
         for code, room in list(self.rooms.items()):
             for token, member in list(room.members.items()):
                 if member.peer is None and member.expires is not None and member.expires <= now:
-                    if self.hosted and token == self.owner_token:
+                    if token == room.owner_token:
                         self.disband(room)
                         break
                     del room.members[token]
@@ -178,6 +191,27 @@ class Server:
                 return code
         raise ValueError("No available room codes")
 
+    def _create_room(self, peer):
+        if self.hosted and (not peer.is_host or (self.rooms and not self.cloud)):
+            raise ValueError("Only the host can create this room")
+        if self.cloud and len(self.rooms) >= self.MAX_CLOUD_ROOMS:
+            raise ValueError("公共通道繁忙，请稍后重试")
+        room = Room(self._generate_code())
+        if self.cloud:
+            room.guest_path = "/room/" + secrets.token_urlsafe(32)
+        self.rooms[room.code] = room
+        return room
+
+    def _lookup_room(self, peer, code, *, resuming=False):
+        room = self.rooms.get(code)
+        if self.cloud and room:
+            # The four-digit display code alone grants no access.
+            if peer.is_host:
+                return room if resuming else None
+            if peer.ws.request.path != room.guest_path:
+                return None
+        return room
+
     def broadcast(self, room, message, exclude=None):
         for member in list(room.members.values()):
             if member.peer is not None and member is not exclude:
@@ -185,9 +219,10 @@ class Server:
 
     def _detach(self, room, member, peer, intentional=False):
         # An old connection's finally must not remove its resumed replacement.
-        if room is None or member is None or member.peer is not peer:
+        if (room is None or member is None or member.peer is not peer or
+                self.rooms.get(room.code) is not room):
             return
-        if intentional and self.hosted and member.token == self.owner_token:
+        if intentional and member.token == room.owner_token:
             self.disband(room)
             member.peer = None
             return
@@ -210,7 +245,7 @@ class Server:
 
     async def handle(self, ws, is_host=False):
         peer = Peer(ws)
-        peer.is_host = is_host
+        peer.is_host = ws.request.path == HOST_PATH if self.cloud else is_host
         peer.send({"type": "hello", "protocol": 2})
         reader = asyncio.create_task(self._receive(peer))
         writer = asyncio.create_task(peer.run())
@@ -229,7 +264,11 @@ class Server:
     async def _receive(self, peer):
         room = member = None
         try:
-            async for raw in peer.ws:
+            while True:
+                if self.cloud and member is None:
+                    raw = await asyncio.wait_for(peer.ws.recv(), timeout=15)
+                else:
+                    raw = await peer.ws.recv()
                 msg = None
                 try:
                     msg = json.loads(raw)
@@ -243,14 +282,14 @@ class Server:
                         peer.protocol = 2 if msg.get("protocol") == 2 else 1
                         peer.large_images = msg.get('chat_media_bytes') == MAX_MESSAGE_BYTES
                         if mtype == "resume_room":
-                            candidate = self.rooms.get(msg.get("room"))
+                            candidate = self._lookup_room(peer, msg.get("room"), resuming=True)
                             restored = candidate.members.get(msg.get("token")) if candidate else None
                             if restored is None:
                                 peer.send({"type": "session_expired",
                                            "message": "Room session expired or server restarted"})
                                 continue
-                            if self.hosted and restored.token == self.owner_token and not peer.is_host:
-                                raise ValueError("Host connection required")
+                            if self.hosted and (restored.token == candidate.owner_token) != peer.is_host:
+                                raise ValueError("Wrong connection role")
                             cursor = max(0, min(candidate.chat_seq, int(msg.get("chat_seq", 0))))
                             room, member = candidate, restored
                             old_peer = member.peer
@@ -263,21 +302,21 @@ class Server:
                         else:
                             name = str(msg.get("name", "")).strip()[:64] or "Anonymous"
                             if mtype == "create_room":
-                                if self.hosted and (not peer.is_host or self.rooms):
-                                    raise ValueError("Only the host can create this room")
-                                room = Room(self._generate_code())
-                                self.rooms[room.code] = room
+                                room = self._create_room(peer)
                             else:
-                                room = self.rooms.get(msg.get("room"))
+                                room = self._lookup_room(peer, msg.get("room"))
                                 if room is None:
                                     raise ValueError("Room not found")
+                                if self.cloud and len(room.members) >= self.MAX_CLOUD_MEMBERS:
+                                    raise ValueError("房间人数已达上限，请稍后重试")
                             member = Member(name, peer)
                             member.name = room.available_name(member.requested_name)
                             room.members[member.token] = member
                             if self.hosted and mtype == "create_room":
-                                self.owner_token = member.token
+                                room.owner_token = member.token
                             cursor = room.chat_seq
                         peer.send({"type": "room_created" if mtype == "create_room" else "room_joined",
+                                   **({"guest_path": room.guest_path} if self.cloud and peer.is_host else {}),
                                    "room": room.code, "name": member.name,
                                    "token": member.token, "protocol": 2,
                                    "chat_seq": cursor, "chat_images": True, "chat_gifs": True,
@@ -300,7 +339,7 @@ class Server:
                         room = member = None
                         peer.send({"type": "left_room"})
                         continue
-                    if member is None or member.peer is not peer or room.code not in self.rooms:
+                    if member is None or member.peer is not peer or self.rooms.get(room.code) is not room:
                         raise ValueError("Join a room first")
                     message_id = msg.get("id")
                     if message_id is not None and (not isinstance(message_id, str) or len(message_id) > 64):
@@ -398,12 +437,14 @@ class Server:
             self._detach(room, member, peer)
 
 
-async def main(host="0.0.0.0", port=9877):
-    async with Server() as server:
+async def main(host="0.0.0.0", port=9877, *, cloud=False):
+    async with Server(cloud=cloud) as server:
         log.info("server-%s starting on %s:%s", SERVER_VERSION, host, port)
-        log.info("Clients on this computer: ws://127.0.0.1:%s", port)
-        log.info("Other computers: ws://<this PC's LAN or VPN IP>:%s ; Ctrl+C to stop", port)
+        if not cloud:
+            log.info("Clients on this computer: ws://127.0.0.1:%s", port)
+            log.info("Other computers: ws://<this PC's LAN or VPN IP>:%s ; Ctrl+C to stop", port)
         async with serve(server.handle, host, port, ping_interval=10,
+                         process_request=cloud_handshake if cloud else None,
                          ping_timeout=30, close_timeout=2, max_size=MAX_MESSAGE_BYTES, max_queue=4) as listener:
             await listener.serve_forever()
 
@@ -414,8 +455,11 @@ if __name__ == "__main__":
     parser.add_argument("--version", action="version", version="server-" + SERVER_VERSION)
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=9877)
+    parser.add_argument("--cloud", action="store_true", help="Hosted rooms behind the local TLS proxy")
     args = parser.parse_args()
+    if args.cloud and args.host != "127.0.0.1":
+        parser.error("--cloud requires --host 127.0.0.1")
     try:
-        asyncio.run(main(args.host, args.port))
+        asyncio.run(main(args.host, args.port, cloud=args.cloud))
     except KeyboardInterrupt:
         pass

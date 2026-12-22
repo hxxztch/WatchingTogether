@@ -5,9 +5,6 @@ import unittest
 import subprocess
 import sys
 import threading
-import tempfile
-from pathlib import Path
-from unittest.mock import patch
 from PySide6.QtCore import QCoreApplication
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
@@ -201,7 +198,7 @@ class HostingTests(unittest.IsolatedAsyncioTestCase):
 
 class InvitationTests(unittest.TestCase):
     def test_round_trip(self):
-        endpoint = 'wss://example.trycloudflare.com/room/abcDEF123'
+        endpoint = 'wss://example.com/room/abcDEF123'
         self.assertEqual(parse_invitation(make_invitation(endpoint, '1234')), (endpoint, '1234'))
 
     def test_invalid_invitation(self):
@@ -210,55 +207,6 @@ class InvitationTests(unittest.TestCase):
                       'ws://host/room/key?room=１２３４'):
             with self.assertRaises(ValueError):
                 parse_invitation(value)
-
-
-class TunnelShutdownTests(unittest.TestCase):
-    def test_native_process_stop_cleans_up_without_enum_callback_exception(self):
-        from app.tunnel import PublicTunnel
-        from PySide6.QtCore import QProcess
-        tunnel = PublicTunnel()
-        tunnel._temp = tempfile.TemporaryDirectory(prefix='tunnel-stop-qa-')
-        temporary = Path(tunnel._temp.name)
-        exceptions, failures = [], []
-        tunnel.failed.connect(failures.append)
-        try:
-            with patch.object(sys, 'excepthook', lambda *args: exceptions.append(args[1])):
-                tunnel.process.setProgram(sys.executable)
-                tunnel.process.setArguments(['-c', 'import time; time.sleep(30)'])
-                tunnel.process.start()
-                self.assertTrue(tunnel.process.waitForStarted(3000))
-                tunnel.timer.start(10000)
-                tunnel.stop()
-                APP.processEvents()
-            self.assertEqual(exceptions, [])
-            self.assertEqual(failures, [])
-            self.assertEqual(tunnel.process.state(), QProcess.NotRunning)
-            self.assertFalse(tunnel.timer.isActive())
-            self.assertIsNone(tunnel._job)
-            self.assertIsNone(tunnel._temp)
-            self.assertFalse(temporary.exists())
-        finally:
-            tunnel.stop()
-            tunnel.deleteLater()
-
-    def test_native_failed_start_emits_friendly_error_without_enum_exception(self):
-        from app.tunnel import PublicTunnel
-        tunnel = PublicTunnel()
-        exceptions, failures = [], []
-        tunnel.failed.connect(failures.append)
-        try:
-            with tempfile.TemporaryDirectory() as directory, patch.object(
-                    sys, 'excepthook', lambda *args: exceptions.append(args[1])):
-                tunnel.process.setProgram(str(Path(directory) / 'missing-helper.exe'))
-                tunnel.process.start()
-                self.assertFalse(tunnel.process.waitForStarted(3000))
-                APP.processEvents()
-            self.assertEqual(exceptions, [])
-            self.assertEqual(len(failures), 1)
-            self.assertIn('无法启动', failures[0])
-        finally:
-            tunnel.stop()
-            tunnel.deleteLater()
 
 
 class WorkerShutdownTests(unittest.IsolatedAsyncioTestCase):

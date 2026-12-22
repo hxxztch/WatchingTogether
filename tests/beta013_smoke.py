@@ -25,7 +25,10 @@ import app.config as config
 def main():
     app = QApplication([])
     failures = []
-    sys.excepthook = lambda *args: failures.append(str(args[1]))
+    def report(kind, value, tb):
+        failures.append(str(value))
+        sys.__excepthook__(kind, value, tb)
+    sys.excepthook = report
     def wait(check, timeout=10):
         end = time.monotonic() + timeout
         while not check():
@@ -109,7 +112,10 @@ def main():
             host._switch_page(1)
             host._on_load_file(media.as_posix())
             wait(lambda: host._player.duration > 0 and not host._player.is_loading)
-            host._player.play()
+            # Drive the room clock through the actual play button. A local-only play
+            # is intentionally corrected to the room's paused state on the next sync.
+            wait(lambda: not host._player.is_playing)
+            host._on_toggle_play()
             wait(lambda: host._player.is_playing)
             backend = host._player._player
             host.showMinimized()
@@ -129,13 +135,15 @@ def main():
             host._pip.restore.click()
             wait(lambda: not host.isMinimized() and not host._pip.isVisible())
             assert host._player._player is backend
-            host._player.pause()
+            host._on_toggle_play()
+            wait(lambda: not host._player.is_playing)
             host.showMinimized()
             wait(lambda: host._pip.isVisible())
             assert not host._player.is_playing
             host._pip.restore.click()
             wait(lambda: not host.isMinimized() and not host._pip.isVisible())
-            host._player.play()
+            host._on_toggle_play()
+            wait(lambda: host._player.is_playing)
             print('PASS: minimize theatre opens PiP; existing PiP survives minimize; return restores same player', flush=True)
             from types import SimpleNamespace
             updater = Path(directory) / 'updater'
@@ -151,11 +159,15 @@ def main():
             wait(lambda: host._pip.isVisible())
             with patch.object(sys, '_MEIPASS', directory, create=True), \
                     patch.object(sys, 'frozen', True, create=True), \
-                    patch('app.ui.settings.start_update_helper') as launch, \
+                    patch('app.ui.settings.launch_helper') as launch, \
                     patch('app.full_update.delta_matches_install', return_value=True), \
                     patch.object(QApplication, 'quit') as quit_app:
                 settings.install_update()
                 wait(lambda: settings._prepare_worker is None)
+                if host._rooms.stopping_hosts:
+                    assert not quit_app.called
+                wait(lambda: host._shutdown_complete and quit_app.called)
+                assert not host._rooms.stopping_hosts and not host._network.isRunning()
                 assert launch.call_count == quit_app.call_count == 1
                 assert host._closing and not host._pip.isVisible() and host._rooms.host is None
                 assert not backend._event_thread.is_alive(), 'mpv thread must stop before Qt exits'
@@ -163,8 +175,7 @@ def main():
         finally:
             for window in (host, guest):
                 window.close()
-                if window._player._player:
-                    window._player._player.terminate()
+            wait(lambda: all(w._shutdown_complete for w in (host, guest)))
             app.processEvents()
         assert not failures, failures
 

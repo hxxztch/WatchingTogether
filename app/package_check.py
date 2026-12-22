@@ -8,6 +8,43 @@ import time
 import traceback
 
 
+def _check_web_worker(wait_for, errors):
+    """Exercise frozen spawn and the real extractor entirely on loopback."""
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    from app.media_task import MediaTask
+    from app.media_resolver import MediaResolver
+
+    class MoviePage(BaseHTTPRequestHandler):
+        def do_GET(self):
+            body = b'<html><title>Local movie</title><body><video src="/portable.mp4"></video></body></html>'
+            self.send_response(200)
+            self.send_header('Content-Type', 'text/html')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def log_message(self, *_):
+            pass
+
+    task = MediaTask()
+    responses = []
+    task.completed.connect(responses.append)
+    task.failed.connect(lambda message, _: errors.append(message))
+    with ThreadingHTTPServer(('127.0.0.1', 0), MoviePage) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            base = 'http://127.0.0.1:{}'.format(server.server_port)
+            task.start(base + '/watch', MediaResolver().resolve)
+            wait_for(lambda: responses)
+            assert responses[0].url == base + '/portable.mp4', 'HTML media extraction failed'
+        finally:
+            task.shutdown()
+            server.shutdown()
+            thread.join(2)
+
+
 def run(report_path, server_url=None):
     result = {'ok': False, 'frozen': bool(getattr(sys, 'frozen', False)), 'checks': []}
     windows = []
@@ -26,6 +63,8 @@ def run(report_path, server_url=None):
         from app.ui.main_window import MainWindow
         from app.bili_login import LoginSession
         from app.version import CLIENT_VERSION
+        from app.cloud import PUBLIC_ORIGIN
+        public = server_url == PUBLIC_ORIGIN
         import app.config as config
         result['version'] = CLIENT_VERSION
         assert Path(certifi.where()).is_file()
@@ -66,15 +105,18 @@ def run(report_path, server_url=None):
             media.write_bytes(b'YUV4MPEG2 W16 H16 F25:1 Ip A1:1 C420jpeg\n' +
                               (b'FRAME\n' + bytes([128]) * 384) * 500)
             try:
+                _check_web_worker(wait_for, errors)
+                result['checks'].append('isolated media worker startup and local HTML video extraction')
                 for _ in range(2):
-                    window = MainWindow(legacy_autoconnect=bool(server_url))
+                    window = MainWindow(legacy_autoconnect=bool(server_url) and not public)
                     window._switch_page(1)
                     windows.append(window)
                     window._on_load_file(media.as_posix())
-                wait_for(lambda: all(not w._player.is_loading and w._player.duration > 0 for w in windows))
+                wait_for(lambda: all(w._player.has_media and w._player.duration > 0 for w in windows))
                 host, guest = windows
                 host._player.pause()
                 guest._player.pause()
+                assert not host.windowIcon().isNull()
                 controls = host._controls
                 controls._vol_slider_v.setValue(37)
                 controls._on_vol_toggle()
@@ -101,7 +143,11 @@ def run(report_path, server_url=None):
                     host._room_panel.mode.setCurrentIndex(1)
                 host._on_create_room('package-host')
                 wait_for(lambda: host._room_ready)
-                if server_url:
+                if public:
+                    invitation = host._room_panel.invitation.text()
+                    assert invitation.startswith(PUBLIC_ORIGIN + '/room/')
+                    guest._on_join_room(invitation, 'package-guest')
+                elif server_url:
                     guest._on_join_room(host._room_code, 'package-guest')
                 else:
                     from app.hosting import make_invitation
@@ -167,25 +213,15 @@ def run(report_path, server_url=None):
                 host._on_seek(0)
                 wait_for(lambda: guest._room_ready and not guest._player.is_playing and guest._player.position < .25)
                 result['checks'].append('real socket disconnect/resume, paused zero')
-                if not server_url:
+                if not server_url or public:
                     host._on_leave_room()
                     wait_for(lambda: not guest._room_code and not guest._network.isRunning())
-                    result['checks'].append('embedded server in client, authenticated invitation, owner disband')
-                if getattr(sys, 'frozen', False):
-                    import hashlib
-                    import subprocess
-                    from app.tunnel import CLOUDFLARED_SHA256
-                    helper = Path(sys._MEIPASS) / 'tools/cloudflared.exe'
-                    assert hashlib.sha256(helper.read_bytes()).hexdigest() == CLOUDFLARED_SHA256
-                    check = subprocess.run([str(helper), '--version'], capture_output=True,
-                                           timeout=10, creationflags=subprocess.CREATE_NO_WINDOW)
-                    assert check.returncode == 0 and b'2026.10.1' in check.stdout
-                    result['checks'].append('bundled cloudflared hash and native executable startup')
+                    result['checks'].append(('public WSS' if public else 'embedded LAN') +
+                                            ', authenticated invitation, owner disband')
             finally:
                 for window in windows:
                     window.close()
-                    if window._player._player:
-                        window._player._player.terminate()
+                wait_for(lambda: all(window._shutdown_complete for window in windows))
         assert not errors, errors
         result['ok'] = True
     except Exception as exc:

@@ -12,22 +12,12 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 from app.runtime import configure_runtime
 configure_runtime()
-from PySide6.QtCore import QObject, Qt, Signal
+from PySide6.QtCore import Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QFileDialog, QMessageBox
 from app.player import mpv
 from app.ui.main_window import MainWindow
 import app.config as config
-
-
-class ControlledTunnel(QObject):
-    ready = Signal(str)
-    failed = Signal(str)
-    status = Signal(str)
-    def start(self, port):
-        self.port = port
-    def stop(self):
-        pass
 
 
 def main():
@@ -197,10 +187,12 @@ def main():
             window.grab().save(str(output / 'long-title-subtitles.png'))
             print('PASS: profile nickname/login state; complete title lines and ellipsis; mini title/progress; real subtitle add/undo', flush=True)
             window._switch_page(2)
-            with patch('app.room_controller.PublicTunnel', ControlledTunnel):
+            from app.cloud import PUBLIC_ORIGIN, HOST_PATH
+            with patch.object(window, '_reconnect_network', return_value=True) as connect:
                 window._room_panel.mode.setCurrentIndex(0)
                 window._on_create_room('host')
-                wait(lambda: window._rooms.tunnel is not None)
+                connect.assert_called_once_with(PUBLIC_ORIGIN + HOST_PATH)
+                wait(lambda: window._rooms.loading is not None)
                 dialog = window._rooms.loading
                 assert QApplication.activeModalWidget() is dialog and dialog.isModal()
                 angle = dialog.spinner.angle
@@ -210,17 +202,18 @@ def main():
                 QTest.keyClick(dialog, Qt.Key_Right)
                 assert window._shell.pages.currentIndex() == old_page
                 dialog.grab().save(str(output / 'loading.png'))
-                window._rooms.tunnel.ready.emit('wss://test.trycloudflare.com')
+                window._rooms.message({'type': 'room_created', 'room': '1234',
+                                       'guest_path': '/room/' + 'a' * 43})
                 wait(lambda: window._rooms.loading is None)
+                assert window._room_panel.invitation.text() == PUBLIC_ORIGIN + '/room/' + 'a' * 43 + '?room=1234'
                 assert QApplication.activeModalWidget() is None
                 window._rooms.cancel()
                 QTest.qWait(150)
                 window._on_create_room('host')
-                wait(lambda: window._rooms.tunnel is not None)
-                window._rooms.tunnel.failed.emit('controlled failure')
+                wait(lambda: window._rooms.loading is not None)
+                window._rooms.message({'type': 'error', 'message': 'controlled failure'})
                 wait(lambda: window._rooms.loading is None)
-                assert 'controlled failure' in window._room_panel.tunnel_status.text()
-                assert not hasattr(window._room_panel, 'retry_tunnel')
+                assert not window._room_panel.invitation.text() and window._rooms.host is None
                 window._rooms.cancel()
                 QTest.qWait(150)
                 window._on_create_room('host')
@@ -235,8 +228,7 @@ def main():
             print('PASS: animated modal creation, success/failure unlock, cancellation cleans owned workers', flush=True)
         finally:
             window.close()
-            if window._player._player:
-                window._player._player.terminate()
+            wait(lambda: window._shutdown_complete)
     assert not errors, errors
 
 

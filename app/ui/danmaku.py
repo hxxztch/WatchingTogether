@@ -35,11 +35,15 @@ class DanmakuOverlay(QWidget):
     def set_enabled(self, enabled):
         self.enabled = bool(enabled)
         if not self.enabled:
-            for item in self._labels:
-                item['label'].hide()
-                item['label'].deleteLater()
-            self._labels.clear()
+            self.clear()
             self.hide()
+
+    def clear(self):
+        for item in self._labels:
+            item['label'].hide()
+            item['label'].deleteLater()
+        self._labels.clear()
+        self._lane = 0
 
     def track(self, widget):
         """Track this widget's position and size on screen."""

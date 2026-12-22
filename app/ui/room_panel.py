@@ -4,17 +4,9 @@ from PySide6.QtWidgets import (
     QLabel, QListWidget, QListWidgetItem, QListView, QStackedWidget, QMessageBox, QComboBox, QApplication, QSizePolicy, QMenu,
 )
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QPixmap, QMovie
+from PySide6.QtGui import QMovie
 from app.config import load as _cfg_load, save as _cfg_save
 from app.chat_media import MAX_HISTORY_BYTES
-import os as _os, sys as _sys
-
-if getattr(_sys, 'frozen', False):
-    _BASE = _sys._MEIPASS
-else:
-    _BASE = _os.path.dirname(_os.path.dirname(_os.path.dirname(_os.path.abspath(__file__))))
-
-_IMG_PATH = _os.path.join(_BASE, "assets", "img.png")
 
 
 class RoomPanel(QWidget):
@@ -359,6 +351,7 @@ class RoomPanel(QWidget):
             self.update_members(members or [])
         else:
             self._stack.setCurrentIndex(0)
+            self._chat_input.setText("")  # Also discard the previous room’s undo history.
             self._chat_list.clear()
             self.update_members([])
 

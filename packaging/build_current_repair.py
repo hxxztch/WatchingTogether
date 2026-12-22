@@ -35,10 +35,10 @@ def payload():
         '日常更新仍使用客户端设置中的更新功能；独立助手用于内置更新失效或客户端无法启动时修复。\n'
         '退出客户端，双击软件目录中的“更新修复助手.exe”。助手也可单独运行并选择安装目录，支持客户端 EXE 丢失时修复。\n'
         '选择稳定版或测试版，助手自动检查后续版本，下载并校验官方完整包后安装；也支持同版本修复。\n'
-        '不依赖客户端、Python 或 Qt 能否启动。保留 config.json、收藏表情及未知文件。需要能访问 GitHub。\n'
+        '下载更新需要访问 GitHub。助手可独立运行，保留 config.json、收藏表情及其他个人文件。\n'
         '下载中断后重新运行可继续下载。安装未确认时保留备份。\n'
-        '需要恢复时，关闭客户端并运行安装目录 .wt-update 中的 recover.cmd。\n'
-        '确认新版可用后，可运行同目录 keep-current.cmd 保留当前版本并清理备份。\n'
+        '若上次更新中断，关闭客户端后运行助手，按提示离线恢复旧版。也可运行安装目录 .wt-update 中的 recover.cmd。\n'
+        '若新版已能正常使用，可在客户端设置中确认保留当前版本，或运行 .wt-update 中的 keep-current.cmd 清理备份。\n'
         '修复助手随软件更新；也可从 GitHub Release 单独下载新版 WatchingTogether-update-repair.zip。\n'
     ).encode('utf-8-sig')
     return result

@@ -2,7 +2,7 @@
 
 > 基于 WebSocket 的异地同步观影桌面应用
 
-当前版本为 **beta0.1.6**，配套服务端版本为 **1.2.0**。客户端提供首页、播放影厅、房间、个人中心和设置，支持同步观影、文字与图片聊天、GIF 动态表情、外挂字幕和版本更新。
+当前稳定版为 **beta0.1.10**，配套服务端版本为 **1.2.0**。客户端提供首页、播放影厅、房间、个人中心和设置，支持同步观影、文字与图片聊天、GIF 动态表情、外挂字幕和版本更新。
 
 在「房间」中选择异地公共通道、同一局域网或原服务器连接方式。内置房间通过完整邀请链接加入，房主退出时房间解散。每位成员自行打开影片，房间同步播放状态和进度，不传输视频文件。
 
@@ -36,14 +36,14 @@
 | 表情包管理 | 添加图片、导入文件夹或 ZIP、重命名与删除，收藏聊天图片 |
 | 图片与 GIF | 原文件最大 10 MB；发送静态图片最高 512 KB，GIF 最高 1 MB |
 | 快捷键 | 空格播放 / 暂停，左右方向键每次跳转 5 秒 |
-| 配置保存 | 保存昵称、服务器地址、bilibili 登录状态及更新源选择 |
-| 客户端更新 | GitHub 更新源，便携版支持差异更新 |
+| 配置保存 | 保存昵称、服务器地址、bilibili 登录状态及更新通道选择 |
+| 客户端更新 | 从 GitHub 下载差异包或完整包，支持断点续传与独立更新修复助手 |
 
 ---
 
 ## 快速开始
 
-从 [Gitee 发布页](https://gitee.com/hxxztch/watching-together/releases)或 [GitHub 发布页](https://github.com/hxxztch/WatchingTogether/releases)获取 Windows x64 客户端便携包。完整解压后运行其中的客户端 EXE，保留同目录的 `_internal` 文件夹。完整包的顶层文件夹为「超时空会夜机」。
+从 [GitHub 发布页](https://github.com/hxxztch/WatchingTogether/releases)获取 Windows x64 客户端便携包。完整解压后运行其中的客户端 EXE，保留同目录的 `_internal` 文件夹。完整包的顶层文件夹为「超时空会夜机」。
 
 使用内置房间时，只需客户端。使用独立服务端方式时，由一人运行服务端，其他成员连接该服务端。
 
@@ -51,7 +51,7 @@
 
 - 便携版：Windows x64，解压完整客户端包后运行。
 - 源码运行：Python 3.8+，安装下列依赖，并准备与 Python 架构匹配的 `libmpv/libmpv-2.dll`。依赖版本需支持所用 Python 版本。
-- 异地公共通道：使用 Cloudflare Quick Tunnel；源码运行需准备 `tools/cloudflared.exe`，可执行 `powershell -ExecutionPolicy Bypass -File packaging/fetch_cloudflared.ps1` 下载。
+- 异地公共通道使用 WSS 连接项目自建的房间服务器，无需在本机安装穿透工具。
 - 局域网或外部服务器：成员之间需能访问房主或服务端的网络地址。
 
 ### 安装依赖
@@ -67,15 +67,17 @@ py -3 -m venv .venv
 
 ### 客户端更新与自动发布
 
-「设置 → 更新源」默认选择 **GitHub**。Gitee 更新已暂停。便携版可在启动时检查更新，也可在设置页手动检查、下载更新和查看发布页。
+客户端从 **GitHub** 获取更新清单和安装包。可在「设置 → 更新通道」选择稳定版或测试版，检查更新、下载对应版本或查看发布页。Gitee 仅同步源码。
 
-便携版优先使用适用的差异包，点击「安装更新并重启」后安装；个人 `config.json` 和 `stickers` 表情库保留。源码运行时提供完整便携包下载。若旧版更新器安装失败，可关闭旧客户端，将完整包解压到新目录，再迁移 `config.json` 和 `stickers`。
+便携版优先下载差异包，本机文件不匹配时改用完整包。点击「安装更新并重启」后，客户端退出房间并安装更新，保留 `config.json` 和 `stickers` 表情库。源码运行时只下载完整包。
+
+内置更新无法使用时，关闭客户端并运行软件根目录的 `更新修复助手.exe`。需要手动迁移时，将完整便携包解压到新目录，再复制原目录中的 `config.json` 和 `stickers`。
 
 项目在统一的 `beta` 分支开发。发布时修改 `app/version.py` 中的版本，并更新 `更新日志.txt` 首节，推送 `beta` 后由 [GitHub Actions](.github/workflows/release-beta.yml)构建完整包和差异包、创建对应版本标签，以正式 Release（Latest）发布，并刷新 GitHub 更新清单。Gitee 仅通过 `GITEE_TOKEN` Actions Secret 同步源码分支。已发布的版本不会因普通提交而重复打包。
 
 ### 启动服务端
 
-内置房间由客户端启动房主服务。需要独立部署时，在已安装依赖的环境运行：
+异地公共通道由云端服务器承载，局域网房间由房主客户端承载。[Linux 部署说明](deploy/linux/README.md)介绍公共通道的配置与维护。原服务器模式可在已安装依赖的环境运行以下命令。
 
 ```bat
 .venv\Scripts\python.exe server.py
@@ -95,7 +97,7 @@ ngrok http 9877
 
 先在「个人中心」填写房间昵称，再进入「房间」选择连接方式：
 
-- **异地联机 · 公共通道（试用）**：创建房间后复制完整邀请链接，朋友粘贴链接加入。公共通道依赖 Cloudflare Quick Tunnel 服务及网络可达性。
+- **异地联机 · 公共通道（试用）** 由客户端直接连接云端房间服务器。创建房间后复制完整邀请链接，朋友粘贴链接加入。
 - **同一局域网 · 直接连接**：由房主创建房间，选择可供成员访问的局域网地址，再分享完整邀请链接。
 - **原服务器 / 外部内网穿透**：填写服务器地址，连接后创建房间或通过房间号加入。
 
@@ -123,7 +125,7 @@ Windows 下可双击「启动界面预览.cmd」，使用 PATH 中的系统 `pyt
 
 - 短暂断线后自动重连，服务端保留离线会话 60 秒；主动离房不自动返回。恢复时以服务端最新播放状态为准。
 - 播放进度定期校准；聊天消息包含发送确认、补发和去重，回房时恢复服务端保留的近期消息。
-- 内置房间由房主客户端承载，房主退出后房间解散。每位成员自行打开同一影片，房间不分发视频文件。
+- 公共通道和局域网都使用独立的房间邀请。房主主动退出后房间解散。每位成员自行打开同一影片，房间不分发视频文件。
 - 点击「当前时间 / 视频时长」可输入秒数、`分:秒` 或 `时:分:秒`，回车跳转；房间内同步进度操作。
 - 音量、静音、音轨、画质及外挂字幕由各客户端本地设置。B站画质选项以当前账号可获得的视频流为准。
 - 表情包支持 PNG、JPG、WebP、BMP 和 GIF。静态图发送最长边为 1024 像素，GIF 最长边为 320 像素、最多 240 帧和 30 秒；导入与发送还受解码量限制。
@@ -149,7 +151,7 @@ watching-together/
 │   ├── sync.py             # 播放进度校准
 │   ├── hosting.py          # 内置房主服务与邀请链接
 │   ├── room_controller.py  # 房间生命周期管理
-│   ├── tunnel.py           # Cloudflare 公共通道
+│   ├── cloud.py            # 公共通道地址与房间邀请路径
 │   ├── chat_media.py       # 图片与 GIF 消息处理
 │   ├── updates.py          # 更新源与版本清单
 │   ├── runtime.py          # Qt 插件与 DLL 路径
@@ -225,7 +227,7 @@ watching-together/
 | yt-dlp | 视频链接解析与媒体提取 |
 | segno | B站登录二维码 |
 | Pillow | 图片与 GIF 处理 |
-| Cloudflare Quick Tunnel | 内置异地房间的公共通道 |
+| Nginx / WSS | 云端公共通道的加密连接与 WebSocket 转发 |
 | B站 API (WBI) | B站视频信息、画质与播放地址 |
 
 ---
@@ -241,7 +243,7 @@ watching-together/
 | segno | 未固定 | 登录二维码生成 |
 | Pillow | >=10.4,<11 | 图片与 GIF 处理 |
 
-源码依赖见 [requirements.txt](requirements.txt)，构建依赖见 [packaging/requirements-lock.txt](packaging/requirements-lock.txt)。mpv 运行库另行准备，公共通道组件说明见 [THIRD-PARTY-CLOUDFLARED.txt](THIRD-PARTY-CLOUDFLARED.txt)。
+源码依赖见 [requirements.txt](requirements.txt)，构建依赖见 [packaging/requirements-lock.txt](packaging/requirements-lock.txt)。mpv 运行库另行准备，公共通道部署文件见 [deploy/linux](deploy/linux/)。
 
 ---
 

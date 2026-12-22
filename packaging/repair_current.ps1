@@ -6,6 +6,7 @@
     [string]$PackageZip,
     [int]$LauncherProcessId = 0,
     [switch]$CheckOnly,
+    [switch]$Recover,
     [switch]$NonInteractive,
     [switch]$NoRestart
 )
@@ -32,7 +33,7 @@ try {
     }
     if ($InstallDir) {
         $install = (Resolve-Path -LiteralPath $InstallDir).Path
-        $from = Get-RepairInstalledVersion $install
+        $from = $null
     } elseif ($ClientExe) {
         $ClientExe = (Resolve-Path -LiteralPath $ClientExe).Path
         if ([IO.Path]::GetFileName($ClientExe) -notmatch '^超时空会夜机(?<version>(beta|test|v)\d+\.\d+\.\d+)\.exe$') { throw '请选择保留原始版本名称的客户端 EXE。' }
@@ -42,6 +43,31 @@ try {
         if ($NonInteractive) { throw '请指定 ClientExe 或 InstallDir。' }
         return
     }
+    if (-not $CheckOnly -and ($Recover -or (Test-Path -LiteralPath (Join-Path $install '.wt-update')))) {
+        $embedded = Join-Path $PSScriptRoot 'apply_update.ps1'
+        $kind = & $embedded -InstallDir $install -InspectRecovery
+        if ($kind -eq 'busy') { throw '更新程序仍在运行或目录不可读，请稍后重试。' }
+        if ($kind -eq 'incomplete') {
+            throw '恢复数据不完整，已保留原目录。请将完整便携包解压到新目录，再复制原目录的 config.json 与 stickers。'
+        }
+        if ($Recover -or $kind -in @('installing','installed','prepared')) {
+            if ($NonInteractive -and -not $Recover) { throw '存在未确认的更新。请先运行更新修复助手并选择恢复旧版。' }
+            $prompt = if ($kind -eq 'prepared') { '上次更新停在准备阶段，是否清理未安装的临时文件？' }
+                      else { '检测到上次更新未完成。是否先恢复更新前的版本？个人配置和收藏表情将保留。' }
+            if (-not $NonInteractive -and [Windows.Forms.MessageBox]::Show(
+                $prompt, '更新修复助手', 'YesNo', 'Question') -ne 'Yes') { return }
+            # Recover offline even when the previous installer never wrote recover.cmd.
+            & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $embedded -InstallDir $install -Recover -NoRestart
+            if ($LASTEXITCODE -ne 0) {
+                throw '无法完成恢复。请关闭所有客户端并检查 crash.log，原备份已保留。'
+            }
+            if (-not $NonInteractive) {
+                $null = [Windows.Forms.MessageBox]::Show('已完成恢复，可以重新打开客户端或再次运行更新修复助手。', '更新修复助手')
+            }
+            return
+        }
+    }
+    if (-not $from) { $from = Get-RepairInstalledVersion $install }
     if ($Channel -eq 'auto') {
         $Channel = if (($TargetVersion -and $TargetVersion.StartsWith('test')) -or (-not $TargetVersion -and $from.StartsWith('test'))) { 'test' } else { 'stable' }
         if (-not $TargetVersion) {
@@ -78,7 +104,6 @@ try {
     }
     $running = @(Get-Process | Where-Object { try { $_.Path -and (Split-Path $_.Path) -eq $install } catch { $false } })
     if ($running.Count) { throw '请先关闭该目录中的客户端，再运行修复助手。' }
-    if (Test-Path -LiteralPath (Join-Path $install '.wt-update')) { throw '存在上次更新备份。请先运行 .wt-update\recover.cmd 恢复，或 keep-current.cmd 确认保留当前版本。' }
     if (-not $NonInteractive) {
         if ([Windows.Forms.MessageBox]::Show("将使用官方完整包更新或修复：$from → $to。`n保留个人配置和收藏表情。是否继续？", '更新修复助手', 'YesNo', 'Question') -ne 'Yes') { return }
     }
@@ -117,7 +142,9 @@ try {
             Remove-Item -LiteralPath (Join-Path $PSScriptRoot $name) -Force -ErrorAction SilentlyContinue
         }
         if (-not @(Get-ChildItem -LiteralPath $PSScriptRoot -Force).Count) {
-            Set-Location $helperParent
+            # PowerShell's location and the Windows working directory are separate.
+            Set-Location -LiteralPath $helperParent
+            [Environment]::CurrentDirectory = $helperParent
             Remove-Item -LiteralPath $PSScriptRoot -ErrorAction SilentlyContinue
         }
     }

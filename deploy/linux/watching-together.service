@@ -1,0 +1,31 @@
+[Unit]
+Description=WatchingTogether stable room server
+After=network.target
+StartLimitIntervalSec=120
+StartLimitBurst=10
+
+[Service]
+Type=exec
+DynamicUser=yes
+WorkingDirectory=/opt/watching-together/current
+ExecStart=/usr/bin/python3 -I -B -u server.pyz --cloud --host 127.0.0.1 --port 9877
+Restart=on-failure
+RestartSec=4
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_UNIX
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+UMask=0077
+MemoryMax=512M
+TasksMax=64
+TimeoutStopSec=15
+
+[Install]
+WantedBy=multi-user.target

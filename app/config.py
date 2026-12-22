@@ -25,6 +25,9 @@ def load() -> dict:
             return dict(_defaults)
         data = {key: value for key, value in data.items()
                 if key not in _defaults or isinstance(value, str)}
+        # Old Gitee selections should never disable the GitHub updater. Persist
+        # the migration on the next normal save, without writing during startup.
+        data["update_source"] = "github"
         return {**_defaults, **data}
     except (OSError, ValueError):
         return dict(_defaults)

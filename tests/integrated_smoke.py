@@ -1,4 +1,4 @@
-"""Native Qt/mpv integrated-room acceptance. --public exercises real Quick Tunnel."""
+"""Native Qt/mpv integrated-room acceptance. --public exercises the WSS service."""
 import os
 from pathlib import Path
 import sys
@@ -71,13 +71,13 @@ def main():
             assert panel.invitation.isHidden() and panel.copy_invitation.isHidden()
             QTest.mouseClick(host._room_panel.management.findChild(QPushButton, 'create_btn'), Qt.LeftButton)
             wait(lambda: host._room_ready)
-            wait(lambda: bool(host._room_panel.invitation.text()) or
-                         host._rooms.tunnel is not None and host._rooms.loading is None, 70)
+            wait(lambda: bool(host._room_panel.invitation.text()) and host._rooms.loading is None, 70)
             invitation = host._room_panel.invitation.text()
             assert invitation, host._room_panel.tunnel_status.text()
             if public:
-                from urllib.parse import urlsplit
-                print('Public hostname: ' + str(urlsplit(invitation).hostname), flush=True)
+                from app.cloud import PUBLIC_ORIGIN, HOST_PATH
+                assert host._network.url == PUBLIC_ORIGIN + HOST_PATH
+                assert invitation.startswith(PUBLIC_ORIGIN + '/room/')
             guest._on_join_room(invitation, 'viewer')
             wait(lambda: guest._room_ready, 95 if public else 35)
             wait(lambda: host._room_panel._member_list.count() == 2)
@@ -86,8 +86,14 @@ def main():
             assert host._room_code in host._room_panel.room_code_label.text()
             assert guest._room_panel.invitation.text() == invitation
             assert not guest._room_panel.copy_invitation.isHidden()
-            guest._room_panel.copy_invitation.click()
-            assert QApplication.clipboard().text() == invitation
+            from app.room_share import parse_share
+            with patch.object(QApplication, "clipboard") as clipboard:
+                guest._room_panel.copy_invitation.click()
+                sharing = clipboard.return_value.setText.call_args.args[0]
+                assert "房间邀请" in sharing
+                assert parse_share(sharing).identity == parse_share(invitation).identity
+                guest._room_panel.copy_link.click()
+                clipboard.return_value.setText.assert_called_with(invitation)
             for window in windows:
                 panel = window._room_panel
                 assert panel.room_code_label.parentWidget() is panel.members_card
@@ -170,7 +176,7 @@ def main():
             host.grab().save(str(output / 'theatre.png'))
             host._on_leave_room()
             wait(lambda: not guest._room_code and not guest._network.isRunning())
-            assert host._rooms.host is None and host._rooms.tunnel is None
+            assert host._rooms.host is None
             assert '解散' in guest._room_panel._status.text()
             assert all(w._room_panel.room_members.model().rowCount() == 0 for w in windows)
             assert all(w._room_panel.room_code_label.text() == '尚未加入房间' for w in windows)
@@ -187,8 +193,7 @@ def main():
         finally:
             for window in windows:
                 window.close()
-                if window._player._player:
-                    window._player._player.terminate()
+            wait(lambda: all(window._shutdown_complete for window in windows))
             app.processEvents()
             gc.collect()
     assert not failures

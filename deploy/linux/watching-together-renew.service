@@ -1,0 +1,12 @@
+[Unit]
+Description=Renew WatchingTogether IP certificate and reload Nginx on renewal
+Wants=network-online.target
+After=network-online.target nginx.service
+
+[Service]
+Type=oneshot
+ExecStart=/opt/watching-together/certbot/bin/certbot renew --cert-name watching-together-ip --non-interactive --quiet --no-random-sleep-on-renew --deploy-hook "/usr/sbin/nginx -t -q && /usr/bin/systemctl reload nginx"
+TimeoutStartSec=15min
+UMask=0077
+PrivateTmp=yes
+ProtectHome=yes

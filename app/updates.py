@@ -27,12 +27,11 @@ SOURCES = {
         'https://github.com/hxxztch/WatchingTogether/releases'),
 }
 DEFAULT_SOURCE = 'github'
-GITEE_PAUSED_MESSAGE = '此通道已经暂停更新，请使用 GitHub 通道检查更新。'
 RELEASES_API = SOURCES['github'].api_url
 RELEASES_FEED = SOURCES['github'].feed_url
 RELEASES_PAGE = SOURCES['github'].page_url
 ASSET_PREFIX = RELEASES_PAGE + '/download/'
-CHANNELS = {'stable': '稳定版', 'test': '测试版（P2P）'}
+CHANNELS = {'stable': '稳定版', 'test': '测试版'}
 VERSION_PATTERN = r'(?:beta|test|v)\d+\.\d+\.\d+'
 _VERSION = re.compile(r'^(beta|test|v)(\d+)\.(\d+)\.(\d+)$')
 _DIGEST = re.compile(r'^sha256:[0-9a-fA-F]{64}$')

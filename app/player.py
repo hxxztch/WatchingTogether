@@ -19,6 +19,7 @@ class MpvWidget(QWidget):
     playback_started = Signal()
     playback_paused = Signal()
     playback_ended = Signal()
+    media_ready = Signal()
     media_load_failed = Signal()
     subtitles_changed = Signal(bool)
 
@@ -32,6 +33,7 @@ class MpvWidget(QWidget):
         self._setup_done = False
         self._loading = False
         self._loading_path = None
+        self._has_media = False
         self._volume = 80
         self._subtitle_history = []
         self._media_source = 'local'
@@ -85,6 +87,8 @@ class MpvWidget(QWidget):
         def _on_file_loaded(event):
             if self._same_path(self._player.path, self._loading_path):
                 self._loading = False
+                self._has_media = True
+                self.media_ready.emit()
 
         @self._player.event_callback("end-file")
         def _on_end(event):
@@ -94,11 +98,13 @@ class MpvWidget(QWidget):
             except Exception:
                 reason = 0
             if reason == 0:
+                self._has_media = False
                 self.playback_ended.emit()
             elif reason == 4:
                 logging.getLogger('player').warning(
                     'MPV playback failed source=%s loading=%s', self._media_source, self._loading)
                 self._loading = False
+                self._has_media = False
                 self.media_load_failed.emit()
 
     def showEvent(self, event):
@@ -116,6 +122,10 @@ class MpvWidget(QWidget):
     @property
     def is_playing(self) -> bool:
         return not self._player.pause if self._player else False
+
+    @property
+    def has_media(self):
+        return self._has_media
 
     @property
     def is_loading(self) -> bool:
@@ -157,9 +167,11 @@ class MpvWidget(QWidget):
         self._media_source = 'bilibili' if bilibili else ('remote' if '://' in path else 'local')
         self._mpv_warning_count = 0
         self._ensure_player()
-        self._loading, self._loading_path = True, path
-        options = {"start": str(max(0, position or 0)), "pause": "no" if playing else "yes",
-                   "audio-files": audio or ""}
+        options = {"start": str(max(0, position or 0)), "pause": "no" if playing else "yes"}
+        if audio:
+            # File-local options expire at replacement. An empty path makes
+            # mpv try to open an external audio file named "" on every load.
+            options["audio-files"] = audio
         if bilibili:
             options["referrer"] = "https://www.bilibili.com/"
             options["user-agent"] = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
@@ -171,10 +183,12 @@ class MpvWidget(QWidget):
         args = ["loadfile", path, "replace"]
         if self._player.mpv_version_tuple >= (0, 38, 0):
             args.append(-1)
+        previous = self._loading, self._loading_path
+        self._loading, self._loading_path = True, path
         try:
             self._player.command(*args, encoded_options)
         except Exception:
-            self._loading = False
+            self._loading, self._loading_path = previous
             raise
         self._subtitle_history.clear()
         self.subtitles_changed.emit(False)
@@ -294,17 +308,20 @@ class MpvWidget(QWidget):
         if fps:
             parts.append('%.0f' % int(round(float(fps))) + 'fps')
         return ' '.join(parts)
+
     def stop(self):
         self._subtitle_history.clear()
         self.subtitles_changed.emit(False)
-        self._loading = False
+        self._loading = self._has_media = False
+        self._loading_path = None
         if self._player:
             self._player.stop()
 
     def shutdown(self):
         """Join mpv's event thread before Qt destroys the native video window."""
         self._setup_done = True  # A late show event must not recreate the backend.
-        self._loading = False
+        self._loading = self._has_media = False
+        self._loading_path = None
         self._subtitle_history.clear()
         if self._player:
             self._player.terminate()

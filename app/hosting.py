@@ -88,9 +88,10 @@ class EmbeddedHost(QThread):
     def stop(self, timeout_ms=4000):
         self._stopping.set()
         loop = self._loop
-        if loop and not loop.is_closed():
+        shutdown = self._shutdown
+        if loop and shutdown is not None and not loop.is_closed():
             try:
-                loop.call_soon_threadsafe(self._shutdown.set)
+                loop.call_soon_threadsafe(shutdown.set)
             except RuntimeError:
                 pass
         return self.wait(timeout_ms)

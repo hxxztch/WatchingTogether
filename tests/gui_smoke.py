@@ -9,6 +9,7 @@ import sys
 import tempfile
 import threading
 import time
+from unittest.mock import patch
 
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -44,7 +45,6 @@ def main():
     loop, server, stop, port = ready.get(timeout=5)
     app = QApplication([])
     windows = []
-    players = []
     exceptions = []
     original_excepthook = sys.excepthook
     def record_exception(*args):
@@ -76,12 +76,10 @@ def main():
                 window._switch_page(1)
                 windows.append(window)
                 player = mpv.MPV(vo="null", ao="null", keep_open="yes", pause=True)
-                players.append(player)
-                window._player._player = player
-                window._player._setup_done = True
-                player.play(str(media))
+                with patch.object(mpv, "MPV", return_value=player):
+                    window._player.load(str(media))
             host, guest, third = windows
-            wait_for(lambda: all(w._network._ws is not None and w._player.duration > 0 for w in windows))
+            wait_for(lambda: all(w._network._ws is not None and w._player.has_media and w._player.duration > 0 for w in windows))
             host._on_create_room("host")
             wait_for(lambda: host._room_ready)
             guest._on_join_room(host._room_code, "guest")
@@ -91,7 +89,8 @@ def main():
             wait_for(lambda: host._room_panel.room_members.model().rowCount() == 3)
             for window in windows:
                 panel = window._room_panel
-                assert panel.invitation.isHidden() and panel.copy_invitation.isHidden()
+                assert panel.invitation.isHidden() and panel.copy_link.isHidden()
+                assert not panel.copy_invitation.isHidden() and panel.copy_invitation.isEnabled()
                 assert not panel.room_code_label.isHidden()
                 assert window._room_code in panel.room_code_label.text()
             host._controls.set_position(0, 20)
@@ -153,10 +152,7 @@ def main():
         finally:
             for window in windows:
                 window.close()
-                window._network.stop()
-            for player in players:
-                if player.handle is not None:
-                    player.terminate()
+            wait_for(lambda: all(window._shutdown_complete for window in windows))
             loop.call_soon_threadsafe(stop.set)
             thread.join(timeout=5)
     assert not exceptions, "Qt callback exception during shutdown"
