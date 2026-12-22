@@ -17,7 +17,7 @@ sys.path.insert(0, str(ROOT))
 
 from tools.yachiyo_checkpoints import files_from
 from tools.yachiyo_feedback import verify
-from tools.yachiyo_portable import RESOURCES
+from tools.yachiyo_portable import EXTRA_RESOURCES, RESOURCES
 
 RUNTIME_DLLS = ('concrt140.dll', 'msvcp140.dll', 'msvcp140_1.dll', 'msvcp140_2.dll',
                 'msvcp140_codecvt_ids.dll', 'vcruntime140.dll', 'vcruntime140_1.dll')
@@ -30,6 +30,8 @@ Windows 10 / 11（x64）
 离线体验
   • 「离线演示逐句回复」会播放三句预写对白。等待时可以打草稿，也可以点「停止」。
   • 「我来改对白」可逐轮修改、预览逐句节奏并保存。点「复制本段已评内容」可带回开发对话。
+  • 支持多组试写时，可切回上一组。选「换题」表示这个问题不合适，清空对白代表删答。
+  • 原电脑上有对照实验时，可用「同题盲选」比较真实回答。历史回答和选择不会随 EXE 转移。
 
 在线试聊
   • 在左下角选择 DeepSeek、千问或自定义服务，点「设置接口」。官方接口只需填自己的 API Key。
@@ -55,7 +57,8 @@ def prepare(source, stage):
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_bytes(raw)
     public = {k: meta[k] for k in ('slot', 'commit', 'topics', 'focus')}
-    public['files'] = {name: meta['files'][name] for name in RESOURCES}
+    resources = (*RESOURCES, *(p for p in EXTRA_RESOURCES if p in files))
+    public['files'] = {name: meta['files'][name] for name in resources}
     (stage / 'trial.json').write_text(json.dumps(public, ensure_ascii=False), 'utf-8')
     (stage / 'tools/__init__.py').touch()
     shutil.copyfile(ROOT / 'tools/yachiyo_portable.py', stage / 'tools/yachiyo_portable.py')
@@ -65,14 +68,14 @@ def prepare(source, stage):
     return public
 
 
-def freeze(stage):
+def freeze(stage, resources):
     import PySide6
 
     qt = Path(PySide6.__file__).parent
     args = [sys.executable, '-I', '-B', '-m', 'PyInstaller', '--name', 'YachiyoTrial',
             '--onefile', '--windowed', '--noupx', '--log-level', 'WARN',
             '--paths', str(stage), '--icon', 'assets/app_icon.ico', '--exclude-module', 'tkinter']
-    for name in (*RESOURCES, 'assets/app_icon.ico', 'trial.json'):
+    for name in (*resources, 'assets/app_icon.ico', 'trial.json'):
         args.extend(['--add-data', name + os.pathsep + str(Path(name).parent)])
     for name in RUNTIME_DLLS:
         args.extend(['--add-binary', str(qt / name) + os.pathsep + '.'])
@@ -122,7 +125,7 @@ def build(source, output):
         package = output / (base + '.zip')
         if exe.exists() or package.exists():
             raise FileExistsError('请指定空的输出位置，避免覆盖已有体验版。')
-        built = freeze(stage)
+        built = freeze(stage, meta['files'])
         smoke(built)
         readme = README.format(slot=meta['slot'], commit=meta['commit'][:7], name=exe.name)
         bundle = stage / package.name

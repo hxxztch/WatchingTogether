@@ -8,7 +8,7 @@ from unittest.mock import patch
 from app.ai_assistant import messages_for
 from app.ai_reply import delivery_batches, display_part
 from app.ai_voice import voice_hint
-from tools.yachiyo_drafts import RewriteBook, read_book
+from tools.yachiyo_drafts import BOOKS, RewriteBook, read_book
 
 
 class DraftTests(TestCase):
@@ -36,6 +36,25 @@ class DraftTests(TestCase):
                     self.assertEqual([x.strip() for x in groups[0]], t.answer.splitlines())
                     self.assertEqual(''.join(groups[0]), t.answer)
                     self.assertNotIn('（', t.answer)
+
+    def test_second_collection_separate_from_the_first(self):
+        b = RewriteBook(BOOKS['02'])
+        self.assertNotEqual(b.key, RewriteBook().key)
+        self.assertEqual(len(b.scenes), 16)
+        self.assertEqual(len(b.original), 48)
+        for scene in b.scenes:
+            for turn in scene.turns:
+                with self.subTest(code=turn.code):
+                    batches = delivery_batches(turn.answer, turn.question)
+                    self.assertEqual(len(batches), 1)
+                    self.assertEqual([display_part(p) for p in batches[0]], turn.answer.splitlines())
+        self.assertEqual(len(b.original['02'].splitlines()), 4)
+        if os.name == 'nt':
+            b.mark_unsuitable('01')
+            b.lines['03'] = '我想到一个好主意。'
+            b.save()
+            self.assertFalse(RewriteBook().reviewed)
+            self.assertEqual(RewriteBook(BOOKS['02']).reviewed, {'01', '03'})
 
     def test_real_prompts_respect_full_clauses(self):
         for provider in ('qwen', 'deepseek'):
@@ -116,3 +135,52 @@ class DraftTests(TestCase):
         file.write_text('# 试写\n\n## 01　测试\n\n**03　你**　测试\n', 'utf8')
         with self.assertRaises(ValueError):
             read_book(file)
+
+    def test_asking_for_a_new_case_does_not_vote_on_the_line(self):
+        if os.name != 'nt':
+            self.skipTest('Uses Windows user encryption')
+        b = RewriteBook()
+        b.lines.update({'01': b.original['01'], '02': '新改的一行。', '03': ''})
+        b.save()
+        before = b.previous
+        self.assertEqual(b.counts(), dict(kept=1, edited=1, removed=1, unsuitable=0, pending=69))
+        with self.assertRaises(ValueError):
+            b.mark_unsuitable('01')
+        with self.assertRaises(ValueError):
+            b.mark_unsuitable('92')
+        other = RewriteBook()
+        b.mark_unsuitable('04')
+        b.save()
+        again = RewriteBook()
+        self.assertEqual(again.previous, before)
+        self.assertEqual(again.lines, b.lines)
+        self.assertEqual(again.unsuitable, {'04'})
+        self.assertEqual(again.revised(), ['02', '03'])
+        self.assertEqual(again.counts(), dict(kept=1, edited=1, removed=1, unsuitable=1, pending=68))
+        self.assertIn('换题', again.excerpt(again.scenes[1]))
+        self.assertNotIn(again.original['04'], again.excerpt(again.scenes[1]))
+        other.lines['05'] = '过期窗口的改动。'
+        with self.assertRaises(ValueError):
+            other.save()
+        self.assertEqual(RewriteBook().previous, before)
+        again.lines['04'] = '不能同时换题和改答。'
+        with self.assertRaises(ValueError):
+            again.save()
+        again.mark_unsuitable('04', False)
+        again.save()
+        self.assertEqual(RewriteBook().unsuitable, set())
+        self.assertNotIn('过期窗口'.encode(), b.path.read_bytes())
+
+    def test_case_only_review_is_reversible(self):
+        if os.name != 'nt':
+            self.skipTest('Uses Windows user encryption')
+        b = RewriteBook()
+        b.mark_unsuitable('01')
+        b.save()
+        self.assertFalse(b.saved)
+        reader = RewriteBook()
+        self.assertEqual(reader.unsuitable, {'01'})
+        self.assertEqual(reader.reviewed, {'01'})
+        reader.mark_unsuitable('01', False)
+        reader.save()
+        self.assertEqual(RewriteBook().reviewed, set())

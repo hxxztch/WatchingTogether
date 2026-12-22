@@ -7,11 +7,11 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
-from PySide6.QtCore import Qt
+from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 from tools.yachiyo_draft_editor import DraftEditor, LinePreview
-from tools.yachiyo_drafts import RewriteBook
+from tools.yachiyo_drafts import BOOKS, RewriteBook
 from tools.yachiyo_experience import STYLE
 
 
@@ -22,6 +22,58 @@ def run():
     w.show()
     app.processEvents()
     assert not w.book.path.exists() and not w.save_button.isEnabled()
+    assert w.sets.count() == 2 and w.book.source == BOOKS['02']
+    # Check every scene at the smallest supported window and at the usual size.
+    for width, height in ((810, 625), (970, 744)):
+        w.resize(width, height)
+        for edition in range(2):
+            w.sets.setCurrentIndex(edition)
+            for i, scene in enumerate(w.book.scenes):
+                w.list.setCurrentRow(i)
+                app.processEvents()
+                assert w.scene == scene
+                for card, field, title, keep in zip(w.cards, w.fields, w.questions, w.keeps):
+                    top = keep.mapTo(card, QPoint(0, 0)).y()
+                    assert field.y() > title.geometry().bottom()
+                    assert field.geometry().bottom() < top <= card.height() - keep.height()
+                assert all(left.geometry().bottom() < right.y() for left, right in zip(w.cards, w.cards[1:]))
+            w.list.setCurrentRow(0)
+    w.sets.setCurrentIndex(0)
+    lines = ['那可是我第一次上台呀。', '可是我还没有想好唱什么。', '而且大家都在等我。', '所以我干脆就唱起了自己的歌。']
+    dialog = LinePreview(w, w.scene.turns[0], '\n'.join(lines))
+    dialog.show()
+    pane = dialog.pane
+    assert len(pane.speech) == 4 and not pane.pending
+    for i, line in enumerate(lines):
+        assert line not in pane.transcript.toPlainText() and pane.transcript.dots.isVisible()
+        assert pane.reply_timer.isActive() and 1000 <= pane.reply_timer.interval() <= 5000
+        pane.show_part()
+        assert pane.history[-1]['content'].strip() == '\n'.join(lines[:i+1])
+    assert not pane.transcript.dots.isVisible() and not pane.pending
+    dialog.reject()
+    assert w.skips[2].isEnabled()
+    w.skips[2].click()
+    assert w.fields[2].isReadOnly() and not w.keeps[2].isEnabled() and w.skips[2].isChecked()
+    assert w.book.unsuitable == {'03'} and not w.book.revised()
+    w.fields[0].setPlainText('这一轮有改稿。')
+    assert not w.skips[0].isEnabled()
+    with patch.object(QMessageBox, 'question', return_value=QMessageBox.Cancel):
+        w.sets.setCurrentIndex(1)
+    assert w.sets.currentIndex() == 0 and w.book.unsuitable == {'03'}
+    if os.name == 'nt':
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Save):
+            w.sets.setCurrentIndex(1)
+        assert w.book.source == BOOKS['01'] and not w.book.reviewed
+        w.sets.setCurrentIndex(0)
+        assert w.book.unsuitable == {'03'} and w.fields[0].toPlainText() == '这一轮有改稿。'
+        w.search.setText('这一轮有改稿')
+        assert w.list.currentRow() == 0 and not w.list.item(0).isHidden()
+        w.search.clear()
+        w.reset(2)
+        assert not w.fields[2].isReadOnly() and w.keeps[2].isEnabled()
+    with patch.object(QMessageBox, 'question', return_value=QMessageBox.Discard):
+        w.sets.setCurrentIndex(1)
+    assert w.book.source == BOOKS['01'] and not w.book.reviewed
     w.fields[0].setPlainText('诶，我还没想好呢！\n那小八可要好好想想。')
     w.keeps[1].click()
     w.fields[2].clear()

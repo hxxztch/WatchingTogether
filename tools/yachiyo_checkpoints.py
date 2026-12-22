@@ -26,7 +26,12 @@ FIXED = {
     'tools/yachiyo_experience.py', 'tools/yachiyo_feedback.py',
     'tools/yachiyo_drafts.py', 'tools/yachiyo_draft_editor.py', 'evaluations/yachiyo/dialogue_01.md',
 }
+# Optional additions. Checkpoints created before these features remain usable.
+EXTRA_FILES = {'evaluations/yachiyo/dialogue_02.md', 'tools/yachiyo_comparisons.py'}
 LIVE_TOPICS = {
+    'X112': '你更喜欢哪一个名字', 'X113': '再轻轻喊一次', 'X114': '忽然这么听话', 'X115': '我该怎么叫你',
+    'X120': '咬一口月读', 'X121': '给月读抹上草莓酱', 'X122': '最初那几个音',
+    'X123': '只会画圆圈', 'X126': '最后那一点尾音', 'X128': '那一声换气',
     'X104': '分身也想放假', 'X105': '刚才为什么不说话', 'X106': '输了会不甘心吗',
     'X107': '松饼让你想起谁', 'X108': '她会听见吗', 'X109': '说一句怯场的事',
     'X110': '跟我说晚安', 'X111': '今天不聊了',
@@ -73,7 +78,7 @@ def git(*args, data=None):
 
 
 def included(path):
-    return (path in FIXED or bool(re.fullmatch(r'app/(?:ui/)?(?:ai|yachiyo)_[a-z0-9_]+\.py', path))) \
+    return (path in FIXED or path in EXTRA_FILES or bool(re.fullmatch(r'app/(?:ui/)?(?:ai|yachiyo)_[a-z0-9_]+\.py', path))) \
         and not local_source(path)
 
 
@@ -310,6 +315,34 @@ def review_report(report, reviews, skipped=0):
     return dict(skipped=skipped, batches=results)
 
 
+def comparison_summary():
+    from app.ai_prompt_suite import GROUPS, read_suite
+    from tools.yachiyo_comparisons import Comparisons, RESULTS
+
+    if not Comparisons.path().is_file():
+        return
+    try:
+        study = Comparisons()
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error):
+        print('同题盲选暂时无法读取，不计入本版评价。')
+        return
+    print('历史实验', study.series, '只统计本机主动选择，与固定版分开。')
+    for (model, mode, label), n in sorted(study.counts().items()):
+        print(' ', model, mode, RESULTS[label], n)
+    cases, lessons = read_suite()
+    for item, vote in zip(study.items, study.votes):
+        if not vote.choice:
+            continue
+        current = cases.get(item.case, {})
+        related = [k for k, lesson in lessons.items() if any(item.case in lesson[role] for role in GROUPS)]
+        if current.get('ask') != item.question or current.get('prior', []) != item.history:
+            related = ['旧题面']
+        elif vote.choice == 'skip':
+            related = ['单独换题']
+        print(' ', item.case, item.model, RESULTS[item.source(vote.choice)], '盲选' if vote.blind else '看过来源',
+              '有评语' if vote.note else '', '、'.join(related))
+
+
 def summary(report=None):
     from app.ai_author import SAMPLE_FOCUS, SAMPLE_KINDS
     from app.ai_baseline import author_workspace
@@ -322,12 +355,19 @@ def summary(report=None):
     except sqlite3.Error as exc:
         raise ValueError('无法打开体验评价。') from exc
     print('固定体验版主动保存的评价', len(reviews), '未读', skipped)
-    from tools.yachiyo_drafts import RewriteBook
-    try:
-        book = RewriteBook()
-        print('对白试写 01  已评', len(book.saved), '改写', len(book.revised()), '  '.join(sorted(book.revised())))
-    except (OSError, ValueError, sqlite3.Error):
-        print('对白改稿暂时无法读取，试聊评价另行统计。')
+    from tools.yachiyo_drafts import BOOKS, RewriteBook
+    for edition, source in BOOKS.items():
+        try:
+            book = RewriteBook(source)
+            counts = book.counts()
+            print('对白试写', edition, '保留', counts['kept'], '改写', counts['edited'], '删答', counts['removed'],
+                  '换题', counts['unsuitable'], '待评', counts['pending'])
+            for label, ids in (('回答有改动', book.revised()), ('问题不合适', book.unsuitable)):
+                if ids:
+                    print(' ', label, '、'.join(sorted(ids)))
+        except (OSError, ValueError, sqlite3.Error):
+            print('对白试写', edition, '暂时无法读取，其他组单独统计。')
+    comparison_summary()
     result = review_report(report or replay(), reviews, skipped)
     for row in result['batches']:
         print(row['slot'], row['revision'], row['provider'] or '离线模拟')

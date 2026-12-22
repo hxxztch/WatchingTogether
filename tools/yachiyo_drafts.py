@@ -10,6 +10,8 @@ from tools.yachiyo_feedback import decode, encode, folder
 
 
 SOURCE = Path(__file__).resolve().parents[1] / 'evaluations' / 'yachiyo' / 'dialogue_01.md'
+# Keep the first book addressable by old tools. The editor opens the latest reviewed set.
+BOOKS = {'02': SOURCE.with_name('dialogue_02.md'), '01': SOURCE}
 
 
 @dataclass(frozen=True)
@@ -40,7 +42,7 @@ def read_book(source=SOURCE):
                 raise ValueError('缺少对白 ' + code)
             question = paragraphs.pop(0)[len(lead):]
             parts = []
-            for name in 'abc':
+            for name in 'abcd':
                 prefix = f'**{code}{name}　八千代**　'
                 if not paragraphs or not paragraphs[0].startswith(prefix):
                     break
@@ -59,25 +61,41 @@ def read_book(source=SOURCE):
 class RewriteBook:
     """Save explicit edits separately from ratings, chat memory and unedited examples."""
     def __init__(self, source=SOURCE):
+        self.source = source
         self.scenes = read_book(source)
         self.original = {t.code: t.answer for s in self.scenes for t in s.turns}
         self.key = sha256(source.read_text('utf8').encode('utf8')).hexdigest()
         self.path = folder() / 'dialogue-edits.db'
         self.saved = {}
-        self.previous = None
+        # Separate encrypted rows so older editors keep reading their own data.
+        # Marking a question as unsuitable leaves the saved answers byte-for-byte intact.
+        self.flags_key = 'case-v1:' + self.key
+        self.saved_unsuitable = frozenset()
+        self.previous = self.previous_flags = None
         if self.path.is_file():
             with closing(sqlite3.connect(self.path, timeout=2)) as db:
-                self.previous = self._current(db)
+                self.previous = self._current(db, self.key)
+                self.previous_flags = self._current(db, self.flags_key)
             if self.previous:
                 payload = decode(self.previous)
                 if not isinstance(payload, dict) or payload.get('edition') != self.key:
                     raise ValueError('这份改稿对应另一组对白。')
                 self.saved = payload.get('lines')
                 self.validate(self.saved)
+            if self.previous_flags:
+                flags = decode(self.previous_flags)
+                marked = flags.get('unsuitable') if isinstance(flags, dict) else None
+                if (not isinstance(marked, list) or flags.get('edition') != self.key
+                        or not all(isinstance(k, str) and k in self.original for k in marked)):
+                    raise ValueError('换题记录和这一组对白不匹配。')
+                # A later edit in a legacy window takes precedence over a skipped question.
+                self.saved_unsuitable = frozenset(k for k in marked if k not in self.saved)
         self.lines = dict(self.saved)
+        self.unsuitable = set(self.saved_unsuitable)
 
-    def _current(self, db):
-        row = db.execute('SELECT payload FROM editions WHERE edition=?', (self.key,)).fetchone()
+    @staticmethod
+    def _current(db, key):
+        row = db.execute('SELECT payload FROM editions WHERE edition=?', (key,)).fetchone()
         return row[0] if row else None
 
     def validate(self, lines):
@@ -91,25 +109,56 @@ class RewriteBook:
 
     @property
     def changed(self):
-        return self.lines != self.saved
+        return self.lines != self.saved or self.unsuitable != self.saved_unsuitable
+
+    @property
+    def reviewed(self):
+        return self.lines.keys() | self.unsuitable
+
+    def counts(self):
+        return {
+            'kept': sum(value == self.original[code] for code, value in self.lines.items()),
+            'edited': sum(bool(value) and value != self.original[code] for code, value in self.lines.items()),
+            'removed': sum(not value for value in self.lines.values()),
+            'unsuitable': len(self.unsuitable),
+            'pending': len(self.original) - len(self.reviewed),
+        }
+
+    def mark_unsuitable(self, code, checked=True):
+        if code not in self.original or (checked and code in self.lines):
+            raise ValueError('请先还原这一轮的回答，再标记换题。')
+        if checked:
+            self.unsuitable.add(code)
+        else:
+            self.unsuitable.discard(code)
 
     def save(self):
         self.validate(self.lines)
+        if self.unsuitable - self.original.keys() or self.unsuitable.intersection(self.lines):
+            raise ValueError('同一轮不能同时评价回答和换题。')
         if not self.changed:
             return
-        data = encode(dict(edition=self.key, lines=self.lines)) if self.lines else None
+        data, flags = self.previous, self.previous_flags
+        if self.lines != self.saved:
+            data = encode(dict(edition=self.key, lines=self.lines)) if self.lines else None
+        if self.unsuitable != self.saved_unsuitable:
+            flags = encode(dict(edition=self.key, unsuitable=sorted(self.unsuitable))) if self.unsuitable else None
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.path, timeout=2)) as db, db:
             db.execute('CREATE TABLE IF NOT EXISTS editions (edition TEXT PRIMARY KEY, payload BLOB NOT NULL)')
             db.execute('BEGIN IMMEDIATE')
-            if self._current(db) != self.previous:
-                raise ValueError('另一个窗口保存过这份改稿。请先复制你的修改，重新打开后再合并。')
-            if data is None:
-                db.execute('DELETE FROM editions WHERE edition=?', (self.key,))
-            else:
-                db.execute('INSERT OR REPLACE INTO editions VALUES (?, ?)', (self.key, data))
-        self.previous = data
+            for key, old, new in ((self.key, self.previous, data), (self.flags_key, self.previous_flags, flags)):
+                if self._current(db, key) != old:
+                    raise ValueError('另一个窗口保存过这份改稿。请先复制你的修改，重新打开后再合并。')
+                if old == new:
+                    continue
+                if new is None:
+                    db.execute('DELETE FROM editions WHERE edition=?', (key,))
+                else:
+                    db.execute('INSERT OR REPLACE INTO editions VALUES (?, ?)', (key, new))
+        self.previous, self.previous_flags = data, flags
         self.saved = dict(self.lines)
+        self.saved_unsuitable = frozenset(self.unsuitable)
 
     def revised(self):
         return [code for code, value in self.lines.items() if value != self.original[code]]
@@ -118,7 +167,9 @@ class RewriteBook:
         """Caller chooses a scene and explicitly copies reviewed lines only."""
         lines = []
         for turn in scene.turns:
-            if turn.code in self.lines:
+            if turn.code in self.unsuitable:
+                lines.append(f'{turn.code}　{turn.question}\n换题，不评价这轮回答')
+            elif turn.code in self.lines:
                 value = self.lines[turn.code]
                 text = '原句保留' if value == turn.answer else value or '删掉这轮回答'
                 lines.append(f'{turn.code}　{turn.question}\n{text}')

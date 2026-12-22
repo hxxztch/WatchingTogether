@@ -25,6 +25,7 @@ from app.ui.ai_pet import AIPetWidget
 from app.ui.ai_trial import TrialPane, label
 from app.ui.shell import WARM_STYLE
 from tools.yachiyo_feedback import Feedback, Review, read_study, verify
+from tools.yachiyo_comparisons import CHOICES, RESULTS, Comparisons
 
 STYLE = WARM_STYLE + """
 QPlainTextEdit { background: white; border: 1px solid #e9dfd6; border-radius: 10px;
@@ -341,6 +342,172 @@ class StudyDialog(QDialog):
             self.selector.setCurrentIndex(0)
 
 
+class PairReader(QDialog):
+    """Compare stored answers, outside the live chat and checkpoint reviews."""
+    def __init__(self, parent, series):
+        super().__init__(parent)
+        self.setWindowTitle('八千代 · 同题盲选')
+        self.resize(890, 675)
+        self.series = series
+        self.index = next((i for i, v in enumerate(series.votes) if not v.choice), 0)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20, 18, 20, 18)
+        top = row(layout)
+        self.progress = section(top, '', 'cardTitle')
+        top.addStretch()
+        self.back = action('上一组', lambda: self.move(-1))
+        self.forward = action('下一组', lambda: self.move(1))
+        top.addWidget(self.back)
+        top.addWidget(self.forward)
+        section(layout, f'历史实验  ·  {series.series}　同一模型、同一段前文，两版提示的真实回答。'
+                        '和当前固定版分开评价，全程离线。')
+        self.context = QPlainTextEdit()
+        self.context.setObjectName('context')
+        self.context.setReadOnly(True)
+        self.context.setMaximumHeight(148)
+        layout.addWidget(self.context)
+        self.question = section(layout, '', 'cardTitle')
+        sides = row(layout)
+        self.captions, self.outputs = [], []
+        for name in 'AB':
+            column = QVBoxLayout()
+            sides.addLayout(column, 1)
+            self.captions.append(section(column, '回答 ' + name, 'eyebrow'))
+            answer = QPlainTextEdit()
+            answer.setReadOnly(True)
+            column.addWidget(answer, 1)
+            self.outputs.append(answer)
+        layout.setStretchFactor(sides, 4)
+        options = row(layout)
+        self.options = QButtonGroup(self)
+        self.buttons = {}
+        for key, caption in CHOICES.items():
+            button = action(caption, self.changed)
+            button.setCheckable(True)
+            button.setObjectName('rating')
+            self.buttons[key] = button
+            self.options.addButton(button)
+            options.addWidget(button, 1)
+        self.note = QPlainTextEdit()
+        self.note.setMaximumHeight(84)
+        self.note.setPlaceholderText('哪里像她，或者你想让她怎么说？可以留空。')
+        self.note.textChanged.connect(self.changed)
+        layout.addWidget(self.note)
+        self.status = section(layout, '')
+        controls = row(layout)
+        self.show_source = action('查看来源', self.identify)
+        self.undo = action('撤回评价', self.withdraw)
+        self.save = action('保存', self.store)
+        self.save_next = action('保存并继续', self.advance)
+        self.save_next.setObjectName('primary')
+        controls.addWidget(self.show_source)
+        controls.addWidget(self.undo)
+        controls.addStretch()
+        controls.addWidget(self.save)
+        controls.addWidget(self.save_next)
+        controls.addWidget(action('返回', self.reject))
+        self.load_group()
+
+    def load_group(self):
+        pair, vote = self.series.items[self.index], self.series.votes[self.index]
+        self.context.setVisible(bool(pair.history))
+        self.context.setPlainText('\n'.join('你　' + q + '\n八千代　' + a for q, a in pair.history))
+        # Give adjacent turns enough space without shortchanging either answer.
+        self.context.setFixedHeight(min(148, 36 + 2 * len(pair.history) * self.context.fontMetrics().lineSpacing()))
+        self.context.verticalScrollBar().setValue(0)
+        self.question.setText('你　' + pair.question)
+        for widget, value in zip(self.outputs, pair.answers()):
+            widget.setPlainText(value)
+        self.options.setExclusive(False)
+        for key, button in self.buttons.items():
+            button.setChecked(key == vote.choice)
+        self.options.setExclusive(True)
+        self.note.setPlainText(vote.note)
+        self.changed()
+
+    def choice(self):
+        return next((key for key, button in self.buttons.items() if button.isChecked()), '')
+
+    def dirty(self):
+        vote = self.series.votes[self.index]
+        return self.choice() != vote.choice or self.note.toPlainText().strip() != vote.note
+
+    def changed(self):
+        votes = self.series.votes
+        vote, pair = votes[self.index], self.series.items[self.index]
+        picked, dirty = self.choice(), self.dirty()
+        total = len(votes)
+        self.progress.setText(f'第 {self.index+1} / {total} 组　·　已评 {sum(bool(v.choice) for v in votes)}')
+        self.back.setEnabled(self.index > 0)
+        self.forward.setEnabled(self.index + 1 < total)
+        for side, caption in zip('AB', self.captions):
+            caption.setText('回答 ' + side + ('　·　' + RESULTS[pair.source(side)] + '　' + pair.model if vote.revealed else ''))
+        self.show_source.setEnabled(not dirty and bool(vote.choice) and not vote.revealed)
+        self.undo.setEnabled(not dirty and bool(vote.choice))
+        self.save.setEnabled(bool(picked) and dirty)
+        self.save_next.setEnabled(bool(picked) and (dirty or any(not v.choice for v in votes)))
+        self.save_next.setText('保存并继续' if dirty else '下一组待评')
+        if vote.revealed:
+            hint = '你已看过本组来源。再修改会单独记录。' if vote.blind and not dirty else '这组已看过来源，单独统计。'
+        else:
+            hint = '已在本机保存，可以查看本组来源。' if vote.choice else '选一句更像她的，或告诉小八问题出在哪里。'
+        self.status.setText(('有未保存的改动。' if dirty else '') + (hint if not dirty or vote.revealed else '只在这台电脑保存。'))
+
+    def update_vote(self, fn, *args):
+        try:
+            fn(self.index, *args)
+        except ValueError as exc:
+            self.status.setText(str(exc))
+            return False
+        except (OSError, sqlite3.Error):
+            self.status.setText('无法在这台电脑保存，输入还在。')
+            return False
+        self.changed()
+        return True
+
+    def store(self):
+        return self.update_vote(self.series.save, self.choice(), self.note.toPlainText())
+
+    def advance(self):
+        if self.dirty() and not self.store():
+            return
+        n = len(self.series.items)
+        for delta in range(1, n):
+            target = (self.index + delta) % n
+            if not self.series.votes[target].choice:
+                self.index = target
+                self.load_group()
+                break
+        else:
+            self.status.setText('这批已经看完了。随时可以回来改选或撤回。')
+
+    def identify(self):
+        if not self.dirty():
+            self.update_vote(self.series.reveal)
+
+    def withdraw(self):
+        if not self.dirty() and QMessageBox.question(self, '撤回本组', '清除这一组的选择和评语吗？') == QMessageBox.Yes:
+            if self.update_vote(self.series.withdraw):
+                self.load_group()
+
+    def can_leave(self):
+        if not self.dirty():
+            return True
+        choice = QMessageBox.question(self, '同题盲选', '要先保存这组改动吗？',
+                                      QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel)
+        return choice == QMessageBox.Discard or (choice == QMessageBox.Save and self.store())
+
+    def move(self, delta):
+        target = self.index + delta
+        if 0 <= target < len(self.series.items) and self.can_leave():
+            self.index = target
+            self.load_group()
+
+    def reject(self):
+        if self.can_leave():
+            super().reject()
+
+
 class Window(QDialog):
     def __init__(self, meta, deck, offline, transport, comparisons=None):
         super().__init__()
@@ -389,6 +556,11 @@ class Window(QDialog):
         self.read.setToolTip('查看预先保存的模拟回答。不会发送任何请求。')
         top.addWidget(self.load_case)
         top.addWidget(self.read)
+        self.read.setVisible(bool(self.offline))
+        self.compare = action('同题盲选', self.compare_experiment)
+        self.compare.setToolTip('只读本机保存的历史实验，无需接口。')
+        self.compare.setVisible(Comparisons.path().is_file())
+        top.addWidget(self.compare)
         self.menu.currentIndexChanged.connect(self.selected)
         self.selected()
         grid = QGridLayout()
@@ -478,6 +650,20 @@ class Window(QDialog):
         self.input.setPlainText(case['ask'])
         self.input.setFocus()
         self.status.setText('已填入示例。你可以改写，点击发送才会把问题和可见前文交给所选模型。')
+
+    def compare_experiment(self):
+        if self.waiting:
+            return
+        try:
+            series = Comparisons()
+        except (ValueError, OSError, sqlite3.Error, TypeError, KeyError):
+            self.status.setText('无法读取本机的历史实验，请检查是否使用了原来的 Windows 账户。')
+            return
+        dialog = PairReader(self, series)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
 
     def read_sample(self):
         key = self.menu.currentData()
@@ -608,7 +794,7 @@ class Window(QDialog):
         self.waiting = value
         self.pane.transcript.set_waiting(value)
         for button in (self.demo, self.drafts, self.reset, self.pane.more, self.pane.reveal, self.pane.send_button,
-                       self.load_case, self.menu, self.service):
+                       self.load_case, self.menu, self.service, self.compare):
             button.setEnabled(not value)
         self.stop.setVisible(value)
         self.rate.setEnabled(bool(self.last) and not value and self.last != getattr(self, 'saved', None))

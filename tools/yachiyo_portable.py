@@ -22,10 +22,13 @@ RESOURCES = ('assets/ai/yachiyo_baseline.json', 'assets/ai/yachiyo_knowledge.jso
              'evaluations/yachiyo/cases.json', 'evaluations/yachiyo/dialogue_01.md')
 
 
+EXTRA_RESOURCES = ('evaluations/yachiyo/dialogue_02.md',)
+
+
 def load_edition(root):
     meta = json.loads((root / 'trial.json').read_text('utf-8'))
     version_key(meta['slot'], meta['commit'])
-    for name in RESOURCES:
+    for name in (*RESOURCES, *(p for p in EXTRA_RESOURCES if p in meta['files'])):
         if sha256((root / name).read_bytes()).hexdigest() != meta['files'][name]:
             raise ValueError('体验版资源与清单不符。')
     cases = json.loads((root / 'evaluations/yachiyo/cases.json').read_text('utf-8'))
@@ -246,6 +249,16 @@ def self_check(app, window):
     editor.fields[0].setPlainText('小八也想听听你的新歌呀。')
     if not editor.save() or not editor.book.saved or DraftEditor(window).book.saved != editor.book.saved:
         return 15
+    if hasattr(editor, 'sets') and editor.sets.count() > 1:
+        # The same turn code exists in each booklet. Never overwrite a different
+        # booklet or lose the edit when switching back in a standalone build.
+        saved = editor.book.saved
+        editor.sets.setCurrentIndex(1)
+        if editor.book.reviewed or editor.sets.currentIndex() != 1:
+            return 19
+        editor.sets.setCurrentIndex(0)
+        if editor.book.saved != saved or editor.sets.currentIndex() != 0:
+            return 20
     dialog = Settings(window)
     dialog.key.setText('local-check-only')
     dialog.save()
