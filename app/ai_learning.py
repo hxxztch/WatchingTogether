@@ -4,6 +4,7 @@ import re
 import unicodedata
 
 from app.ai_dialogue_examples import original_dialogue_requested
+from app.ai_plans import cancelled_plan, plan_interaction, plan_question, revised_plan, same_plan, unrelated_plan
 from app.ai_experiences import (SPEAKER_PAIR, activities, agreed_plan, attributed_choices, choice_followup, clauses, clip_kind,
                                 corrected_text, denies_attribution, disowned, event_correction, event_denial,
                                 experience_question, explicit_partial, fictional_experience, named_details, negated_claim, outside_experience,
@@ -367,7 +368,7 @@ def reported_or_temporary(text):
 
 def other_company(text):
     """Keep another group's activity and imagined participants out of shared memories."""
-    return bool(_OTHER_COMPANY.search(prose(text))) or fictional_experience(text)
+    return bool(_OTHER_COMPANY.search(prose(text))) or fictional_experience(text) or unrelated_plan(text)
 
 
 def _already_shared(phrase):
@@ -560,15 +561,39 @@ def _taste_dispute(phrase, records, key):
     return None
 
 
+def record_label(row, *, short=False):
+    """Keep a promise distinct from doing the activity, in both review and generation."""
+    if row.kind == 'habit':
+        return '交流习惯'
+    if row.kind == 'preference':
+        return '偏好' if short else '个人偏好'
+    if activities(row.text) == {'pact'} or (row.origin in ('dispute', 'choose_event') and cancelled_plan(row.text)):
+        return '约定'
+    return '经历' if short else '共同经历'
+
+
+def _plan_disputes(text, records, key):
+    if not records or not cancelled_plan(text) or not safe_personal(text, key):
+        return []
+    matches = [r for r in records if r.kind == 'event' and r.state == 'active' and r.enabled
+               and not r.key.startswith('pact/') and activities(r.text) == {'pact'}
+               and safe_to_keep(r.text, key) and not other_company(r.text) and same_plan(text, r.text)]
+    return _verify_events(matches, text, False)
+
+
 def _event_disputes(denial, records, key):
     matches = [r for r in records if r.kind == 'event' and r.state == 'active' and r.enabled
                and safe_to_keep(r.text, key) and not other_company(r.text) and denial.matches(r.text)]
+    return _verify_events(matches, denial.phrase, denial.covers_all())
+
+
+def _verify_events(matches, phrase, covers_all):
     # Several viewings can coexist. A correction about just one of them cannot
     # identify the right one by its title alone. “从来没看过” covers all of them.
-    if len(matches) > 1 and not denial.covers_all():
-        return [Record('event', 'choose-event', denial.phrase, enabled=False, state='pending',
+    if len(matches) > 1 and not covers_all:
+        return [Record('event', 'choose-event', phrase, enabled=False, state='pending',
                        origin='choose_event', targets=' '.join(sorted(row.version for row in matches)))]
-    return [Record('event', row.key, denial.phrase, enabled=False, state='pending',
+    return [Record('event', row.key, phrase, enabled=False, state='pending',
                    origin='dispute', targets=row.version) for row in matches]
 
 
@@ -646,6 +671,9 @@ def proposals_for(message, key='', *, records=()):
             proposals.append(habit_record(name, enabled, pending=pending, origin='approval', evidence=evidence))
     if experience_question(text) or denies_attribution(text):
         return proposals
+    changed_plan = revised_plan(text)
+    if changed_plan and not denial:
+        proposals.extend(_plan_disputes(text, records, key))
     plain = prose(text)
     uncertain = bool(correction) or any(w in plain for w in _UNCERTAIN)
     if denial and not uncertain:
@@ -706,6 +734,8 @@ def proposals_for(message, key='', *, records=()):
                                   r'也(?:很|挺|更|不太|不)?(?:喜欢|爱[吃喝看听玩]|讨厌)', obj)
                 proposals.append(_taste_proposal(taste, preceding, uncertain or bool(mixed), key))
         elif (_PACT.fullmatch(phrase) or _already_shared(phrase)) and not other_company(text) and not asks_instead_of_tells(phrase):
+            if changed_plan and activities(phrase) == {'pact'}:
+                continue
             proposals.append(personal_record('event', phrase, pending=uncertain))
             if not uncertain and not _PACT.fullmatch(phrase):
                 preceding_event = proposals[-1]
@@ -868,6 +898,10 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
     actions = past_actions(subject)
     words_only = prose(subject)
     named_pact = _PACT_TERM.search(words_only) if actions == {'pact'} else None
+    invitation_subject = plan_question(subject) if actions == {'pact'} and not named_pact else ''
+    # A fresh invitation or an update should not retrieve earlier viewings by title.
+    if not actions and (plan_interaction(subject) or revised_plan(subject)):
+        return []
     if reconsidered(subject) and _MY_TASTE.search(words_only):
         return []
     if (story_moments(words_only) or any(w in words_only for w in ('彩叶', '彩葉', '輝夜', '辉夜', '八千年', '出道曲',
@@ -972,6 +1006,8 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
                           or (works and not works.intersection(titles(r.text)))
                           or (actions == {'choice'} and not works.issubset(titles(r.text)))):
             continue
+        if invitation_subject and not same_plan(invitation_subject, r.text):
+            continue
         if actions.intersection({'watch', 'listen'}) and clip_kind(r.text) != clip:
             continue
         if details and not any(part in r.text.casefold() for part in details | related):
@@ -1052,5 +1088,5 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
         ranked = first + [pair for pair in ranked if pair not in first]
     if selected is not None:
         selected.extend((r.uid, r.changed) for _, r in ranked[:3])
-    return [{'种类': '共同经历' if r.kind == 'event' else '个人偏好', '内容': r.text, '记录日期': r.first_recorded[:10]}
+    return [{'种类': record_label(r), '内容': r.text, '记录日期': r.first_recorded[:10]}
             for _, r in ranked[:3]]

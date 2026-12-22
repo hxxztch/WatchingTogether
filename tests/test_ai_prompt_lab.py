@@ -9,6 +9,8 @@ import unittest
 from unittest.mock import patch
 
 from app.ai_author import ConversationSample
+from app.ai_prompt_suite import lesson_cases
+from app.ai_trial import shared_history, shared_turns
 from tools import yachiyo_prompt_lab as lab
 from tools.yachiyo_prompt_scores import BLOCKERS, WEIGHTS, blank_review, evaluate, follow_up
 
@@ -28,6 +30,7 @@ class LabTests(unittest.TestCase):
         self.assertEqual(report['passed'], len(data))
         self.assertEqual(report['quality'], 'unrated')
         self.assertEqual(data['TC005']['requests'], 50)
+        self.assertEqual(data['X130']['requests'], 50)
         self.assertEqual(data['TC006']['memory'], [0])
         self.assertEqual(data['X14']['memory'], [])
         self.assertEqual(data['TC007']['memory'], [])
@@ -36,6 +39,16 @@ class LabTests(unittest.TestCase):
         public = json.dumps(report, ensure_ascii=False)
         for phrase in ('我在电影院工作', '我在剧团工作', '对方刚发来的消息', '你是月见八千代', 'api_key'):
             self.assertNotIn(phrase, public)
+
+    def test_long_previous_exchanges_never_break_short_batch_previews(self):
+        long = lesson_cases('L20')
+        self.assertIn('固定体验版', long['X144'].skip)
+        self.assertIn('完整脚本', long['X130'].skip)
+        self.assertFalse(long['X144'].pairs or long['X130'].pairs)
+        for code in lab.read_suite()[1]:
+            for item in lesson_cases(code).values():
+                if item.pairs:
+                    self.assertEqual(shared_turns(shared_history(item.pairs), ''), item.pairs)
 
     def test_a_lesson_includes_all_variants_and_controls_even_if_reverted(self):
         _, lessons = lab.read_suite()
@@ -58,6 +71,8 @@ class LabTests(unittest.TestCase):
             for item, key, value in ((lessons['L01'], 'controls', ['MISSING']),
                                      (lessons['L01'], 'controls', ['Y07']),
                                      (cases['TC006'], 'check', {'memory': [1]}),
+                                     (cases['X130'], 'prior', cases['X130']['prior'][:-1]),
+                                     (cases['X130'], 'prior', [['场景', '回答', 'web']] * 49),
                                      (cases['Y01'], 'check', {'avoid_typo': []})):
                 with patch.dict(item, {key: value}), self.assertRaises(ValueError):
                     save()

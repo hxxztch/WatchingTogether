@@ -4,6 +4,7 @@ import json
 import re
 
 from app.ai_baseline import baseline, habit_settings, refined_habits, validated_baseline
+from app.ai_plans import revised_plan
 from app.ai_experiences import (disowned, event_correction, experience_question, negated_claim,
                                 possible_shared_event, prose, reported_event)
 from app.ai_habit_context import scoped_clauses, voice_scopes
@@ -79,7 +80,7 @@ def _nomination_kind(part, evidence):
 
 def _possible_kinds(text):
     if not (4 <= len(text) <= 160 and not work_invitation(text)
-            and not reported_or_temporary(text) and not other_company(text) and not praise_only(text)
+            and not reported_or_temporary(text) and not other_company(text) and not praise_only(text) and not revised_plan(text)
             and not disowned(text) and not reported_event(text) and not denied_inference(text)
             and not event_correction(text) and not negated_claim(text)
             and not experience_question(text) and not keep_style(text) and not vague_manner(text)
@@ -141,6 +142,7 @@ class References:
     skipped_private: tuple = ()
     address_info: str = ''
     earlier: bool = False
+    earlier_turns: list = field(default_factory=list)  # 1-based position and whether both voices are included.
     earlier_search: bool = False
     omit: str = ''
     feedback_version: str = ''

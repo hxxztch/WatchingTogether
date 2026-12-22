@@ -2,7 +2,8 @@
 from dataclasses import dataclass
 import re
 
-from app.ai_turn import active_request, indirect_or_temporary, titles
+from app.ai_plans import plan_question
+from app.ai_turn import active_request, clip_kind, indirect_or_temporary, titles
 
 
 _TITLE = re.compile(r'《[^《》\n\r]{1,64}》')
@@ -167,16 +168,9 @@ _INCOMPLETE = re.compile(r'^(?:但(?:是)?|不过|可(?:是)?)?(?:还|都|也)?�
 _PROGRESS_ASK = re.compile(
     rf'[看听](?:到|了|到了)(?:{_MASK}的?)?(?:哪[儿里]?|第?几[集话分秒]|多久|多少|多长时间)|'
     r'上次.{0,6}进度|进度.{0,4}(?:哪|多少)')
-_CLIP = re.compile(r'预告片?|片花|先导片|花絮|影评|剪辑|解说|片段|主题曲|片尾曲|片头曲|插曲|原声带|配乐')
 _AGREED = re.compile(
     rf'^{_TIME}?{_JOINT}{_TIME}?(?:已经|之前|只|一起|说过)?(?:约好|说好|约定好)了?'
     rf'下次(?:再|一起|一块儿?){{0,2}}[看听玩](?:电影|动画|歌曲|游戏)?{_MASK}[了啦啊]?$')
-
-
-def clip_kind(text):
-    """Watching a trailer, or listening to a theme song, is about a separate work."""
-    match = _CLIP.search(prose(text))
-    return '预告' if match and match[0] == '预告片' else match[0] if match else ''
 
 
 def agreed_plan(text):
@@ -245,6 +239,8 @@ def explicit_partial(text):
 def past_actions(text):
     """Return an action filter only when the question is about an earlier experience."""
     plain = prose(text)
+    if plan_question(text):
+        return {'pact'}
     # “约好下次看了吗” asks about an earlier agreement even with a future date.
     if (_PARTICIPANTS.search(plain) and _ACTIONS['pact'].search(plain) and _ASK.search(plain)
             and not re.search(r'要不要|能不能|可不可以|不如|如果|要是|想不想', plain)):
@@ -287,7 +283,8 @@ def experience_question(question, previous=()):
     if (not prior and not _ASK.search(plain)) or _STORY.search(plain) or disowned(text) or outside_experience(text):
         return False
     actions = past_actions(text)
-    return bool(actions and ('choice' in actions or re.search(_ACTOR, plain) or (titles(text) and progress_question(text))))
+    return bool(actions and ('choice' in actions or re.search(_ACTOR, plain) or (titles(text) and progress_question(text))
+                             or ('pact' in actions and plan_question(text))))
 
 
 # Only a direct statement about one named work can pause an existing memory.

@@ -106,8 +106,11 @@ class ChatTranscript(QTextEdit):
             self.turn_gaps.add(self._latest_turn)
         self._append('', text.rstrip(), '#75675c')
 
-    def user(self, text):
-        self._last_user = self._append('你', text, '#965431')
+    def user(self, text, *, sample_turn=None):
+        # Only the preloaded long exercise is numbered. The number is not
+        # part of the message, selection span, prompt or saved feedback.
+        speaker = '你' if sample_turn is None else f'{sample_turn:02d} · 你'
+        self._last_user = self._append(speaker, text, '#965431')
         self.last_trial = None
 
     def assistant(self, text, *, turn=None):

@@ -1,0 +1,368 @@
+"""Locate a previously discussed invitation. No schedule, reminder or persistent state."""
+import re
+
+from app.ai_turn import (QUOTED_SPEECH, another_speaker, clip_kind, indirect_or_temporary, requests_verbatim,
+                         titles, without_titles)
+
+
+_PEOPLE = r'(?:我(?:们俩?|俩|和你|跟你)|咱(?:们|俩)|你(?:和我|跟我))'
+_NAME = r'(?:你|小八|(?:月见)?八千代)'
+_INVITE = rf'(?:邀(?:请)?|约)(?:过|了)?(?:{_NAME}|我)'
+_SHARED = re.compile(rf'{_PEOPLE}|我(?:来)?陪你|(?:你|小八|八千代)?陪我|[跟和]{_NAME}|{_INVITE}')
+_PACT = re.compile(r'约(?:好|定|了|过)|说好了?|答应(?:过|好|了|我|你)|约的|邀请')
+_PAST = re.compile(r'还记得|记不记得|刚才|之前|先前|上(?:次|回)|当时|前面|原来|说过|来着|后来|当初')
+_ASK = re.compile(r'[？?]|哪|什么|谁|几[天集话点]|多少|啥|什么时候|记得|来着|吗|没取消吧|还算数|还作数|没忘吧')
+_DAY = re.compile(r'(?:[上下这]?个?(?:星期|礼拜|周)[一二三四五六日天末]|今晚|明晚|后天|明天|今天)')
+_PERIOD = re.compile(r'上午|早上|清晨|中午|下午|傍晚|晚上|今晚|明晚|凌晨')
+_PERIOD_NAMES = {'早上': '上午', '清晨': '上午', '今晚': '晚上', '明晚': '晚上'}
+_TIME = re.compile(r'(?:[早晚]上|上午|中午|下午|傍晚|凌晨)?(?:[一二两三四五六七八九十\d]{1,3}点半?|\d{1,2}[:：]\d{2})')
+_FOLLOW = re.compile(r'(?:那|所以|可是|对了|还有|[，, ]){0,3}(?:哪一?天|什么时候|几点|时间|周几|星期几|'
+                     r'几集|只看几集|看多少集|看几集|片名|哪一?部|看哪一?部|看什么|谁先约的|后来呢)'
+                     r'[呀呢啊吗。？?!！~～ ]*')
+_FICTION = re.compile(r'小说|剧本|剧情|原作|假装|假设|假如|如果|要是|比如|做梦|梦到|梦见|编个|开玩笑|'
+                      r'翻译|代写|出处|来源|出自|台词|扮演|改写|造句|解释|转述|暗号|昵称|称呼|口令|预约|签约|合约|约束|大约|看医[生师]|看病|看诊|看房|看牙')
+_OTHER = re.compile(r'他|她|彩[叶葉]|[辉輝]夜|朋友|同桌|同事|同学|室友|邻居|别人|家人|爸|妈|哥|兄弟|妹|(?<!小)姐|弟|'
+                    rf'我(?:跟|和|陪|与)(?!{_NAME})|你(?:跟|和|陪|与)(?!我)|'
+                    rf'(?:^|[，,。 ]|[一二三四五六日天末])(?:和|跟|与)(?!{_NAME}|我)')
+# A date is not the subject in "周六小林约我". For an invitation *to me*,
+# require the actor to be Yachiyo, or absent in a direct request ("有空陪我…").
+_TO_ME = re.compile(r'(?:^|[，,。！？!? ])([^，,。！？!? ]*?)(?:陪我|跟我|和我|邀(?:请)?我|约我)')
+_ADDRESSEE = re.compile(rf'(?:{_NAME}|我想邀请|我想请你|我想让你|想请你|能|能不能|要不要|愿不愿意|愿意|可以|可不可以|有空|'
+                        r'想不想|赏个?脸|下次|回头|周末|当时|之前|上次|刚才|再|来|一起|想|先|晚上|今天|早上|下午|请|呀|那|就|约好了?)*')
+_ACTIVITY = (
+    ('watch', re.compile(r'看(?!法|起来|样子|见|来)|观影|追剧|追番|几[集话]|第几集')),
+    ('listen', re.compile(r'听|音乐|几首')),
+    ('play', re.compile(r'游戏|开黑|打一局|玩')),
+    ('sing', re.compile(r'合唱|唱歌|一起唱')),
+    ('watch', re.compile(r'电影|片子|放映')),
+)
+_OFFER = re.compile(rf'{_INVITE}|{_PEOPLE}.{{0,10}}(?:一起|要不要|约好|说好|约定|下次)|'
+                    rf'陪我|我(?:能|想|可以|要)?请你|我.{{0,8}}陪你|[跟和](?:{_NAME}|我).{{0,10}}一起|一起[看听玩唱]')
+_SUGGEST = re.compile(r'可不可以|好不好|要不要|怎么样|可以吗|行不行|能不能|你能陪|愿不愿意|愿意|想不想|有空|'
+                      r'(?<!了)吧[呀啊。！？!? ]*$|我想|我能|请你')
+_ASK_JOIN = re.compile(r'一起[看听玩唱].{0,15}吗')
+_LIMIT = re.compile(r'(?:(?:只|就|最多|说好|咱们|先|只能|答应我|只许|再){1,3}(?:看|追|听|玩)|看完|先说好|就|只|最多)'
+                    r'(?:第)?[零一二三四五六七八九十两\d]{1,3}(?:集|话|首|局|分钟)')
+_PLAYED = re.compile(r'看过|看完|看到|看了|放过|播了|播放|听过|听完|玩过|玩了|第几集|第几话')
+_NO = re.compile(r'别再|不想再|不曾|没有|从没|从来没|没(?:和你|跟你|约|答应|说过)|骗你的|别当真|说着玩')
+_REVISE = re.compile(r'改到|改成|改约|挪到|换到|换成|改看|改期|延期|推迟|推到')
+_BRIEF_CHANGE = re.compile(
+    r'(?:(?:小八|八千代|不好意思|抱歉|对不起|那|我们|咱们|那就|还是|要不|这次|先|就|临时|只能|得|[，, ]){0,6})'
+    r'(?:改到|改成|挪到|换到|改期|延期|推到|推迟到?|取消|作废|不约|不看|不去|改天)'
+    r'(?:[上这下]?个?(?:星期|礼拜|周)[一二三四五六日天末]|今晚|明天|明晚|后天)?'
+    r'(?:早上|晚上|上午|中午|下午|傍晚)?(?:[一二两三四五六七八九十\d]{1,3}点半?)?(?:可以吗|好不好|行吗)?[了吧呀啊哦呢啦吗？?。！!~～ ]*')
+_TOPICAL = re.compile(r'之前的约|先前的约|上次的约|那(?:个|天的|一场|次)?约|邀约|邀请|一起看|说好|约好|约定|约的')
+_CHANGE_QUERY = re.compile(r'你还记得|什么时候|为啥|为什么|来着|有没有|是不是|取消了吗|改了吗|推迟了吗|哪天|几[点集]')
+_REFUSE = re.compile(r'别(?:再)?提.{0,8}(?:邀|约|看片|看电影)|不要(?:再)?聊.{0,8}(?:邀|约|看片|看电影)')
+
+
+def _schedule(text):
+    # “只看一集，不然明天起不来” is about a limit, not a meeting tomorrow.
+    return '\n'.join(re.split(r'[，,。](?:不然|要不然|否则|因为|毕竟|免得)', segment, 1)[0]
+                     for segment in without_titles(text).splitlines())
+
+
+def _days(text):
+    # Lexical equivalents only. Never turn a relative reference into a calendar date.
+    return {re.sub('星期|礼拜', '周', day).replace('周天', '周日').replace('个', '').replace('晚', '天')
+            for day in _DAY.findall(_schedule(text))}
+
+
+def _periods(text):
+    return {_PERIOD_NAMES.get(part, part) for part in _PERIOD.findall(_schedule(text))}
+
+
+def _activity(text):
+    plain = without_titles(text)
+    return next((key for key, pattern in _ACTIVITY if pattern.search(plain)), '')
+
+
+def _other_party(plain):
+    return (_OTHER.search(plain) or any(not _ADDRESSEE.fullmatch(prefix)
+            for prefix in _TO_ME.findall(_TIME.sub('', _DAY.sub('', plain)))))
+
+
+def unrelated_plan(text):
+    """An unknown name can outrank a shared date or title, e.g. 小林和我约好."""
+    plain = without_titles(text)
+    return bool(re.search(r'约|邀|说好|陪我|一起.{0,12}还[算作]数', plain) and _other_party(plain))
+
+
+def _personal(text):
+    plain = without_titles(text)
+    # “这次换我约你” can name an occasion in this chat. Explicit requests to
+    # omit history are still checked on the unmodified text in _usable.
+    occasion = re.sub(r'(?:这一次|这次|这回)(?=换我|轮到我|由我|我约|我想约|我来约|咱们只看|我们只看|我们看|我们约)', '', plain)
+    return (0 < len(text) <= 240 and not _FICTION.search(plain) and not _other_party(plain)
+            and not another_speaker(plain) and not QUOTED_SPEECH.search(plain)
+            and not requests_verbatim(plain) and not indirect_or_temporary(occasion))
+
+
+def plan_question(text, previous=()):
+    """Return the original request on an adjacent follow-up, never a guessed plan."""
+    if previous and _FOLLOW.fullmatch(text.strip()):
+        return plan_question(previous[-1])
+    line = without_titles(text)
+    if not _personal(text) or _PLAYED.search(line) or _REFUSE.search(line):
+        return ''
+    if not _ASK.search(line):
+        return ''
+    if _activity(text) and re.search(r'还算数|还作数|没忘吧|没取消吧', line) and (
+            _SHARED.search(line) or _TOPICAL.search(line) or titles(text) or '一起' in line):
+        return text
+    if not _SHARED.search(line) or (_SUGGEST.search(line) and not _PAST.search(line)):
+        return ''
+    if not (_PACT.search(line) or (_PAST.search(line) and re.search(_INVITE, line))):
+        return ''
+    if not (_activity(text) or titles(text) or _days(text)
+            or re.search(r'哪天|哪一天|周几|星期几|几点|什么时候|哪晚|时间|见面|约在|做什么|干什么', line)):
+        return ''
+    return text
+
+
+def _offer(text):
+    plain = without_titles(text)
+    if (not _personal(text) or not _activity(text) or _changed(plain)
+            or _NOT_AN_INVITE.search(plain) or _PLAYED.search(plain) or _NO.search(plain) or re.search(r'哪|什么|啥|来着|几集|几天|谁|几部', plain)
+            or plan_question(text)):
+        return False
+    if _PACT.search(plain) and _SHARED.search(plain) and not _ASK.search(plain):
+        return True
+    return bool(_OFFER.search(plain) and (re.search(_INVITE, plain) or _SUGGEST.search(plain)
+                                         or _days(text) or _ASK_JOIN.search(plain) or re.search(r'下次|等会儿?|周末', plain)))
+
+
+def same_plan(question, statement):
+    """Reject a different title, medium or date even when another keyword matches."""
+    activity = _activity(question)
+    days, periods = _days(question), _periods(question)
+    return ((not activity or _activity(statement) == activity)
+            and (not days or bool(days & _days(statement)))
+            and (not periods or bool(periods & _periods(statement)))
+            and clip_kind(question) == clip_kind(statement)
+            and titles(question).issubset(titles(statement)))
+
+
+_ABANDONED = re.compile(r'取消|作废|不算数|不约了|约.{0,7}算了|推掉|改期|延期|没法去|没空去|没去成|去不了|没看成|没听成|没约成|不去了|'
+                         r'不看了|先不看|先不听|先不玩|搁置|鸽了|改天再')
+_HESITATE = re.compile(r'可能|似乎|说不定|或许|好像|我想|考虑|想不想|要不要|猜|是不是|听说|以为|记不清|拿不准|'
+                       r'大概|打算|谁说|(?:没|(?<!要)不|未|别)(?:有|想|要|用|必|会|曾|打算){0,2}(?:取消|改|推迟|延期|作废|不看)')
+_OTHER_CHANGE = re.compile(r'课程?|航班|车票|机票|订单|会员|订阅|作业|上班打卡|放映|上映|片库|收藏|培训|发布|演唱会|首映|看书')
+
+
+def _changed(plain):
+    return _ABANDONED.search(plain) or _REVISE.search(plain) or '改天' in plain
+
+
+def _clear_change(text):
+    plain = without_titles(text)
+    if len(titles(text)) > 1 or _HESITATE.search(plain) or _CHANGE_QUERY.search(plain):
+        return False
+    # A reason can mention a class or a flight. Only its actual cancellation
+    # competes with the proposed change of date in the next clause.
+    return not any(_OTHER_CHANGE.search(clause) and _changed(clause)
+                   for clause in re.split(r'[，,。；;！？!?]', plain))
+
+
+def rescheduling(text):
+    """The answer matters when a new date was proposed but may have been declined."""
+    return bool(_REVISE.search(without_titles(text)))
+
+
+def revised_plan(text):
+    """A superseded plan must not be learned just because it precedes a comma."""
+    plain = without_titles(text)
+    return bool((_PACT.search(plain) or _TOPICAL.search(plain) or (_SHARED.search(plain) and _activity(text)))
+                and (_changed(plain) or _NO.search(plain)))
+
+
+def cancelled_plan(text):
+    """Only a short, unambiguous withdrawal can put an existing plan up for review."""
+    plain = without_titles(text)
+    if (not _personal(text) or not _clear_change(text) or _ASK.search(plain) or not _ABANDONED.search(plain)
+            or not (_TOPICAL.search(plain) or _SHARED.search(plain))):
+        return False
+    if len(titles(text)) != 1 and not (not titles(text) and _days(text) and _activity(text)):
+        return False
+    return bool(_activity(text) or _TOPICAL.search(plain))
+
+
+def _update(offer, text, direct):
+    """Adjacency helps bind an omitted subject. Alone it is not evidence of a change."""
+    plain = without_titles(text)
+    kind, works, dates = _activity(text), titles(text), _days(text)
+    same_title = bool(works & titles(offer))
+    same_day = bool(dates & _days(offer))
+    if not _clear_change(text) or (kind and kind != _activity(offer)) or (works and clip_kind(text) != clip_kind(offer)):
+        return False
+    if not _changed(plain) and (_PLAYED.search(plain) or _ASK_LIMIT.search(plain)):
+        return False
+    if not _REVISE.search(plain):
+        if dates and _days(offer) and not same_day:
+            return False
+        periods = _periods(text)
+        if periods and _periods(offer) and not periods.intersection(_periods(offer)):
+            return False
+    if works and not same_title and (not direct or not _REVISE.search(plain)):
+        return False
+    if same_title:
+        return True
+    if direct:
+        if _LIMIT.search(plain) or _BRIEF_CHANGE.fullmatch(plain.strip()):
+            return True
+        tail = re.split(r'[，,]', plain)[-1].strip()
+        if same_day and not _OTHER_CHANGE.search(plain) and _BRIEF_CHANGE.fullmatch(tail):
+            return True
+    return bool((direct or same_day) and (_TOPICAL.search(plain) or (kind and _SHARED.search(plain))))
+
+
+def plan_indices(history, question, lower, stop_words, gaps=()):
+    """Find one offer, its last limit and the last two changes within the recall window.
+
+    Return indices only. The caller must apply the exact same privacy, rejection
+    and visible-history checks as for any other retrieved conversation.
+    """
+    updates = []
+    for index in range(len(history) - 3, lower - 1, -2):
+        user, answer = history[index:index+2]
+        if user['role'] != 'user' or answer['role'] != 'assistant':
+            break
+        text = user['content']
+        if any(word in text for word in stop_words) or _REFUSE.search(without_titles(text)):
+            break
+        if len(text) > 240:
+            continue
+        plain = without_titles(text)
+        if _changed(plain) or _LIMIT.search(plain) or revised_plan(text):
+            if _personal(text) and _clear_change(text):
+                updates.append(index)
+            continue
+        if not _offer(text):
+            continue
+        selected = [index]
+        evidence = text
+        for later in reversed(updates):
+            change = history[later]['content']
+            if _update(evidence, change, later == selected[-1] + 2 and later // 2 not in gaps):
+                selected.append(later)
+                evidence += '\n' + change
+        # A change belongs to its own preceding offer, never to an older one.
+        updates.clear()
+        if same_plan(question, evidence):
+            # Several changes of date should not displace "only one episode".
+            # Retain the previous proposal as well when the last one was declined.
+            changes, limits = [], []
+            for i in selected[1:]:
+                (changes if _changed(without_titles(history[i]['content'])) else limits).append(i)
+            return [index] + sorted(changes[-2:] + limits[-1:])
+    return []
+
+
+# These signals are about what the speaker is doing now. A question about
+# an old invitation gets a different kind of evidence from plan_indices.
+_MEDIA = re.compile(r'一起[看听玩]|看场|看部|看一[场部集]|看个|电影|动画|听歌|听首歌|游戏|追剧|放映|开黑|看片|看剧|合唱|来一局')
+_NOT_AN_INVITE = re.compile(r'你(?:来)?[挑选]|推荐|挑哪|选哪|查[查一]|搜[搜一]|联网|播放|打开|帮我|解释|怎么[看做回]|'
+                            r'告诉我|说说|讲讲|讲一讲|听听你讲|介绍|谁写|作词|作曲|作者|出处|创作|歌词|'
+                            r'你觉得|你知道|为什么|为啥|该不该|建议|(?<!想)不想|(?<!愿)不愿|不约|不能陪|拒绝|'
+                            r'看看我|我写的|什么意思|啥意思|一直都是|早就|你.{0,5}能唱吗|能不能唱|来历')
+_PAST_OFFER = re.compile(r'还记得|刚才|上次|那时|当时|是我先|说过|说好|约好|答应过|约过|约了|又来')
+_ASK_LIMIT = re.compile(r'第几|哪一?集|几集|看到哪|看到了|更新|播到|上次|昨天|看完了|你还记得|能不能看|谁说|来着|我只看了|为什么|取消了吗')
+
+
+# Conversational hints that have not turned into a promise. Only the user's
+# adjacent remarks count. An eager answer from the model cannot confirm a seat.
+_TICKET = re.compile(r'电影票|戏票|演出票|场票|音乐会的?票|门票|票.{0,6}买好|买.{0,6}张票|空[位座]|座位|放映厅')
+_SPARE = re.compile(r'多(?:余|买|了|出)|空着|还空|空[位座]|留了?一|还剩|剩下|另一张|两张|第二张|没想好.{0,4}给谁')
+_TICKET_USE = re.compile(r'退[了张]?票|(?<!演)出票|出售|转让|卖|票价|多少钱|怎么[办用做]|选座|换票|哪[个里]买|怎么[买退]|'
+                         r'送给|留给|已经约|有人选|没人要|一个人[看去]|火车|公交|飞机|机票|车票|投票|罚[单票]')
+_INVITE_BACK = re.compile(r'(?:不然呢|你猜|猜[中对]了?|被你[发猜]|你都知道|就是这个意思|都这么说了|'
+                           r'你.{0,6}(?:理解|觉得|想).{0,7}(?:可以|行|没错)|替你|给你|写.{0,5}名字|名字.{0,7}写|坐.{0,3}排)')
+_OFFER_TIME = re.compile(r'(?:赏个?脸(?:陪我)?|有空|能来|一[起块]儿?[去来]|愿意来|要不要来|一起吗|想不想去)'
+                         r'[吗呢啊呀哦噢嘛吧？?！!~～。 ]*$')
+_MONITOR = re.compile(r'监督我|拦(?:着|住|一下)?我|看(?:着|住)我|管住我|让我停|帮我喊停|提醒我.{0,6}停|别让我.{0,6}(?:继续|再看|点开)')
+_LIMIT_WATCH = re.compile(r'(?:只|最多|就|说好|只许|只能)(?:再)?(?:看|追)(?:到)?(?:这|第|最后)?[一二三四五六七八九十两\d]{0,3}集|看完这(?:一)?集就停')
+_TEMPTED = re.compile(r'(?:想|忍不住|要是|如果).{0,9}(?:下一?集|再看|点开|继续看)|(?:再|多)看(?:一|下一)集|'
+                       r'下一集.{0,8}(?:行吗|可以吗|能看吗|怎么办)')
+_OTHER_TIME = re.compile(r'明天|后天|明晚|以后|下次|昨天|上回|那天|上次')
+_MOVE_ON = re.compile(r'换个话题|不说这个|算了|不聊|先别|你别管|不用|改主意|别拦|别管|不要[你管]|不需要|不许|没说|没让')
+_OPERATE = re.compile(r'搜索|搜一下|查一下|联网|定时|设置|预约|播放|怎么做|提醒功能|自动|闹钟|打开|跳到|切到|替我关')
+
+
+def _ticket(plain):
+    return bool(_TICKET.search(plain) and not _TICKET_USE.search(plain) and _personal(plain))
+
+
+def _stop_after(text):
+    # The preceding sentence can refer to characters in the episode. The
+    # limits and request for help have to come from the speaker themself.
+    line = re.split(r'[。！？!?]', without_titles(text).rstrip('。！？!? '))[-1]
+    return (_MONITOR.search(line) and _LIMIT_WATCH.search(line) and _personal(line)
+            and not _MOVE_ON.search(line) and not _OPERATE.search(line)
+            and not _ASK_LIMIT.search(line) and not re.search(r'了吗|上回|还记得|有没有', line))
+
+
+def _implicit(text, previous):
+    plain = without_titles(text)
+    if (_OPERATE.search(plain) or _MOVE_ON.search(plain) or another_speaker(plain)
+            or QUOTED_SPEECH.search(plain)):
+        return ''
+    if _stop_after(text):
+        return 'supervise'
+    if _NOT_AN_INVITE.search(plain) or _PAST_OFFER.search(plain):
+        return ''
+    recent = tuple(without_titles(t) for t in previous[-2:])
+    last = recent[-1] if recent else ''
+    if (_TEMPTED.search(plain) and not _OTHER_TIME.search(plain)
+            and _personal(re.sub(r'如果|要是', '', plain))):
+        still_watching = _stop_after(last) or (len(recent) == 2 and _stop_after(recent[0]) and _personal(last)
+                                              and re.search(r'你|小八|好呀|知道啦|说好', last)
+                                              and not _MOVE_ON.search(last))
+        if still_watching:
+            if re.search(r'(?:你|小八|八千代)(?:自己|还|也|真|其实){0,3}(?:想不想|想|愿不愿意|要不要)', plain):
+                return 'her_interest'
+            if not re.search(r'你[要愿肯]', plain):
+                return 'tempted'
+    if not _personal(plain) or _TICKET_USE.search(plain):
+        return ''
+    if (_OFFER_TIME.search(plain) and not re.search(r'[跟和](?!你|我|小八|八千代)|是不是|不是问', plain) and not _NO.search(plain)
+            and (_ticket(last) or (len(recent) == 2 and _ticket(recent[0])
+                                   and _INVITE_BACK.search(last) and not _MOVE_ON.search(last)
+                                   and not _other_party(last)))):
+        return 'invite'
+    if (_SPARE.search(plain) and _ticket(plain) and not re.search(r'有没|是不是|吗|有几|还剩几', plain)
+            and not _PACT.search(plain) and not re.search(_INVITE, plain)):
+        return 'spare'
+    return ''
+
+
+def plan_interaction(text, previous=()):
+    """Address a change or an invitation, without treating it as history or a booking."""
+    implied = _implicit(text, previous)
+    if implied:
+        return implied
+    if not _personal(text):
+        return ''
+    plain = without_titles(text)
+    if _OPERATE.search(plain) or '帮我' in plain:
+        return ''
+    changed = _changed(plain)
+    limit = _LIMIT.search(plain)
+    if changed or limit:
+        last = previous[-1] if previous else ''
+        nearby = last if _offer(last) else ''
+        if not nearby and len(previous) > 1 and _LIMIT.search(without_titles(last)) and _offer(previous[-2]):
+            nearby = previous[-2]
+        if changed and _clear_change(text) and not re.search(r'(?<!可以)(?<!行)(?<!好)吗[？?]*$', plain):
+            direct = nearby and _update(nearby, text, True)
+            clear = (_TOPICAL.search(plain) or _SHARED.search(plain)) and (_activity(text) or titles(text))
+            if direct or (clear and (_days(text) or titles(text))):
+                return 'move' if _REVISE.search(plain) or '改天' in plain else 'cancel'
+        if (limit and nearby and not changed and not _ASK_LIMIT.search(plain)
+                and _activity(nearby) == 'watch' and _update(nearby, text, True)):
+            return 'limit'
+        return ''
+    if (not _PAST_OFFER.search(plain) and (titles(text) or _MEDIA.search(plain)) and _offer(text)
+            and (re.search(_INVITE, plain) or _SUGGEST.search(plain) or re.search(r'好吗|可以不|陪我.{1,30}吗', plain)
+                 or _ASK_JOIN.search(plain))):
+        return 'invite'
+    return ''

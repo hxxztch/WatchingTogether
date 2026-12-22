@@ -14,6 +14,7 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 from tools.yachiyo_experience import ROOT, STYLE, Window, Rate, ReviewList, StudyDialog
 from tools.yachiyo_feedback import Feedback
+from app.ui.ai_trial import TrialInspectionDialog
 from app.ai_providers import profile
 
 
@@ -138,6 +139,73 @@ def run():
             w.clear()
         assert not w.pane.history and not w.rate.isEnabled()
     w.reject()
+
+    # Inspect a real long fixture in either direction, without sending 49 turns
+    # or writing any history. The worker below is intercepted at its transport.
+    meta.update(topics=[('X130', '第 50 轮'), ('X47', '换气')])
+    w = Window(meta, deck, {}, dict(profile({}), api_key='test-transport'))
+    w.show()
+    ui.processEvents()
+    assert w.beginning.isHidden()
+    with patch('app.ai_assistant._open_chat', side_effect=mock_service) as backend:
+        w.load_case.click()
+        ui.processEvents()
+        bar = w.pane.transcript.verticalScrollBar()
+        assert len(w.pane.history) == 98 and bar.maximum() > 0 and bar.value() == bar.maximum()
+        screen = w.pane.transcript.toPlainText()
+        assert '01 · 你' in screen and '49 · 你' in screen and '01 · 你' not in str(w.pane.history)
+        draft = deck['X130']['ask']
+        assert w.input.toPlainText() == draft and w.beginning.isVisible()
+        assert w.beginning.text() == '看开头' and '49 轮' in w.status.text()
+        w.beginning.click()
+        assert w.beginning.text() == '回到末尾' and bar.value() == 0
+        w.beginning.click()
+        assert w.beginning.text() == '看开头' and bar.value() == bar.maximum()
+        assert w.input.toPlainText() == draft and backend.call_count == 0
+        previews = []
+
+        def inspect():
+            dlg = QApplication.activeModalWidget()
+            if isinstance(dlg, TrialInspectionDialog):
+                previews.append(dlg.views[0].toPlainText())
+            dlg.reject()
+
+        for line in (draft, '我想约你一起听《Remember》呀。', '帮我创建房间', 'test-transport', '帮我搜索月球的直径'):
+            w.input.setPlainText(line)
+            assert w.inspect.isEnabled()
+            QTimer.singleShot(20, inspect)
+            w.inspect.click()
+            assert w.input.toPlainText() == line and len(w.pane.history) == 98
+        assert '最近对话' in previews[0] and '第 1 轮　双方的对话' in previews[0]
+        assert '第 2 轮　你说的话' in previews[0] and '第 3 轮　双方的对话' in previews[0]
+        assert '这回是你先来找我' in previews[1] and '另外回看' not in previews[1]
+        assert '不会发送' in previews[2] and '不会发送' in previews[3] and '联网查询' in previews[4]
+        assert all(s not in str(previews) for s in ('test-transport', '纸船邮局', '对方刚发来的消息', 'api_key'))
+        assert backend.call_count == 0
+        w.input.setPlainText(draft)
+        w.send()
+        w.input.setPlainText('下一题')
+        assert not w.inspect.isEnabled()
+        worker = w.worker
+        worker.join(7)
+        assert not worker.is_alive() and not worker.error, worker.error
+        assert backend.call_count == 1
+        payload = json.loads(backend.call_args.args[0].data)['messages']
+        assert len(payload) < len(w.pane.history) and '01 · 你' not in str(payload) and '49 · 你' not in str(payload)
+        for s in deck['X130']['check']['contains']:
+            assert s in str(payload), s
+        for s in deck['X130']['check']['avoid']:
+            assert s not in str(payload), s
+        w.collect()
+        while w.pane.speech:
+            w.pane.show_part()
+        assert not w.waiting and w.rate.isEnabled()
+        w.menu.setCurrentIndex(1)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+            w.load_case.click()
+            assert len(w.pane.history) == 2 and w.beginning.isHidden()
+            w.clear()
+        w.reject()
 
 
 if __name__ == '__main__':

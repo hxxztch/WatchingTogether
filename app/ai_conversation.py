@@ -4,6 +4,7 @@ import re
 from app.ai_dialogue_examples import original_dialogue_requested
 from app.ai_experiences import event_denial
 from app.ai_knowledge import wants_sources
+from app.ai_plans import plan_indices, plan_question, rescheduling, unrelated_plan
 from app.ai_memory_requests import memory_request, temporary_scope
 from app.ai_personal_context import personal_issue
 from app.ai_persona import CHOICE_KEPT, correction_at
@@ -140,7 +141,35 @@ def _following_pick(history, index, options, key, visible_start):
     return {'对方随后说': text, '你随后回': reply['content']}
 
 
-def recall_exchange(history, question, *, key='', visible=RECENT_MESSAGES):
+def _invitation(history, question, key, visible, gaps, selected):
+    indexes = plan_indices(history, question, max(0, len(history) - _SCAN_MESSAGES), _STOP, gaps)
+    cutoff = len(history) - visible
+    if not indexes or indexes[0] >= cutoff:
+        return None
+    exchange = {}
+    positions = []
+    for i, index in enumerate(indexes):
+        text, reply = history[index]['content'], history[index+1]
+        if (not _usable(text, reply, key) or active_request(text) != text or wants_sources(text)
+                or rejected_reply(history, index+1)):
+            return None
+        if index >= cutoff:
+            break  # A more recent correction will already be in the ordinary conversation.
+        both = i == 0 or rescheduling(text)
+        positions.append((index // 2 + 1, both))
+        if i == 0:
+            exchange.update({'对方当时说': text, '你当时回': reply['content']})
+        else:
+            when = ('随后', '接着', '最后')[i-1]
+            exchange[f'对方{when}说'] = text
+            if both:
+                exchange[f'你{when}回'] = reply['content']
+    if selected is not None:
+        selected.extend(positions)
+    return exchange
+
+
+def recall_exchange(history, question, *, key='', visible=RECENT_MESSAGES, plan='', gaps=(), selected=None):
     """Find evidence in the user's words, never a model's guesses about the user."""
     visible = min(visible, RECENT_MESSAGES)
     if len(history) <= visible or visible < 3 or not question or len(question) > 240:
@@ -151,6 +180,11 @@ def recall_exchange(history, question, *, key='', visible=RECENT_MESSAGES):
             or wants_sources(question) or search_query(question) is not None
             or any(w in q for w in _STOP) or sensitive_text(question, key)):
         return None
+    if unrelated_plan(question):
+        return None
+    invitation = plan or plan_question(question)
+    if invitation:
+        return _invitation(history, invitation, key, visible, gaps, selected)
     # A short follow-up can refer to the other speaker in the very same
     # decision. Re-find the original evidence, not the model's recap of it.
     start = len(history) - 3
@@ -202,5 +236,9 @@ def recall_exchange(history, question, *, key='', visible=RECENT_MESSAGES):
             other = _following_pick(history, i + 2, titles(earlier), key, len(history) - visible)
             if other:
                 exchange.update(other)
+        if selected is not None:
+            selected.append((i // 2 + 1, True))
+            if '对方随后说' in exchange:
+                selected.append((i // 2 + 2, True))
         return exchange
     return None

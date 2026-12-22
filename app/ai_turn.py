@@ -261,6 +261,17 @@ def without_titles(text):
     return _TITLE.sub('…', text)
 
 
+_CLIP = re.compile(r'预告片?|片花|先导片|花絮|影评|剪辑|解说|片段|主题曲|片尾曲|片头曲|插曲|原声带?|配乐')
+
+
+def clip_kind(text):
+    """Watching a trailer, or listening to a theme song, is about a separate work."""
+    match = _CLIP.search(without_titles(text))
+    if not match:
+        return ''
+    return {'预告片': '预告', '原声': '原声带'}.get(match[0], match[0])
+
+
 def opening_key(answer):
     """A short comparison key only. Do not quote it back to the model or save it as feedback."""
     text = re.sub(r'^[啊唔嗯欸哎呀诶]+[，,。…~～！! ]+', '', answer.lstrip()[:96])

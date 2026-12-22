@@ -69,12 +69,16 @@ def _recall(row):
 
 def _run_case(row, prefs, scenes):
     check = row['check']
-    history = _history(row.get('prior', ()))
     turns = row.get('rounds', 1)
+    # A long explicit conversation has an outcome to check at the final turn.
+    # The original identity probe still applies its invariant to every turn.
+    explicit = turns > 1 and 'prior' in row
+    script = row['prior'] if explicit else SCRIPT
+    history = [] if explicit else _history(row.get('prior', ()))
     errors, packets, materials = [], [], set()
     recall = None
     for i in range(turns):
-        q, answer = SCRIPT[i % len(SCRIPT)] if i + 1 < turns else (row['ask'], '')
+        q, answer = script[i % len(script)] if i + 1 < turns else (row['ask'], '')
         route = trial_route(q, history, False, '').kind
         if route != check.get('route', 'chat'):
             errors.append(f'第 {i + 1} 轮分流为 {route}')
@@ -87,6 +91,9 @@ def _run_case(row, prefs, scenes):
         packets.append(digest(packet))
         refs = growth.references
         materials.update(refs.knowledge)
+        if explicit and i + 1 < turns:
+            history.append({'role': 'assistant', 'content': answer})
+            continue
         text = '\n'.join(m['content'] for m in packet)
         cue = packet[-1]['content'].partition('\n')[2]
         prefix = f'第 {i + 1} 轮' if turns > 1 else ''

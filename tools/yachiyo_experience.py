@@ -17,12 +17,14 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QComboBox, QDialog, Q
 
 from app.ai_author import SAMPLE_FOCUS, SAMPLE_KINDS, ConversationSample
 from app.ai_edition import Preview
+from app.ai_memory_store import StoreError
 from app.ai_providers import PROVIDERS, profile
 from app.ai_search import sensitive_text, validate_query
-from app.ai_trial import trial_route
+from app.ai_trial import inspect_trial, trial_route
+from app.ai_turn import RECENT_MESSAGES
 from app.ui.ai_assistant import ChatWorker
 from app.ui.ai_pet import AIPetWidget
-from app.ui.ai_trial import TrialPane, label
+from app.ui.ai_trial import TrialInspectionDialog, TrialPane, label
 from app.ui.shell import WARM_STYLE
 from tools.yachiyo_feedback import Feedback, Review, read_study, verify
 from tools.yachiyo_comparisons import CHOICES, RESULTS, Comparisons
@@ -561,11 +563,19 @@ class Window(QDialog):
         self.compare.setToolTip('只读本机保存的历史实验，无需接口。')
         self.compare.setVisible(Comparisons.path().is_file())
         top.addWidget(self.compare)
+        self.beginning = action('看开头', self.jump_history)
+        self.beginning.hide()
+        self.beginning.setToolTip('在这段试聊的第一轮和最后一轮之间切换，不发送消息。')
+        top.addWidget(self.beginning)
         self.menu.currentIndexChanged.connect(self.selected)
         self.selected()
         grid = QGridLayout()
         main.addLayout(grid, 1)
         self.pane = p = TrialPane('八千代', Preview.current(), grid, 0)
+        self.panes = (p,)
+        bar = p.transcript.verticalScrollBar()
+        bar.valueChanged.connect(self.history_position)
+        bar.rangeChanged.connect(self.history_position)
         grid.setRowStretch(2, 1)
         grid.itemAtPosition(4, 0).layout().removeWidget(p.send_button)
         p.heading.hide()
@@ -584,12 +594,17 @@ class Window(QDialog):
         buttons = row(main)
         self.rate = action('评价这句', self.review)
         self.rate.setEnabled(False)
+        self.inspect = action('看参考', self.inspect_message)
+        self.inspect.setToolTip('在本机预览这句话会参考哪些资料和早先对话，无需配置接口。')
+        self.inspect.setEnabled(False)
+        self.input.textChanged.connect(self.inspection_available)
         self.reset = action('新对话', self.clear)
         self.stop = action('停止', self.cancel)
         self.stop.hide()
         for widget in (self.rate, action('我的评价', lambda: ReviewList(self).exec()), self.reset):
             buttons.addWidget(widget)
         buttons.addStretch()
+        buttons.addWidget(self.inspect)
         buttons.addWidget(self.stop)
         buttons.addWidget(p.send_button)
         self.status = section(main, '')
@@ -627,6 +642,7 @@ class Window(QDialog):
         if self.waiting or not self.may_clear():
             return False
         self.pane.clear()
+        self.beginning.hide()
         self.input.clear()
         self.active = ''
         self.last = None
@@ -634,6 +650,16 @@ class Window(QDialog):
         self.pet.set_state('idle')
         self.update_service()
         return True
+
+    def history_position(self):
+        bar = self.pane.transcript.verticalScrollBar()
+        show_navigation = len(self.pane.history) >= RECENT_MESSAGES and bar.maximum() > 0
+        self.beginning.setVisible(show_navigation)
+        self.beginning.setText('看开头' if bar.value() > bar.maximum() // 2 else '回到末尾')
+
+    def jump_history(self):
+        bar = self.pane.transcript.verticalScrollBar()
+        bar.setValue(0 if bar.value() > bar.maximum() // 2 else bar.maximum())
 
     def setup(self):
         if not self.clear():
@@ -644,12 +670,17 @@ class Window(QDialog):
             from app.ai_trial import shared_history
             self.pane.history.extend(shared_history(case['prior']))
             self.pane.transcript.appendPlainText('示例前文')
-            for question, answer in case['prior']:
-                self.pane.transcript.user(question)
+            numbered = len(self.pane.history) >= RECENT_MESSAGES
+            for i, (question, answer) in enumerate(case['prior'], 1):
+                self.pane.transcript.user(question, sample_turn=i if numbered else None)
                 self.pane.transcript.assistant(answer)
         self.input.setPlainText(case['ask'])
         self.input.setFocus()
-        self.status.setText('已填入示例。你可以改写，点击发送才会把问题和可见前文交给所选模型。')
+        if len(self.pane.history) >= RECENT_MESSAGES:
+            self.history_position()
+            self.status.setText(f"已填入 {len(case['prior'])} 轮虚构前文。点「看参考」离线核对会回看哪几轮。")
+        else:
+            self.status.setText('已填入示例。你可以改写，点击发送才会把问题和可见前文交给所选模型。')
 
     def compare_experiment(self):
         if self.waiting:
@@ -738,6 +769,25 @@ class Window(QDialog):
             self.status.setText('八千代正在回复…')
             self.pane.advance(all_parts=all_parts, on_done=self.delivered, on_speech=self.say)
 
+    def inspection_available(self):
+        self.inspect.setEnabled(not self.waiting and bool(self.input.toPlainText().strip()))
+
+    def inspect_message(self):
+        question = self.input.toPlainText().strip()
+        if self.waiting or not question:
+            return
+        p = self.pane
+        try:
+            _, reports = inspect_trial([(p.preview, p.history, bool(p.pending))], question, self.transport)
+        except (StoreError, ValueError, OSError):
+            self.status.setText('未能预览本轮参考。请检查本机文件。')
+            return
+        dialog = TrialInspectionDialog(self, '发出这句话时会参考什么？', reports)
+        try:
+            dialog.exec()
+        finally:
+            dialog.deleteLater()
+
     def send(self):
         p = self.pane
         question = self.input.toPlainText().strip()
@@ -792,6 +842,7 @@ class Window(QDialog):
 
     def busy(self, value):
         self.waiting = value
+        self.inspection_available()
         self.pane.transcript.set_waiting(value)
         for button in (self.demo, self.drafts, self.reset, self.pane.more, self.pane.reveal, self.pane.send_button,
                        self.load_case, self.menu, self.service, self.compare):

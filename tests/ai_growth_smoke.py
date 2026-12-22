@@ -21,6 +21,7 @@ from app.ai_author import AuthorLibrary
 from app.ai_learning import habit_record
 from app.ai_memory_store import MemoryStore, StoreError
 from app.ai_providers import _dpapi
+from app.ai_prompt_suite import read_suite
 from app.ai_search import SearchReply
 from app.ai_voice import voice_hint
 from app.ui.ai_assistant import AIAssistantDialog, MemoryDialog, MixedNoteDialog
@@ -806,6 +807,54 @@ def main():
             w.clear_button.click()
             content = send(ask_viewing)[1]['content']
             assert (viewing in content) == keep and other_viewing in content
+
+        # A pact may share its title with an actual viewing and another day.
+        # Neither becomes the target just because a proposal was cancelled.
+        saturday = '我们约好周六一起看《钟表店》'
+        sunday = '我们约好周日一起看《钟表店》'
+        finished = '昨晚我们一起看完了《钟表店》'
+        ask_plan = '我们约好看《钟表店》是星期几？'
+        ask_finished = '昨晚我们一起看完了《钟表店》吗？'
+        for event in (saturday, sunday, finished):
+            send(event)
+        w.clear_button.click()
+        assert saturday in send(ask_plan)[1]['content']
+        send('我们约好周六一起看《钟表店》的事取消了。')
+        assert '暂停引用 1 条约定' in w.growth_notice
+        w.clear_button.click()
+        content = send(ask_plan)[1]['content']
+        assert saturday not in content and sunday in content and finished not in content
+        assert finished in send(ask_finished)[1]['content']
+
+        def keep_plan(panel):
+            panel.tabs.setCurrentIndex(2)
+            panel.query.setText('核对约定')
+            assert len(panel.rows) == 1 and panel.editor.toPlainText() == saturday
+            assert panel.remove.text() == '保留原约定' and panel.apply_button.text() == '撤下原约定'
+            panel.remove.click()
+            assert not panel.rows
+
+        modal(w.growth_button.click, GrowthDialog, keep_plan)
+        w.clear_button.click()
+        assert saturday in send(ask_plan)[1]['content']
+        send('我们约好一起看《钟表店》的事取消了。')
+        assert '待确认' in w.growth_button.text() and '暂停引用' not in w.growth_notice
+
+        def choose_plan(panel):
+            panel.tabs.setCurrentIndex(2)
+            panel.query.setText('选择约定')
+            assert len(panel.rows) == 1 and panel.original.count() == 2
+            assert panel.original.currentIndex() == -1 and not panel.apply_button.isEnabled()
+            panel.original.setCurrentIndex(next(i for i in range(2) if sunday in panel.original.itemText(i)))
+            assert panel.editor.toPlainText() == sunday and panel.apply_button.text() == '撤下这次约定'
+            panel.apply_button.click()
+            assert not panel.rows
+
+        modal(w.growth_button.click, GrowthDialog, choose_plan)
+        w.clear_button.click()
+        content = send(ask_plan)[1]['content']
+        assert saturday in content and sunday not in content
+        assert finished in send(ask_finished)[1]['content']
         w.close()
         assert not failures, failures
 
@@ -950,6 +999,36 @@ def main():
         assert db.records() == [r for r in original if r.key != 'taste/科幻片']
         request.assert_not_called()
         web.assert_not_called()
+        w.close()
+        assert not failures, failures
+    # Enter every ordinary turn through the main dialogue too. This catches
+    # gaps, altered speech or side effects that simply loading a fixture misses.
+    with tempfile.TemporaryDirectory() as folder, patch.dict(os.environ, LOCALAPPDATA=folder, APPDATA=folder), \
+            patch.object(config, 'CONFIG_PATH', str(Path(folder) / 'config.json')), \
+            patch('socket.socket.connect', side_effect=AssertionError('Unexpected network')), \
+            patch('app.ai_author.AuthorLibrary.connect', side_effect=AssertionError('Unexpected author access')), \
+            patch('app.ui.ai_assistant.search', side_effect=AssertionError('Unexpected search')):
+        deck = read_suite()[0]
+        w = AIAssistantDialog()
+        w.show()
+        db = MemoryStore()
+        for code, provider, earlier in (('X130', 'deepseek', [(1, True), (2, False), (3, True)]),
+                                        ('X144', 'qwen', [(1, True), (2, True)]), ('X151', 'qwen', [])):
+            case = deck[code]
+            w.provider.setCurrentIndex(w.provider.findData(provider))
+            w.key.setText('test-transport')
+            for i, (question, answer) in enumerate(case['prior'], 1):
+                send(question, answer)
+                assert len(w.history) == i * 2 and w.history[-1]['content'].strip() == answer
+                assert not db.records() and w.send_button.isEnabled()
+            messages = send(case['ask'])
+            assert w.last_references.earlier_turns == earlier
+            assert case['check']['cue'] in messages[-1]['content']
+            assert all(s in str(messages) for s in case['check'].get('contains', ()))
+            assert not any(s in str(messages) for s in case['check'].get('avoid', ()))
+            assert not db.records()
+            w.clear_button.click()
+            assert not w.history
         w.close()
         assert not failures, failures
     print('Growth Qt smoke passed: review, correction, rejection, draft, cross-service recall, '

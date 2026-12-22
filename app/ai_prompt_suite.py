@@ -5,6 +5,7 @@ import re
 
 from app.ai_baseline import ROOT
 from app.ai_review_patterns import FEATURES
+from app.ai_turn import RECENT_MESSAGES
 
 DATA = ROOT / 'evaluations' / 'yachiyo'
 AREAS = frozenset(('persona', 'voice', 'knowledge', 'interaction', 'state', 'context', 'memory', 'tools'))
@@ -54,7 +55,9 @@ def read_suite(folder=DATA):
         for turn in row.get('prior', ()):
             _require(isinstance(turn, list) and len(turn) >= 2 and all(map(_text, turn[:2]))
                      and turn[2:] in ([], ['web']), key + '.prior')
-        _require('rounds' not in row or (type(row['rounds']) is int and row['rounds'] == 50 and 'prior' not in row
+        _require('rounds' not in row or (type(row['rounds']) is int and row['rounds'] == 50
+                                        and ('prior' not in row or (len(row['prior']) == row['rounds'] - 1
+                                             and all(len(pair) == 2 for pair in row['prior'])))
                                         and 'records' not in row and not {'route', 'memory'}.intersection(check)),
                  key + '.rounds')
         records = row.get('records', [])
@@ -107,6 +110,8 @@ def lesson_cases(key, folder=DATA):
             reason = ''
             if row.get('rounds'):
                 reason = '需要逐轮重放完整脚本。'
+            elif 2 * len(prior) >= RECENT_MESSAGES:
+                reason = '这段前文超过短试聊的长度，可在固定体验版填入完整话题。'
             elif row.get('records'):
                 reason = '需要隔离的测试记忆。'
             elif 'route' in row['check'] or any(len(pair) != 2 for pair in prior):

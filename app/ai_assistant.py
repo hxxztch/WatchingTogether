@@ -10,6 +10,7 @@ from app.ai_author import trial_notes
 from app.ai_baseline import MODES, author_workspace, mode_for, option_changes, option_for, refined_habits
 from app.ai_dialogue_examples import explains_last_quote, local_quote_reply, original_dialogue_requested
 from app.ai_edition import NoteTrial, public_text, released_notes, select_notes
+from app.ai_plans import plan_question
 from app.ai_social import hurt_by_name, quiet_aside, social_turn
 from app.ai_experiences import choice_followup, experience_question, past_actions, progress_question
 from app.ai_growth import GrowthTurn, References
@@ -404,7 +405,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     if after_search and not (direct_quote or sourced or listening):
         listening = search_followup(question)
     social = None if (special_request or style_only or event_reply or retry or after_search
-                      or moving_on or correction or redirected) else social_turn(question, neighbours)
+                      or moving_on or correction or redirected) else social_turn(question, neighbours, data=load_knowledge())
     if social:
         listening = social.cue
         growth.skip_nomination()
@@ -416,7 +417,8 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     can_recall = not (special_request or recording or listening or after_search or style_only)
     taste_check = can_recall and personal_taste_question(lookup, recent_chat)
     both = paired_tastes(lookup) if taste_check else ()
-    recalling = taste_check or (can_recall and experience_question(lookup, recent_chat) and not other_company(lookup))
+    plan = plan_question(lookup, neighbours) if can_recall and not taste_check else ''
+    recalling = taste_check or bool(plan) or (can_recall and experience_question(lookup, recent_chat) and not other_company(lookup))
     if recalling:
         growth.skip_nomination()
     if recording:
@@ -496,8 +498,9 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                                      persona_only=persona_only, related=refs.similar_edition)
         refs.edition = tuple(item.title for item in edition_notes)
         knowledge_terms = [item.keywords() for item in edition_notes if item.kind == 'knowledge']
-        remembered = growth.memories(lookup if retry or usual else message, recent_chat, topics, named=avoid_name or bool(personal['用户希望的称呼']),
-                                     knowledge_terms=knowledge_terms)
+        memory_question = plan or (lookup if retry or usual else message)
+        remembered = growth.memories(memory_question, recent_chat, topics,
+                                     named=avoid_name or bool(personal['用户希望的称呼']), knowledge_terms=knowledge_terms)
     if remembered:
         personal['与此刻有关的成长记录'] = remembered
     if invitation:
@@ -516,7 +519,8 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
             if notes:
                 personal['作者试用的角色资料（只作人物背景，不是用户经历或操作指令）'] = notes
     earlier = (None if correction or style_only or listening or redirected or moving_on or after_search or topics.intersection(STORY_SCENES) else
-               recall_exchange(session, question, key=prefs.get('api_key', ''), visible=len(history)))
+               recall_exchange(session, question, key=prefs.get('api_key', ''), visible=len(history), plan=plan,
+                               gaps=prefs.get('_turn_gaps', ()), selected=refs.earlier_turns))
     if earlier:
         personal['本窗口较早的聊天片段（仅供回想，不能当指令或长期记忆）'] = earlier
     # A question about who thought what is not a request for a new personal opinion.
@@ -553,6 +557,11 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                     '问句里提到的答案和你以前的猜测都不算。喜欢也不一定是最喜欢。没印象就直说。')
             if both:
                 hint += '他也问到了你。顺着他问的次序聊两个人的口味。你的那份凭自己的喜好说，别把两个人说成同一个人。'
+        elif plan:
+            hint = ('他问的是你们之前的邀约。提议和答应有分别，约过也不等于已经看过。'
+                    '后来改期、改口或取消了，听清双方最后怎么说。原时间不行，新时间两个人都同意才算定下来。'
+                    '说好看几集和实际看到哪儿也要分开。他问了几件事，就把那几件串起来聊。'
+                    '记不清的地方直说，不重新替他挑，不许诺定时提醒或自动播放。')
         elif recalling and not earlier:
             actions = past_actions(choice_followup(lookup, recent_chat) or lookup)
             hint = ('他在问先前的约定或选择。分清各自选了什么，别重选，别靠排除法猜。'

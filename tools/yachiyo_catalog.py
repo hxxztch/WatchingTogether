@@ -46,7 +46,7 @@ def project_paths(root):
         'YACHIYO_MEMORY.md', 'AI_YACHIYO_INTEGRATION.md', 'YACHIYO_NOVEL_EXAMPLES_INTEGRATION.md',
         'YACHIYO_PROMPT_WORKFLOW.md', 'YACHIYO_PROMPT_TRIAL_001.md', 'YACHIYO_PROMPT_TRIAL_002.md',
         'YACHIYO_PROMPT_TRIAL_003.md', 'YACHIYO_PROMPT_TRIAL_004.md', 'YACHIYO_PROMPT_TRIAL_005.md',
-        'YACHIYO_PROMPT_TRIAL_006.md', 'YACHIYO_PROMPT_TRIAL_007.md')]
+        'YACHIYO_PROMPT_TRIAL_006.md', 'YACHIYO_PROMPT_TRIAL_007.md', 'YACHIYO_PROMPT_TRIAL_008.md')]
     # No author ratings, trial output or local score sheets.
     sources += [(root / 'evaluations' / 'yachiyo' / name, '回归题组') for name in ('cases.json', 'lessons.json')]
     sources += [(root / 'evaluations' / 'yachiyo' / name, '对白试写')

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QHBoxLayout, QLabe
 from app.ai_assistant import save_preferences
 from app.ai_baseline import MODES, author_workspace, baseline, customizations, draft_baseline, refined_habits
 from app.ai_experiences import corrected_text, event_correction
-from app.ai_learning import personal_record, habit_record
+from app.ai_learning import personal_record, habit_record, record_label
 from app.ai_memory_requests import MemoryRequest
 from app.ai_personal_context import omission_summary, personal_issue
 from app.ai_memory_store import (MemoryStore, StoreConflict, StoreError, disputed_versions, replacement_for,
@@ -18,7 +18,6 @@ from app.ui.ai_forget import MemoryRemovalDialog
 
 
 _KINDS = {'preference': '偏好', 'event': '共同经历', 'habit': '交流习惯'}
-_CHECKS = {'preference': '偏好', 'event': '经历'}
 _ORIGINS = {'chat': '对话中明确提到', 'feedback': '对话中的直接反馈', 'model': '模型建议', 'approval': '你喜欢的说法',
             'reference': '作品名待核对', 'answer': '根据上一问补全的偏好',
             'confirmed': '手动确认', 'manual': '手动调整', 'reset': '恢复默认', 'correction': '对话中更正'}
@@ -37,9 +36,9 @@ def _title(r):
     if r.origin == 'rescope':
         return '更改场合 · ' + habit_label(r.key, r.enabled)
     if r.origin == 'choose_event':
-        return '选择经历 · ' + r.text.replace('\n', ' ')
+        return '选择' + record_label(r, short=True) + ' · ' + r.text.replace('\n', ' ')
     if r.origin == 'dispute':
-        return '核对' + _CHECKS[r.kind] + ' · ' + r.text.replace('\n', ' ')
+        return '核对' + record_label(r, short=True) + ' · ' + r.text.replace('\n', ' ')
     if r.kind == 'habit':
         if r.origin == 'reset':
             return '跟随默认 · ' + habit_label(r.key)
@@ -48,7 +47,7 @@ def _title(r):
         return ('采用 · ' if r.enabled else '') + habit_label(r.key, r.enabled)
     if r.targets:
         return ('更正偏好' if r.kind == 'preference' else '更正经历') + ' · ' + r.evidence.replace('\n', ' ')
-    return _KINDS[r.kind] + ' · ' + r.text.replace('\n', ' ')
+    return (record_label(r) if r.kind == 'event' else _KINDS[r.kind]) + ' · ' + r.text.replace('\n', ' ')
 
 
 def _tab(row):
@@ -348,7 +347,7 @@ class GrowthDialog(QDialog):
             return
         if dispute:
             source = next((row for row in self.records if row.version == r.targets and row.state == 'active'), None)
-            original = '原' + _CHECKS[r.kind]
+            original = '原' + record_label(r, short=True)
             when = '（记录于 ' + source.first_recorded[:10] + '）' if source and r.kind == 'event' else ''
             self.habit_row.hide()
             self.detail.setToolTip('')
@@ -395,7 +394,7 @@ class GrowthDialog(QDialog):
             if reason:
                 evidence = f'\n这条内容可能{reason}，聊天时会跳过。'
         if r.version in self.paused_records:
-            evidence = '\n这条' + _CHECKS[r.kind] + '已暂停引用。到“待确认”选择保留或撤下，也可以在这里修改。'
+            evidence = '\n这条' + record_label(r, short=True) + '已暂停引用。到“待确认”选择保留或撤下，也可以在这里修改。'
         if r.origin == 'approval' and r.state == 'pending' and keep_style(r.evidence):
             evidence += '\n根据上一轮的临时要求提出，确认后才会长期使用。'
         if r.origin == 'answer' and r.state == 'pending':
@@ -422,10 +421,11 @@ class GrowthDialog(QDialog):
         if r.targets:
             choose = r.origin == 'choose_event'
             if choose:
-                self.detail.setText('你说过　' + r.text + '\n有几次经历很相似，尚未撤下任何一条。请选中要撤下的那次，或全部保留。')
-                self.original.setAccessibleName('选择要撤下的经历')
-                self.original.setPlaceholderText('选择要撤下的那次经历')
-                self.editor.setAccessibleName('选中的原经历')
+                label = record_label(r, short=True)
+                self.detail.setText(f'你说过　{r.text}\n有几次{label}很相似，尚未撤下任何一条。请选中要撤下的那次，或全部保留。')
+                self.original.setAccessibleName('选择要撤下的' + label)
+                self.original.setPlaceholderText('选择要撤下的那次' + label)
+                self.editor.setAccessibleName('选中的原' + label)
                 self.editor.setPlaceholderText('选择后可在这里查看原话。')
                 self.remove.setText('全部保留')
             else:
@@ -489,7 +489,7 @@ class GrowthDialog(QDialog):
             self.editor.setReadOnly(True)
             self.original.setToolTip(source.text if source else '')
             self.apply_button.setEnabled(bool(source))
-            self.apply_button.setText('撤下这次经历' if source else '先选原记录')
+            self.apply_button.setText('撤下这次' + record_label(r, short=True) if source else '先选原记录')
             return
         if r.kind == 'preference':
             value = r.text if source else ''
@@ -563,11 +563,11 @@ class GrowthDialog(QDialog):
                 return
             if r.origin == 'choose_event':
                 self.store.change(r, 'retire', target=self.original.currentData())
-                self.removed('已撤下选中的经历，其他记录不变。可在“已替换”中恢复。')
+                self.removed('已撤下选中的' + record_label(r, short=True) + '，其他记录不变。可在“已替换”中恢复。')
                 return
             if r.origin == 'dispute':
                 self.store.change(r, 'retire')
-                self.removed('已撤下原' + _CHECKS[r.kind] + '，可在“已替换”中恢复。')
+                self.removed('已撤下原' + record_label(r, short=True) + '，可在“已替换”中恢复。')
                 return
             edited = self.edited_record(r)
             action = {'pending': 'accept', 'active': 'edit', 'replaced': 'restore'}[r.state]
@@ -616,9 +616,9 @@ class GrowthDialog(QDialog):
             if r.origin == 'rescope':
                 self.refresh('已保留原记录，适用场合没有改变。')
             elif r.origin == 'choose_event':
-                self.refresh('已保留全部原经历。')
+                self.refresh('已保留全部原' + record_label(r, short=True) + '。')
             elif r.origin == 'dispute':
-                self.refresh('已保留原' + _CHECKS[r.kind] + '。')
+                self.refresh('已保留原' + record_label(r, short=True) + '。')
             elif r.state == 'pending':
                 self.refresh('已忽略。')
             else:

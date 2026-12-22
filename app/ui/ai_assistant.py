@@ -18,7 +18,7 @@ from app.ai_baseline import MODES, author_workspace, combined_habits, personal_s
 from app.ai_habit_context import SCOPES
 from app.ai_edition import PUBLIC_HEADING, Preview, base_signature
 from app.ai_growth import GrowthTurn
-from app.ai_learning import current_nickname, habit_note, habit_record, mixed_note
+from app.ai_learning import current_nickname, habit_note, habit_record, mixed_note, record_label
 from app.ai_memory_requests import memory_request, temporary_scope
 from app.ai_memory_store import MemoryStore, NotebookSnapshot, StoreError, review_rows
 from app.ai_voice import HABIT_NAMES, habit_label, scoped_key
@@ -176,7 +176,7 @@ class MixedNoteDialog(QDialog):
                 if book == 'habits':
                     text = habit_label(r.key, r.enabled) + '\n原话　' + r.evidence
                 else:
-                    kind = '共同经历' if r.kind == 'event' else '称呼' if r.key == 'name' else '偏好'
+                    kind = record_label(r) if r.kind == 'event' else '称呼' if r.key == 'name' else '偏好'
                     text = kind + '　' + r.text
                 lines.append(state + text)
             label = QLabel(title + '   ·   ' + str(len(lines)) + ' 条')
@@ -1442,8 +1442,8 @@ class AIAssistantDialog(QDialog):
                     self.growth_notice += (f'已更新 {active} 条成长记录。' if active else '') + (
                         f'有 {pending} 条新建议待确认。' if pending else '')
                     if checks:
-                        kinds = {r.kind for r in checks}
-                        label = '记录' if len(kinds) > 1 else '经历' if 'event' in kinds else '偏好'
+                        labels = {record_label(r, short=True) for r in checks}
+                        label = '记录' if len(labels) > 1 else next(iter(labels))
                         self.growth_notice += f'已暂停引用 {len(checks)} 条{label}，请到成长记录核对。'
                 self._answer(worker.result, one_sentence=worker.growth.one_sentence,
                              more_room=worker.growth.more_room, standalone=standalone)

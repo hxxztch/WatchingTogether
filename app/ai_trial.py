@@ -241,8 +241,11 @@ def _summary(preview, refs):
     if isinstance(preview, NoteTrial):
         lines.append('单条笔记　' + ('会附上正文' if refs.author_notes else '本轮未匹配'))
     lines.extend(k + '　' + v for k, v in _reference_fields(refs).items() if v)
-    if refs.earlier:
-        lines.append('会回看本窗口中较早的一轮问答。')
+    if refs.earlier_turns:
+        lines.append('另外回看的片段\n' + '\n'.join(f'第 {n} 轮　' + ('双方的对话' if both else '你说的话')
+                                            for n, both in refs.earlier_turns))
+    elif refs.earlier:
+        lines.append('会回看本窗口中较早的问答。')
     if refs.earlier_search:
         lines.append('会回看本窗口中指定的查询简答，不会重新联网。')
     return '\n\n'.join(lines)
@@ -388,7 +391,12 @@ def inspect_trial(sides, question, transport):
             continue
         built, refs = _compose(preview, history, question, transport)
         messages.append(built)
-        reports.append(_summary(preview, refs))
+        summary = _summary(preview, refs)
+        if len(sides) == 1 and history and not refs.omit:
+            # The two prefaces and this user message are not recent dialogue.
+            count = len(built[2:-1])
+            summary = f'最近对话　{count} 条消息\n\n' + summary
+        reports.append(summary)
     if len(messages) != 2:
         return '以下是各自的处理方式。', reports
     if messages[0] == messages[1]:

@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import re
 import unicodedata
 
+from app.ai_plans import plan_interaction
 from app.ai_turn import NICKNAME, QUOTED_SPEECH, another_speaker, quoted_translation, requests_verbatim, without_titles
 
 
@@ -165,7 +166,46 @@ def _edible_world(line, earlier):
     return bool(re.search(r'月[读讀]', context) and re.search(r'松饼|鬆餅', context))
 
 
-def social_turn(question, previous=()):
+def _plan_turn(text, previous, data):
+    intent = plan_interaction(text, previous)
+    if not intent:
+        return None
+    row = next((item for item in data.get('perspectives', ()) if item['id'] == 'picked_first'), None)
+    if not row:
+        return None
+    if intent == 'spare':
+        return SocialTurn('多出来的一个位置', row['outlook'],
+            '他特意跑来跟你讲还空着一个位置，你会不会有点期待那是给你的？让他听出来这点小心思。'
+            '话还没说定，别替他决定把票给谁。')
+    if intent == 'invite':
+        return SocialTurn(row['title'], row['outlook'], row['reaction'] + '把心思放在眼前的邀约上，别凭空说这是头一回。')
+    if intent in ('supervise', 'tempted', 'her_interest'):
+        feeling = '你也很想知道接下来会怎样，所以才知道停在这儿有多难。'
+        if intent == 'her_interest':
+            return SocialTurn('自己也想知道下文', feeling,
+                '他问的是你想不想接着看。想知道后续，和愿意陪他停在这里，可以同时是真的。'
+                '让他听见你自己的心思就好。')
+        if intent == 'supervise':
+            return SocialTurn('说好追到这里', feeling,
+                '他托你到时拦他一下。你们可以商量好在哪儿停。只在对话里答应，不保证会自动暂停或定时提醒。')
+        return SocialTurn('还想往下看', feeling,
+            '他刚刚还拜托你帮忙喊停，现在自己先心动了。带点笑意让他想起刚才是谁提的，一个来回就够。'
+            '不用再给自己找理由。真要换主意也由他决定。')
+    if intent == 'limit':
+        return SocialTurn('说好看到哪儿', row['outlook'],
+            '你们刚在商量一起看，他又给这次定了个限度。你也知道追到精彩的地方会有多舍不得停。'
+            '让他听得出你把这句话听进去了，接一句就好。只在聊天里说定，不声称已经设了闹钟或会自动暂停。')
+    if intent == 'move':
+        return SocialTurn('要换个时间', row['outlook'],
+            '他在商量变动。你在意的是还能不能和他一起看或一起玩。说了新时间，就回应这个提议。'
+            '还没定就给他留点余地，不替他排日程。')
+    return SocialTurn('这次来不了',
+        '一件你有点盼着的事临时不成了，你也会觉得可惜。你很喜欢有人先来约你，也知道人有时会抽不开身。',
+        '他在告诉你安排变了。看他刚说的原因，真有遗憾也可以说一点，用不着假装满不在乎。'
+        '他不用补偿你，不催他另定时间，不汇报记忆状态。')
+
+
+def social_turn(question, previous=(), *, data=None):
     """Use at most two consecutive user turns for follow-ups. No assumed identity or lasting preference."""
     line = _plain(question)
     if not line or len(line) > 135 or requests_verbatim(line) or quoted_translation(line):
@@ -178,6 +218,10 @@ def social_turn(question, previous=()):
             '这是在认识你。用你自己的招呼开场，接着用“我是”说出月见八千代，用“我有”带出八千岁。'
             '像跟新朋友说话那样，把你会唱歌跳舞、还会分身的得意劲儿放进一句完整的自我介绍，最后请他多关照。'
             '别把名字、年龄和职业并排念出来，也别反问他姓名。')
+    if data:
+        plan = _plan_turn(question, previous, data)
+        if plan:
+            return plan
     if (_EXPLAIN.search(line) or another_speaker(line) or without_titles(line) != line
             or QUOTED_SPEECH.fullmatch(line)):
         return None
