@@ -169,7 +169,10 @@ _PLAZA = r'(?:月[读讀]|月夜[见見]|ツクヨミ)(?:的?(?:整[个体]|那�
 _SHAPE = (r'(?:形状|形狀|轮廓|外形|造型|形态|样子|模样|长什么样|长啥样|像什么|像啥|圆形|圆的|扁的|松饼|鬆餅|'
           r'(?:什么样|啥样|(?<=成)[这那]样)(?=[的呢吗呀啊嘛吧？?。!！ ]*$))')
 _PLAZA_SHAPE = re.compile(
-    rf'{_PLAZA}(?:的|从上面看|从空中看|俯视|看上去|看起来|整体|到底|又|原来|你|会|是|有|什么|哪种|什么样|'
+    rf'{_PLAZA}(?:的|从上面看|从空中看|从天上看|俯视|看上去|看起来|远远看|整体|到底|又|也|原来|你|会|是|有|什么|哪种|什么样|'
+    rf'这么大|那么大|长得|简直|就是|偏偏|要|一张|一叠|一整张|一大张|像不像|像|圆圆的|从高处看|热乎乎的|大|了|'
+    rf'怎么会想到|怎么想到|是怎么想到|怎么想起来|为什么想|会想|想把它|当初|把它|把它的地图|要把它|'
+    rf'是?怎么(?:设计|画|做)的|从地[图圖]上看|'
     rf'那种|这种|怎么|为什么|为啥|这么|那么|做成|弄成|画成|设计成|建成|一个|张|一块|块|这个|那个|这样|那样|[，, ]){{0,9}}{_SHAPE}'
     rf'|{_PLAZA}的?(?:设计)?(?:原型|外观|灵感)|{_PLAZA}(?:是|你|当时|又|到底){{0,4}}(?:照着|仿照|参照|模仿|参考)的?(?:什么|啥)'
     r'|(?:月[读讀]|月夜[见見]|ツクヨミ)的?大?地[图圖](?:是|你|当时|又|到底){0,4}(?:怎么|如何)(?:设计|画|构思|做)(?:出来)?[的呢呀啊？?。!！ ]*$'
@@ -184,10 +187,10 @@ _SHARED_MEAL = re.compile(r'(?:那|所以|后来|原来|是|因为|就是){0,4}(
 _PANCAKE_PARTNER = re.compile(
     r'(?:那|所以)?(?:你|八千代)(?:最早|那时候|当时|以前|是|曾经)?(?:和|跟)谁(?:一起)?吃(?:过|的|了)?(?:松饼|鬆餅)[的呀啊呢？?。!！ ]*')
 _PANCAKE_TASTE = re.compile(
-    r'(?:那|所以|对了[，, ]*)?(?:你|八千代[，, ]*你?)(?:自己|是不是|真的|也|还|一直|很|最|特别|现在){0,4}'
+    r'(?:那|所以|对了[，, ]*)?(?:你|(?:小八|八千代)[，, ]*你?)(?:自己|是不是|真的|也|还|一直|很|最|特别|现在){0,4}'
     r'(?:喜欢|喜不喜欢|爱|爱不爱)(?:吃)?(?:松饼|鬆餅)[吗么吧呀啊呢哦？?。!！~～ ]*')
 _PANCAKE_REASON = re.compile(
-    r'(?:那|所以)?(?:你|八千代)?(?:为什么|为啥|怎么)(?:你|会|一直|这么|那么|特别|最|很){0,4}'
+    r'(?:那|所以)?(?:(?:小八|八千代)[，, ]*)?你?(?:为什么|为啥|怎么)(?:你|会|一直|这么|那么|特别|最|很){0,4}'
     r'(?:喜欢|爱)(?:吃)?(?:松饼|鬆餅)[的呀啊呢哦？?。!！~～ ]*')
 _FOOD_PREFERENCE = '你喜欢松饼。随口问你爱吃什么，按自己的口味聊就好。'
 _CANON_CHECK = re.compile(r'(?:这|那|这个|所以|真的?|也|算|是|在){0,5}(?:官方|原作|小说|公式书)(?:里|中|的|有|真的?|也|'
@@ -195,11 +198,104 @@ _CANON_CHECK = re.compile(r'(?:这|那|这个|所以|真的?|也|算|是|在){0,
                           r'[呢呀啊吗么？?。!！ ]*')
 
 
+_ABOUT_HER = re.compile(r'(?:那|所以|是|这么做|这样画|你|才|真的?){0,4}因为(?:彩[叶葉]|她)[吗么嘛呀啊吧？?。 ]*')
+_MAP_EVIDENCE = re.compile(
+    r'(?:(?:这个?|那个?|是|有|有没有|在|真[的假]|你是认真的?吗|[，, ]){0,5}(?:官方|原作|公式书|原著|主创)'
+    r'(?:里|在|有|真|提到|提过|明确|这么写|这样说|说法|设定|说明|直接|写死|写过|写到|写|解释过|的|理由|原因|出处|依据|过|了){1,9}'
+    r'|真的假的[，, ]*(?:有|有没有)(?:资料|依据|出处))[吗呢么呀啊？?。 ]*')
+_BODY_AT_SHOW = re.compile(r'你(?:的身体|自己|本人)?(?:现在|以前|那时候|当时|到底|还|不是|真|也|说过|说|真的|在后台|的时候|怎么|又|没法|没有|都|能|不能|真能|[，, ]){0,9}'
+                           r'(?:吃不了|吃不到|吃不着|不能吃|没法吃|能吃|可以吃)'
+                           r'(?=(?:东西|这[种张块份]|松饼|鬆餅|食物|[了的吗啊呀么呢嘛吧？?。！，, ]|$))|后台.{0,12}想.{0,4}吃')
+ACTUAL_MEAL = re.compile(r'厨房|盘[子里]|餐桌|桌上|杯子|碗里|商城|下单|我刚买|付款|网购|我家(?:的|里)|我买|我的早餐|'
+                         r'配方|开店|摊位|(?:松饼|鬆餅)[店摊]|店里|食谱|多少钱|烤箱|我做的|'
+                         r'(?:买|煎|烤|点|卖|摊|食堂|餐馆)(?:来|回|刚|过|好|里|上){0,3}的')
+_PANCAKE_DAY = re.compile(r'平底锅|想要一份|想吃我做|今天吃|这顿|家里|自己.{0,3}做|我.{0,4}做松饼|'
+                           r'会做松饼|给我做|做松饼要|买面粉|最后一[张块片份个]|只剩|松饼券|松饼图[片案]|糖浆|抹酱|早餐|现实里|自己刚买|'
+                           r'我家|我.{0,3}不吃|别再?提|别聊|不想聊|翻面|加热|平常吃')
+
+
+_UNABLE_THEN = re.compile(r'(?:那|那个|时候|你|当时|后台|以前|为什么|怎么|又|会|也|还|就|不能|不能再|不是|都|你说|自己|却){1,8}'
+                           r'(?:吃不到|吃不了|不能吃|没法吃|吃不着)(?:东西|松饼)?[了的么吗呢呀啊？?。 ]*')
+_MAP_AFTER = re.compile(r'(?:你|所以|才|就|把|画成|做成|设计成|弄成|这个|地图|地圖|那张|[，, ]){1,7}'
+                        r'(?:松饼|鬆餅)(?:是|不是|因为|彩[叶葉]|故意|特意|有意|选|选中|的){1,8}[么吗呢呀啊？?。 ]*')
+
+
+_RECORDING_MEAL = re.compile(
+    r'你(?:当时|那次|在|在忙着){0,3}(?:录(?:制)?\s*(?:《?(?:remember|リメンバー)》?|这首歌|那首歌|歌)|录音棚|录音)'
+    r'(?:时|的时候|那会儿|那天|前|后|里|[，, ]|也|还|真|能|能不能|可以|不是|不能|没法){0,8}'
+    r'吃(?:了|过|到|不了|不到)?(?:东西|松饼|鬆餅)[了的吗么嘛呀啊呢吧？?。!！ ]*$', re.I)
+
+
+def recording_meal(text):
+    return bool(_RECORDING_MEAL.search(text) and not QUOTED_SPEECH.search(text))
+
+
+def _plate_not_plaza(q):
+    q = q.replace('鬆餅', '松饼')
+    return ('松饼' in q and (ACTUAL_MEAL.search(q) or _PANCAKE_DAY.search(q)) and not re.search(
+        r'辉夜|彩叶|彩葉|她们|她答应|你当时|你以前|做给你|八千年|官方|设定|小说|后台|地[图圖]|能不能吃|你们', q))
+
+
 def plaza_shape(query):
-    return bool(_PLAZA_SHAPE.search(without_titles(query)))
+    line = without_titles(query)
+    if not re.search(r'月[读讀]|月夜[见見]|ツクヨミ', line) or _plate_not_plaza(line) or re.search(
+            r'松饼(?:店|摊|券|多少钱|价格|图片|图案|在哪里|配方|做法|食谱)', line):
+        return False
+    return bool(_PLAZA_SHAPE.search(line) or re.search(
+        rf'(?:松饼|鬆餅).{{0,8}}(?:设计|画出|画了|造出|做出)(?:了|这个)?{_PLAZA}', line))
+
+
+_BREAKFAST_STOP = re.compile(r'(?:先|那|好啦|我们|这次|暂时|我|现在){0,4}(?:不想|别|不要|不)(?:再)?[提聊说讲](?:这张|那张|这个|那个)?(?:松饼|鬆餅)[啦了吧呀啊嘛 ]*')
+_FOCUS_WORDS = re.compile(r'^(?:(?:小八|八千代)[，, ]*)?(?:顺便|我|其实|还|就|现在){0,4}(?:想问你|想问一?下|问一下|想问|想知道|请问|问你个问题)[，, ]*')
+_STORY_ANCHOR = re.compile(r'彩[叶葉]|[辉輝]夜|月[读讀]|月夜[见見]|ツクヨミ|remember|リメンバー|八千年|你们|你以前|你当时', re.I)
+
+
+def food_story_scope(text):
+    """Keep a meal in the transcript without letting it select a second story."""
+    if '松饼' not in text and '鬆餅' not in text:
+        return text
+    parts = re.split(r'[，,。；;！!\n]\s*', text, maxsplit=6)
+    # A title or a quoted line may itself contain a comma.
+    if QUOTED_SPEECH.search(text) or any(part.count('《') != part.count('》') for part in parts):
+        return text
+    kept = [p for p in parts if not _BREAKFAST_STOP.fullmatch(p) and not (
+        _plate_not_plaza(p) and not _STORY_ANCHOR.search(p))]
+    if len(kept) == len(parts):
+        return text
+    other = '，'.join(p for p in kept if p).strip()
+    if not other:
+        return '' if _BREAKFAST_STOP.fullmatch(text.strip('。！! ')) else text
+    if _STORY_ANCHOR.search(other):
+        return _FOCUS_WORDS.sub('', other)
+    return text
+
+
+def map_choice_cue(question, previous):
+    """Separate the place's outline from why she wanted a gathering place."""
+    if any(w in question for w in ('公式书', '依据', '官方', '原作', '设定', '资料', '后台', '能吃', '怎么做松饼',
+                                     '别讲', '不想', '不用提', '你先别', '开店', '现实', '剧组', '制作组')):
+        return ''
+    question = food_story_scope(question)
+    shape = plaza_shape(question) or (previous and plaza_shape(previous[-1]) and _map_detail(question))
+    linked = previous and plaza_shape(previous[-1]) and (
+        _SHAPE_REASON.fullmatch(question) or _SHARED_MEAL.fullmatch(question)
+        or _ABOUT_HER.fullmatch(question) or _MAP_AFTER.fullmatch(question))
+    if not shape and not linked:
+        return ''
+    if linked or re.search(r'为什么|为啥|怎么想到|怎么会|怎么想|怎么设计|怎么画|先想到|灵感|偏偏|因为|初衷|才把|怎么(?:做|弄|建)成|特意给', question):
+        if linked and _SHARED_MEAL.fullmatch(question):
+            return ('他问起一起吃松饼的那天。那时候你还叫辉夜，坐在你身边的是彩叶。说一点自己惦记的事就好，'
+                    '不编口味和没说过的话，也不用再把地图讲一遍。')
+        return ('他在问你怎么会想到这一张松饼。你还记得和彩叶坐在一桌吃松饼的快乐。'
+                '凭着这点私心，把盘子里的快乐放到整个世界那么大，是你会想试一试的事。'
+                '从一顿饭聊到当初的异想天开。要分两句就让后一念接着前一句冒出来，用你自己的话说。'
+                '你在跟他聊彩叶，别把他当成彩叶。')
+    return ('他想看清月读长什么样。先从高处看整张地图，告诉他你把它做成了什么形状。'
+            '像分享一个他可能没注意过的趣处，余下的故事等他来问。')
 
 
 def _map_detail(q):
+    q = re.sub(r'^(?:不对[，, ]*)?我(?:问你|问|想问|说)的是', '', q)
     return bool(_SHAPE_FOLLOWUP.fullmatch(q) and any(
         w in q for w in ('地图', '地圖', '形状', '形狀', '轮廓', '做成', '设计成', '弄成')))
 
@@ -439,13 +535,25 @@ def _advance_topic(q, previous, last_question=''):
     """Resolve an elliptical follow-up from the preceding user's subject only."""
     if declined_story(q):
         return set()
+    q = food_story_scope(q)
+    if not q:
+        return set()
+    if _plate_not_plaza(q):
+        # With no punctuation the song can still be the point of the sentence.
+        return _topic_ids(re.sub(r'松饼|鬆餅', '', q)) if re.search(r'remember|リメンバー', q) else set()
     if sharing_daily_life(q) and not (previous & _SHOW_TOPICS and any(w in q for w in SONG_REFERENCES)
                                       and not _changed_subject(q)):
         return set()
     if _changed_subject(q) or unrelated_voyage(q) or _OTHER_WITNESS.search(q) or any(w in q for w in (
             '我家', '我的猫', '我的头像', '我的账号', '我昨天', '我今天', '别再提', '咱俩', '咱们', '我的朋友')):
         return _topic_ids(q)
+    if recording_meal(q):
+        return {'novel_pancakes'}
     explicit = _topic_ids(q, previous)
+    if (not re.search(r'谁|食谱|官方|记得我|我家|我朋友|你们|吃什么|吃了多少|彩叶|辉夜', q)
+            and (_BODY_AT_SHOW.search(q) or _UNABLE_THEN.fullmatch(q))
+            and ('松饼' in q or 'pancake_memory' in previous or 'novel_pancakes' in previous or '后台' in q)):
+        return {'novel_pancakes'}
     if explicit & IROHA_SCENES:
         return explicit
     reunion = reunion_topics(q, previous, last_question)
@@ -463,7 +571,8 @@ def _advance_topic(q, previous, last_question=''):
         if _SHARED_MEAL.fullmatch(q) or (_PANCAKE_TASTE.fullmatch(last_question)
                                         and re.fullmatch(r'那?(?:为什么|为啥)[呢呀啊？?。 ]*', q)):
             return {'pancake_memory'}
-        if _SHAPE_REASON.fullmatch(q) and (plaza_shape(last_question) or _map_detail(last_question)):
+        if _MAP_EVIDENCE.fullmatch(q) or ((_SHAPE_REASON.fullmatch(q) or _ABOUT_HER.fullmatch(q)
+                or _MAP_AFTER.fullmatch(q)) and (plaza_shape(last_question) or _map_detail(last_question))):
             return {'pancake_memory'}
     if previous.intersection({'pancake_memory', 'novel_connection'}) and _map_detail(q):
         return {'pancake_memory'}
@@ -640,6 +749,7 @@ def select_knowledge_entries(prefs, *, question='', context='', recent_replies='
     q = question.casefold().strip()
     production = _production_requested(q)
     more = _production_topics(reference_scope(q))
+    q = food_story_scope(q)
     story_query = q.replace('超时空辉夜姬', '') if more else q
     selected = _conversation_topics(story_query, context, recent_replies)
     selected.update(more)
@@ -681,7 +791,7 @@ def select_knowledge_entries(prefs, *, question='', context='', recent_replies='
 def wants_sources(question):
     question = reference_scope(question)
     return (bool(_SOURCE_FOLLOWUP.fullmatch(question.strip()) or _FIRST_SOURCE.fullmatch(question.strip())
-                 or _CANON_CHECK.fullmatch(question.strip()))
+                 or _CANON_CHECK.fullmatch(question.strip()) or _MAP_EVIDENCE.fullmatch(question.strip()))
             or (plaza_shape(question) and any(word in question for word in ('公式书', '官方', '主创', '原作')))
             or _production_requested(question) or any(
         word in question.casefold() for word in (

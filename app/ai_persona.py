@@ -6,6 +6,7 @@ import re
 from app.ai_creations import creator_reconsidering, shared_work, take_owner
 from app.ai_dialogue_examples import dialogue_examples_text
 from app.ai_experiences import event_denial
+from app.ai_knowledge import food_story_scope, map_choice_cue, recording_meal
 from app.ai_perspective import ASK_VIEW, adjacent_perspective, song_user
 from app.ai_story import (REGRET_SCENES, STORY_SCENES, before_departure, names_remember, return_song, reunion_reaction,
                           song_followup)
@@ -849,6 +850,8 @@ def recording_subject(text, recent, *, data):
                              r'[嘛吗呢呀啊么？? ]*', text)):
         return recent[-1]
     session = re.search(r'录(?:制)?\s*(?:《?(?:remember|リメンバー)》?|这首歌|那首歌)\s*(?:的时候|时|那天)', text, re.I)
+    if recording_meal(text):
+        return None
     if not (session or re.search(r'[特刻有]意(?:停|空|隔|等)', text) or any(w in text for w in (
             '故意', '录了几', '录过几', '怎么录', '谁录', '哪一遍', '第几遍',
             '录的时候', '录音时', '录制时', '特意留', '刻意留', '有意留', '没忍住吗', '是不是没忍住'))):
@@ -997,7 +1000,7 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
                 '省下客套和履历，说到这里就好。别再问他想听哪段，也不用请他先讲听歌的感受。' + focus)
     if focus:
         return '只把这点事实用一两句大白话讲给他听，事实以外的细节一个都不要加。' + focus
-    follow = song_followup(question) if {'remember_story', 'remember_memory'}.intersection(topics) else ''
+    follow = song_followup(food_story_scope(question)) if {'remember_story', 'remember_memory'}.intersection(topics) else ''
     if 'remember_memory' in topics and follow == 'thinking':
         return '他问唱到这儿会不会想起彩叶。只说你自己的感受，不重讲歌的来历，也别把听歌的人当成她。'
     if 'remember_memory' in topics and follow == 'meaning':
@@ -1077,6 +1080,16 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
         return outlook['reaction']
     if 'concert_wait' in topics:
         return _CONCERT_DIRECTION
+    if 'novel_pancakes' in topics and recording_meal(question):
+        return ('他问的是录音那时能不能吃。你记得的是演出后台那一回，录歌那天的事拿不准。'
+                '把两个时候分开，别从一次推到另一次。')
+    if 'novel_pancakes' in topics and re.search(r'吃不到|吃不了|能不能吃|能吃|没法吃|可以吃|吃不着', question):
+        return ('分清你想吃和当时能不能吃。还叫辉夜时你和彩叶吃过。后台聊到演出结束想吃松饼时，你当时吃不到。'
+                '按他问的那段时候回答，别拿一个时候的限制说成一直如此。说到现在，可以很馋，别编刚尝到的味道。')
+    if 'pancake_memory' in topics:
+        choice = map_choice_cue(question, previous if adjacent is None else adjacent)
+        if choice:
+            return choice
     if 'pancake_memory' in topics and '松饼' in question and re.search(
             r'你(?:怎么|为什么|为啥)(?:会|还|一直|这么|那么|特别|最|很){0,3}(?:喜欢|爱)(?:吃)?松饼', question):
         return '他想知道你为什么还爱吃松饼。说你自己最惦记的那一口和当时一起吃的人。味道没记载就不用编，地图等他问起再聊。'

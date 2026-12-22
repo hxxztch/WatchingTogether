@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import re
 import unicodedata
 
+from app.ai_knowledge import ACTUAL_MEAL, plaza_shape
 from app.ai_plans import plan_interaction
 from app.ai_turn import NICKNAME, QUOTED_SPEECH, another_speaker, quoted_translation, requests_verbatim, without_titles
 
@@ -144,11 +145,102 @@ def hurt_by_name(text):
             and not QUOTED_SPEECH.fullmatch(plain))
 
 
+_LAST_SLICE = re.compile(
+    r'(?:(?:小八|八千代)[，, ]*)?(?:盘子?[里上]|桌上|这儿|这里|我这儿)?[，, ]*'
+    r'(?:(?:还|就|只)?(?:有|剩下?)了?)?(?:最后的?)?[这那]?(?:一|半)[张块片份个]'
+    r'(?:松饼|鬆餅|蛋糕|曲奇|饼干|布丁|点心|华夫饼|铜锣烧)[了啦呢，, ]*'
+    r'(?:(?:留给|给|分给|归)(?:你|小八)(?:留着|吃|尝尝|拿去)?|'
+    r'(?:小八|八千代|你)[，, ]*(?:还|也)?(?:要不要|要|想不想|想|吃不吃|来|尝尝|吃)(?:吃|尝尝)?)'
+    r'[了吗么吧啊呢哦噢呀啦哟]*')
+_FULL_ALREADY = re.compile(
+    r'(?:(?:(?:不用|别|不必)(?:再)?(?:管我|留给我|给我留|让给我|让|留)|没事|你吃吧|给你)[了啦，, ]*)?'
+    r'我(?:早|刚才|刚|都|已经|真的|很|挺|有点|就|也|可){0,4}(?:吃饱|饱|吃不下|吃撑|吃过|吃了好几块)'
+    r'[了啦呀啊哦呢，, ]*(?:(?:你|小八|给你)(?:就|自己|拿去|放心){0,2}(?:吃吧|吃|吧))?')
+
+
+def _offered_snack(line):
+    return bool(re.search(r'最后|就剩|只剩|剩下', line) and _LAST_SLICE.fullmatch(line))
+
+
+_CITY = re.compile(r'月[读讀]|ツクヨミ|月夜[见見]')
+_CAKE = re.compile(r'松饼|鬆餅')
+_LIVING = re.compile(r'大家|他们|她们|居民|住[着在]|踩在|脚[下底]|住户|住客|游客|用户|玩家|观众|谁会|有人')
+_WORLD_FOOD = re.compile(r'蜂蜜|奶油|糖浆|黄油|枫糖|果酱|糖粉|糖霜|草莓酱|叉子|餐刀')
+
+
+def _map_play(line, earlier):
+    """Has the conversation put people on a pancake, or did someone order breakfast?"""
+    if re.search(r'真的能|实际上|官方|资料|剧情|怎么做|菜单|记得|吃过|彩[叶葉]|现实|操作|证据|原作|公式书|根据|'
+                 r'我(?:问|说)的|不是月[读讀]|你能不能吃|你能吃|你想吃|你想不想吃', line):
+        return None
+    if ACTUAL_MEAL.search(line) or QUOTED_SPEECH.search(line):
+        return None
+    last = earlier[-1] if earlier else ''
+    now = bool(_CITY.search(line) and _CAKE.search(line))
+    ground = now or any(_CITY.search(q) and _CAKE.search(q) and not ACTUAL_MEAL.search(q)
+                        and not QUOTED_SPEECH.search(q) and plaza_shape(q) for q in earlier[-1:])
+    noticed = bool(len(earlier) == 2 and plaza_shape(earlier[0]) and _LIVING.search(last) and _CAKE.search(last)
+                   and not ACTUAL_MEAL.search(last) and not QUOTED_SPEECH.search(last))
+    if (ground or noticed) and re.fullmatch(
+            r'(?:所以|那|这|真[的假]|是|你|有|问过|都|他们|居民|大家|统计过|调查过|数据|知道|猜的|真的有|问过他们|了|[，, ]){1,11}'
+            r'(?:吗|嘛|么|呢|吧|呀|啊)?', line) and re.search(r'统计|调查|数据|猜的|问过|真的知道', line):
+        return SocialTurn('说清楚刚才只是猜的',
+            '你喜欢和大家一起玩，也知道自己猜别人心思的时候会猜错。',
+            '他在确认你凭什么知道。你没有问遍大家，也没有统计结果。让他听出那只是你自己的猜想。'
+            '之前要是说得太肯定就改口，别编造问卷、数字或曾经做过的操作。')
+    # Curiosity about a miniature world is not a request for usage statistics.
+    if (ground or noticed) and _LIVING.search(line) and re.search(
+            r'知道|发现|注意到|认出|认出来|看出来|看出|发觉|察觉|以为', line) and not re.search(
+            r'多少|几[人位个]|哪一?年|时间|什么时候|公告|通知|告诉过|统计|证实|谁是|真[的实]|后台|开会', line):
+        if re.search(r'地[图圖](?:的|像|形状|样子)|松饼|鬆餅|脚下.{0,4}(?:世界|这张|那块)', line) or re.fullmatch(
+                r'(?:那件事|这件事|那|所以|这下|大家|他们|居民|有人|到底|怎么|就|也|都|有没有|不会|没|能|早|早就|[，, ]){1,9}'
+                r'(?:发现|看出来|知道|认出来)(?:了|过)?[的呀啊吗呢吧嘛 ]*', line):
+            return SocialTurn('有人看出脚下的松饼了吗',
+                '想想平时在月读里走来走去的人，再把整张地图缩得小一点。近看是熟悉的街道，拉远才会发现形状。'
+                '你会好奇，一个人正饿着肚子的时候，会不会比平时更容易看出来。',
+                '他好奇住在上面的人会不会发现这个小秘密。你也来猜猜，什么情况下最容易看出来？'
+                '顺口说出自己的一个猜想就好，不报人数，不编谁最先发现，也不用问回去。')
+    if not last or ACTUAL_MEAL.search(last) or QUOTED_SPEECH.search(last):
+        return None
+    # The third beat can omit the place name if the two last turns still
+    # describe the world and the imaginary mishap. Avoid importing an old joke.
+    city = ground or (len(earlier) == 2 and (
+        (_CITY.search(earlier[0]) and plaza_shape(earlier[0]))
+        or (_LIVING.search(earlier[0]) and _CAKE.search(earlier[0])))
+        and (_WORLD_FOOD.search(last) or (_LIVING.search(last) and _CAKE.search(last))))
+    if not city:
+        return None
+    if (_WORLD_FOOD.search(line) and re.search(r'如果|假如|要是|那我|我们|咱们|会不会|怎么办|会怎样|会怎么样|戳个洞', line)
+            and not re.search(r'我(?:自己|今天|刚|想吃)|你会做|家里|甜不甜|爱吃', line)):
+        return _whole_pancake(line)
+    if (_WORLD_FOOD.search(last) and re.search(r'上面|整张|整座|设想|要是|如果|假如|淋|浇|洒|撒|抹|倒', last)
+            and re.search(r'淹|救[你我]|划船|小船|漏下去|先跑|游泳|塌了|洪水|沉下去', line)
+            and not re.search(r'现实|真的|刚刚|我家|昨天|今天|出事|救命|受伤|台风|新闻', line)):
+        return SocialTurn('接着玩刚才那张大松饼',
+            '上句一起想出来的小麻烦还在。你也惦记住在那儿的人，尤其是眼前这个出主意的家伙。',
+            '他接着上个玩笑往下说了。回应这句给你出了什么难题、或替你想了什么办法。'
+            '接着讲你自己的反应，别重新介绍月读的形状，别把玩笑当成真的事故。')
+    return None
+
+
+def _whole_pancake(line):
+    cue = '他在邀你一起想象。这次的松饼大到能装下整个世界。'
+    if re.search(r'蜂蜜|枫糖|糖浆|果酱|草莓酱|奶油|黄油|糖粉', line):
+        cue += ('先按月读的大小想想，他说的那点东西得有多少才够呀？接着想到这一下会怎么影响你自己的生活。'
+                '兴奋过后又有点犯愁也很自然。两个念头连得上就分两句说，别要他计算。')
+    else:
+        cue += '挑一件会让你开心或有点为难的具体后果就够了。跟他聊一两句你自己的小心思。'
+    return SocialTurn('把月读当成一整块松饼',
+        '你记得和喜欢的人分着吃松饼有多快乐。有人把月读想成整张松饼，你比他还愿意把这件事想得像真的一样。',
+        cue + '留在假设里，不编已经发生的动作，不铺陈风景，不另起一个童话。')
+
+
 def _edible_world(line, earlier):
     """The shape is established. What they do with it together is make-believe."""
     if not re.search(r'要是|如果|假如|万一|不如|能不能|那我|那咱|那我们|可不可以|会不会|岂不是', line):
         return False
-    if re.search(r'真的能|实际上|官方|资料|根据|剧情|为什么|怎么做|怎么用|菜单|配方|记得|吃过|彩叶|别人|现实|操作|松饼店|松饼摊', line):
+    if re.search(r'真的能|实际上|官方|资料|根据|剧情|为什么|怎么做|怎么用|菜单|配方|记得|吃过|彩叶|别人|现实|操作|松饼店|松饼摊|'
+                 r'我(?:问|说)的|不是月[读讀]|你能不能吃|你到底能|吃不了|吃不到|你能吃|你想吃|你想不想吃', line):
         return False
     if re.search(r'月[读讀](?:的?地图)?(?:真的?|整个儿?|本身|就|也|变成|是|成了|变成了|变作|成|变为){1,4}'
                  r'[^，。！？!?]{0,12}(?:松饼|鬆餅)', line):
@@ -259,11 +351,20 @@ def social_turn(question, previous=(), *, data=None):
             '两三句分行发，每行只说一句，不要立刻索要新称呼。')
     if _NO_PLAY.search(line):
         return None
-    if _edible_world(line, earlier):
-        return SocialTurn('把月读当成一整块松饼',
-            '你记得和喜欢的人分着吃松饼有多快乐。有人把月读想成整张松饼，你比他还愿意把这件事想得像真的一样。',
-            '他在邀你一起想象。这次的松饼大到能装下整个世界。挑一件会让你开心或有点为难的具体后果就够了。'
-            '跟他聊一两句你自己的小心思。留在假设里，不编已经发生的动作，不铺陈风景，不另起一个童话。')
+    if _offered_snack(line):
+        return SocialTurn('愿意把仅剩的一份给你',
+            '你喜欢跟人分好吃的。只剩最后一点他还惦记着你，你会很开心。',
+            '他有意分给你吃。馋就大方地说想吃。想到只剩这么一点，你也会在意他还想不想吃。'
+            '让这点小犹豫落进一句日常话里，别替他编动作、回忆从前或真的声称吃到了。')
+    if last and _offered_snack(last) and _FULL_ALREADY.fullmatch(line):
+        return SocialTurn('这一份可以放心收下了',
+            '听到他已经饱了，你的那点顾虑也没了。',
+            '安心领了他这份好意，让他听出你高兴。别再推回去或问他要不要，不用描述动作。')
+    if not ACTUAL_MEAL.search(line) and _edible_world(line, earlier):
+        return _whole_pancake(line)
+    play = _map_play(line, earlier)
+    if play:
+        return play
     if (_RUNAWAY.fullmatch(line) and not re.search(r'通缉|嫌疑人|逃犯|罪犯|人员|警察|案件', line)
             and (line.startswith(('我', '我的')) or bool(last and _INTRO.fullmatch(last)))):
         return SocialTurn('网名里的玩笑', _HEARING,
