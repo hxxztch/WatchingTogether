@@ -1,6 +1,7 @@
 """Match a small public collection of situations. Never index the user's words."""
 import re
 
+from app.ai_decisions import divided
 from app.ai_story import names_remember
 from app.ai_taste import REMEMBER_NAMES
 from app.ai_turn import QUOTED_SPEECH, another_speaker, titles, without_titles
@@ -70,6 +71,8 @@ def _shared_by_speaker(key, question, setting):
     if key == 'tiny_craft':
         return bool(re.search(r'我(?:自己|为了|昨天|今天|刚才|又|花了|把|做|调|剪|改|磨|画|重|连|就|在|光|给|为)', question)
                     and not any(s in question for s in ('别人', '如果', '假如', '朋友', '同事', '帮我', '？', '?')))
+    if key == 'free_choice':
+        return divided(question)
     if key == 'own_time':
         return '你' in question and not re.search(r'他会|她会|朋友|我自己|我会|怎么回|假装|翻译', question)
     if key == 'song_in_day':

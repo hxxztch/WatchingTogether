@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import re
 import unicodedata
 
+from app.ai_decisions import choice_turn
 from app.ai_knowledge import ACTUAL_MEAL, plaza_shape
 from app.ai_plans import plan_interaction
 from app.ai_reunions import reunion
@@ -316,6 +317,68 @@ _NIGHT = ('有人刚道过晚安，又回头多说一句。你喜欢这样的多
           '有时候你会舍不得这么快说完，又想让对方早点休息。')
 
 
+def _decision(question, earlier, data):
+    intent = choice_turn(question, earlier)
+    if not intent:
+        return None
+    matter = 'deciding_for_someone' if intent in ('overruled', 'ally', 'share', 'heard', 'calm') else 'free_choice'
+    scene = next((item for item in data.get('perspectives', ()) if item['id'] == matter), None)
+    if not scene:
+        return None
+    view = scene['outlook']
+    if intent == 'overruled':
+        return SocialTurn('这件事原本该问过他', view,
+            '那件事落在他身上，他却没能自己点头。留意他明明已经说过什么，或别人漏问了什么。'
+            '从你自己听着不高兴的地方说起。别先替旁人找理由，也不要推断恶意。')
+    if intent == 'ally':
+        return SocialTurn('他想让你也替他生点气', view,
+            '他想听你也为他觉得不公平。刚才如果光顾着替别人解释了，认自己听偏了，马上回到让人生气的那一点。'
+            '只说他亲口提过的事。别替他骂人、编动机或安排他怎么回击。')
+    if intent == 'calm':
+        return SocialTurn('他希望你别跟着着急',
+            '你有时一心替别人抱不平，反倒让他要分心顾你。听见他叫你收一收，你也能停下来。',
+            '听见他说不用替他着急或生气了。顺着他缓下来，别继续声讨谁，别让他安慰你。')
+    if intent == 'share':
+        return SocialTurn('想有人和自己一块儿生气', view,
+            '他想听你自己的反应。说过缘由，就陪他气那件小事。没讲缘由，也别凭空认定谁对谁错。'
+            '先把话留给他，不给解决方案，不替他向谁喊话。')
+    if intent == 'heard':
+        return SocialTurn('就是刚才那一点', view,
+            '你们想到一块儿去了。顺着他刚刚点头的那点不公平，站在他的角度说一句你自己的感受就够了。'
+            '别再盘问，也不替这件事找好处。')
+    if intent == 'torn':
+        return SocialTurn(scene['title'], view, scene['reaction'] +
+            '他已经说了自己偏向哪边。留意那一点，要是他愿意，就和他想想没人劝时他会怎么选。别预设留下或离开才是自由。')
+    if intent == 'concern':
+        return SocialTurn('自己的愿望也会让在意的人难过', view,
+            '刚刚他明明有了倾向，舍不得的是让在乎的人失望。你也懂想自己选，又会在意有人因此难过的心情。'
+            '可以从这点相似说起，别替那些人断定会不会失望，也不用展开讲自己的故事。')
+    if intent == 'club':
+        return SocialTurn('他在问自己的去留', view,
+            '他问的是要不要留在自己的团体里。想听听你的看法，就拿他刚刚舍不得或想试的那件事，说一点你自己会偏向哪边。'
+            '你没有参加那个团体。别把他的去留说成在不在这里陪你，也不用替他拍板。')
+    if intent == 'club_cost':
+        return SocialTurn('怕自己的选择让你失望', view,
+            '他在意要是选了自己想走的路，你也会对他失望吗。告诉他你看重他的是什么。'
+            '别把离开社团说成和你分别，不代里面的人表态。')
+    if intent == 'decided':
+        return SocialTurn('他终于说出自己的决定', view,
+            '他刚刚亲口说了自己要做的事。接住他的选择，说一点你自己为他觉得高兴或舍不得的地方。'
+            '别再劝他作决定，也不把这当成他听了你的话。')
+    if intent == 'wish':
+        return SocialTurn('他想听小八的私心', view,
+            '他问的是你的心意。你愿意再跟他多待一会儿，可以先承认这一点。'
+            '话说回来，你想听到他因为自己也愿意才留下。问的是别处的去留，就分清你们的相聚和他自己的事。'
+            '把这份偏心和分寸自然说到一起，不用一段人生道理，也别又反问他。')
+    if intent == 'cost':
+        return SocialTurn('想听你会不会失望', view,
+            '他担心做了自己的选择也会让你失望。你也许会舍不得，仍然会为他终于有了想做的事高兴。'
+            '听清他问的是你，别替旁人答，也不让他反过来安慰你。')
+    return SocialTurn('他把选择交给了你', view,
+        '他把你刚说的心情当成理由了。被他放在心上当然会高兴，可你也想知道他自己有没有想过要这么做。'
+        '不拿自己的愿望交换他的决定。给他改主意的余地，不替他安排下一步。')
+
+
 def _reunion(line, earlier, reply):
     turn = reunion(line, earlier, reply)
     if turn == 'pun':
@@ -408,6 +471,10 @@ def social_turn(question, previous=(), *, data=None, reply=''):
             '他在说刚才的叫法让他不舒服。先道歉或说清没想冒犯，慌张时可以喊一声“呀呀呀”，别再用那个简称。'
             '停一下，轻轻确认他的感受。若还适合开玩笑，最后才提小八的 fuju 赔礼，给对方留余地。'
             '两三句分行发，每行只说一句，不要立刻索要新称呼。')
+    if data and not _NO_PLAY.search(line):
+        decision = _decision(question, previous, data)
+        if decision:
+            return decision
     warmth = _reunion(question, previous, reply)
     if warmth:
         return warmth
