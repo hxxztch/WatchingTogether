@@ -10,7 +10,8 @@ from uuid import uuid4
 from app.ai_baseline import author_workspace, local_root, refined_habits
 from app.ai_habit_context import UNASSIGNED
 from app.ai_personal_context import check_personal
-from app.ai_plans import planned_day
+from app.ai_plan_dates import recorded_day
+from app.ai_plans import changed_booking, duplicate_booking, planned_day, rescheduled_text, same_plan
 from app.ai_providers import _dpapi
 from app.ai_taste import REMEMBER_KEYS
 from app.ai_turn import titles
@@ -88,6 +89,8 @@ class Record:
                 and (self.origin != 'dispute' or (self.kind in ('preference', 'event') and self.state == 'pending'
                                                  and not self.enabled and len(self.targets.split()) == 1
                                                  and not self.family))
+                and (self.origin != 'reschedule' or (self.kind == 'event' and self.state == 'pending'
+                                                      and self.enabled and bool(self.evidence) and bool(self.targets.split())))
                 and (self.origin != 'choose_event' or (self.kind == 'event' and self.state == 'pending'
                                                       and not self.enabled and len(set(self.targets.split())) > 1))
                 and len(self.text) <= 240 and len(self.evidence) <= 240
@@ -133,7 +136,8 @@ class NotebookSnapshot:
 
 def disputed_versions(rows):
     """Withhold only the exact version being questioned. An undecided review is never evidence."""
-    return {r.targets for r in rows if r.state == 'pending' and r.origin == 'dispute'}
+    return {r.targets for r in rows if r.state == 'pending'
+            and (r.origin == 'dispute' or (r.origin == 'reschedule' and len(r.targets.split()) == 1))}
 
 
 def usable_records(rows):
@@ -194,6 +198,42 @@ def move_habit(rows, proposal, *, reviewed=None):
                     origin='approval' if source.origin == 'approval' else 'confirmed',
                     evidence=(source.evidence + '　' + proposal.evidence)[:240])
     return MemoryStore._merge(rows, moved)
+
+
+def _add_move(rows, item):
+    """A pending reschedule is tied to the exact original versions, even when titles repeat."""
+    targets = set(item.targets.split())
+    held = {v for r in rows if r.origin in ('dispute', 'reschedule', 'choose_event')
+            for v in r.targets.split()}
+    if not targets or targets & held:
+        return rows
+    change = changed_booking(item.evidence)
+    today = recorded_day(item.first_recorded)
+    if not today or not change or duplicate_booking(item.text, rows, today):
+        return rows
+    previous = [r for r in rows if r.version in targets and r.kind == 'event'
+                and r.enabled and r.state == 'active']
+    if len(previous) != len(targets) or not all(
+            same_plan(change[0], r.text, recorded=r.first_recorded, today=today)
+            and rescheduled_text(change, r.text) == item.text for r in previous):
+        return rows
+    return [item, *rows]
+
+
+def confirm_reschedule(rows, old, target=''):
+    """Apply to the supplied rows only. The pending review has already been removed."""
+    versions = old.targets.split()
+    if len(versions) == 1 and not target:
+        target = versions[0]
+    if target not in versions:
+        raise StoreError('请先选中要改期的原约定。')
+    if _add_move(rows, old) is rows:
+        raise StoreError('原约定已经变化，请重新核对。')
+    # The date is relative to the new statement. Editing an old typo, in
+    # contrast, still uses the original day. No raw chat survives approval.
+    return MemoryStore._merge(rows, replace(old, origin='rescheduled', state='active',
+                                           recorded=old.first_recorded, targets=target,
+                                           changed=_now(), evidence=''))
 
 
 def _event_key(rows, item):
@@ -308,6 +348,10 @@ class MemoryStore:
             # An edit, deletion or fresh statement resolves any outstanding check on the old version.
             live = {(r.version, r.subject) for r in items if r.state == 'active' and r.enabled}
             items = [r for r in items if r.origin != 'dispute' or (r.targets, r.subject) in live]
+            if any(r.origin == 'reschedule' for r in items):
+                # Never narrow an ambiguous change after the owner removed an occurrence.
+                available = {version for version, subject in live if subject[0] == 'event'}
+                items = [r for r in items if r.origin != 'reschedule' or available.issuperset(r.targets.split())]
             if any(r.origin == 'choose_event' for r in items):
                 # Keep the original list of versions. Even when only one remains,
                 # never infer which occurrence the author of the correction meant.
@@ -370,6 +414,8 @@ class MemoryStore:
                     r.origin == 'rescope' and r.targets == item.targets for r in rows):
                 return rows
             return [item, *rows]
+        if item.origin == 'reschedule':
+            return _add_move(rows, item)
         if item.origin == 'choose_event':
             live = {r.version for r in rows if r.kind == 'event' and r.enabled and r.state == 'active'}
             if (not live.issuperset(item.targets.split())
@@ -397,7 +443,8 @@ class MemoryStore:
                 # Link revisions by an opaque group, without retaining the old title in the new key.
                 group = source.key if source.key.startswith('event/') else 'event/' + source.uid
                 rows = [replace(r, key=group) if r == source else r for r in rows]
-                item = replace(item, key=group, targets='', evidence='', recorded=source.first_recorded)
+                anchor = item.first_recorded if item.origin == 'rescheduled' else source.first_recorded
+                item = replace(item, key=group, targets='', evidence='', recorded=anchor)
         elif item.kind == 'event' and item.key.startswith('text/'):
             # A repeated statement after a correction must not create a second active copy.
             item = replace(item, key=_event_key(rows, item))
@@ -406,7 +453,8 @@ class MemoryStore:
             if old.subject != item.subject:
                 kept.append(old)
                 continue
-            same = (old.enabled == item.enabled and (old.text == item.text or old.kind == 'habit')
+            same = (item.origin != 'rescheduled' and old.enabled == item.enabled
+                    and (old.text == item.text or old.kind == 'habit')
                     and old.name_revision == item.name_revision
                     and old.targets == item.targets and (old.origin == 'reset') == (item.origin == 'reset'))
             if old.kind == 'habit' and split_key(old.key)[0] == UNASSIGNED:
@@ -480,6 +528,8 @@ class MemoryStore:
 
     def change(self, old, action, *, edited=None, target='', reviewed=None):
         """Review, correct, restore or erase one exact version from the local UI."""
+        if old.origin == 'reschedule' and (action not in ('accept', 'delete') or edited):
+            raise ValueError('请确认改期，或保留原约定。')
         if old.origin == 'rescope' and (action not in ('accept', 'delete') or edited or target):
             raise ValueError('请确认更改场合，或保留原记录。')
         if old.origin == 'dispute' and (action not in ('retire', 'delete') or edited or target):
@@ -502,6 +552,9 @@ class MemoryStore:
             if old.origin == 'rescope':
                 if action == 'accept':
                     rows = move_habit(rows, old, reviewed=reviewed)
+            elif old.origin == 'reschedule':
+                if action == 'accept':
+                    rows = confirm_reschedule(rows, old, target)
             elif old.origin == 'choose_event':
                 if action == 'retire':
                     source = next((r for r in usable_records(rows) if r.version == target and r.kind == 'event' and r.enabled), None)
@@ -563,7 +616,7 @@ class MemoryStore:
         """Apply one local review to exact versions in both books, or roll it all back."""
         selected = tuple(selected)
         if (not selected or any(not isinstance(r, Record) or not r.valid()
-                                or r.origin in ('dispute', 'choose_event')
+                                or r.origin in ('dispute', 'choose_event', 'reschedule')
                                 or (not permanent and r.state != 'active') for r in selected)
                 or len(set(selected)) != len(selected)):
             raise StoreError('请重新选择记录。只能撤下正在使用的记录。')

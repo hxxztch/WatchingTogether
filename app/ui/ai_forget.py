@@ -113,7 +113,7 @@ class MemoryRemovalDialog(QDialog):
         paused = disputed_versions(self.records)
         for row in self.records:
             # Erasing a dispute would silently resume use of the contested fact.
-            if row.origin in ('dispute', 'choose_event') or (book and row.book != book):
+            if row.origin in ('dispute', 'choose_event', 'reschedule') or (book and row.book != book):
                 continue
             summary = _summary(row)
             if query not in '\n'.join((summary, row.text, row.evidence)).casefold():

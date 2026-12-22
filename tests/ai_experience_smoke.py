@@ -50,6 +50,29 @@ def inspect_calendar(ui, w):
         dialog.question.setText('我们说好明天晚上看哪一部？')
         dialog.check.click()
         assert dialog.rows[-1][2].text() and '明天' in dialog.rows[-1][1].text()
+        dialog.examples[0].click()
+        for keep in (True, False):
+            dialog.try_move.click()
+            assert dialog.pending and '正在核对' in dialog.summary.text()
+            assert dialog.rows[3][2].text() == '待核对' and not dialog.days.button(0).isEnabled()
+            if keep:
+                dialog.keep.click()
+                assert not dialog.pending and dialog.rows[3][2].text() == '本轮用到'
+                assert dialog.days.button(0).isEnabled() and dialog.records == dialog.original
+            else:
+                dialog.days.button(2).click()
+                dialog.accept_move.click()
+                assert not dialog.pending and dialog.changed
+                dialog.examples[2].click()
+                assert '明天早上十点' in dialog.labels[3][1].text()
+                assert '01/01' in dialog.labels[3][0].text()
+                assert dialog.rows[3][2].text() == '本轮用到'
+                assert '2027-01-02（今天' in dialog.rows[3][1].text()
+                assert '今天早上' in dialog.question.text()
+                dialog.try_move.click()
+                assert not dialog.changed and dialog.records == dialog.original
+                assert not any(hit.text() for _, _, hit in dialog.rows)
+                assert '12/31' in dialog.labels[3][0].text()
         dialog.reject()
         found.append(True)
 

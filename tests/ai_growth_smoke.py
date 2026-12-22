@@ -926,6 +926,59 @@ def main():
 
             modal(w.growth_button.click, GrowthDialog, inspect_day)
             assert [r for r in MemoryStore().records() if r.text == promise] == [target]
+
+        # Moving a pact never updates the calendar. Check both the original
+        # and the exact text the owner can keep or replace in the notebook.
+        w.clear_button.click()
+        initial = '我们约好今晚一起看《雪糕小队》，只看一集'
+        send(initial)
+        moved = '我们约好明晚八点一起看《雪糕小队》，只看一集'
+        ask_when = '你还记得我们看《雪糕小队》改到哪天了吗？'
+        change_report = '我们原定今晚一起看《雪糕小队》，现在已经改到明晚八点了。'
+
+        def review_reschedule(panel, keep):
+            panel.tabs.setCurrentIndex(2)
+            panel.query.setText('核对改期')
+            assert len(panel.rows) == 1 and panel.selected().text == moved
+            assert '核对前暂停引用' in panel.detail.text()
+            assert panel.original.count() == 1 and initial in panel.original.currentText()
+            assert panel.revision_label.text() == '改期后'
+            assert moved in panel.editor.toPlainText() and panel.editor.isReadOnly()
+            assert panel.remove.text() == '保留原约定' and panel.apply_button.text() == '确认改期'
+            (panel.remove if keep else panel.apply_button).click()
+            assert not panel.rows
+
+        for keep in (True, False):
+            send(change_report)
+            assert '暂停引用 1 条约定' in w.growth_notice
+            w.clear_button.click()
+            assert initial not in send(ask_when)[1]['content']
+            modal(w.growth_button.click, GrowthDialog, lambda panel: review_reschedule(panel, keep))
+            w.clear_button.click()
+            content = send('我们约好什么时候看《雪糕小队》来着？' if keep else ask_when)[1]['content']
+            assert (initial in content) == keep and (moved in content) != keep
+
+        morning = '我们约好明天早上一起看《车站邮票》'
+        night = '我们约好明天晚上一起看《车站邮票》'
+        for text in (morning, night, '我们约好明天晚上一起听《车站邮票》'):
+            send(text)
+        send('我们看《车站邮票》的约定已经改到后天晚上了。')
+        assert '暂停引用' not in w.growth_notice
+
+        def choose_booking(panel):
+            panel.tabs.setCurrentIndex(2)
+            panel.query.setText('核对改期')
+            assert panel.original.count() == 2 and panel.original.currentIndex() == -1
+            assert not panel.apply_button.isEnabled() and '都还在' in panel.detail.text()
+            panel.original.setCurrentIndex(panel.original.findText(night, Qt.MatchContains))
+            assert panel.apply_button.isEnabled() and panel.apply_button.text() == '确认改期'
+            assert '后天晚上' in panel.editor.toPlainText()
+            panel.apply_button.click()
+
+        modal(w.growth_button.click, GrowthDialog, choose_booking)
+        active = {r.text for r in MemoryStore().records() if r.state == 'active'}
+        assert morning in active and night not in active and '我们约好后天晚上一起看《车站邮票》' in active
+        assert '我们约好明天晚上一起听《车站邮票》' in active
         w.close()
         assert not failures, failures
 

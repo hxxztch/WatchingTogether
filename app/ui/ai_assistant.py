@@ -1439,7 +1439,8 @@ class AIAssistantDialog(QDialog):
                 self.growth_notice = worker.growth.warning or self.last_references.omission_note()
                 if saved and (not self.growth_notice or worker.growth.conflicted):
                     active = sum(r.state == 'active' for r in saved)
-                    checks = [r for r in saved if r.origin == 'dispute']
+                    checks = [r for r in saved if r.origin == 'dispute'
+                              or (r.origin == 'reschedule' and len(r.targets.split()) == 1)]
                     pending = len(saved) - active - len(checks)
                     self.growth_notice += (f'已更新 {active} 条成长记录。' if active else '') + (
                         f'有 {pending} 条新建议待确认。' if pending else '')

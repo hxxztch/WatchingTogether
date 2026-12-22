@@ -10,7 +10,7 @@ from app.ai_author import trial_notes
 from app.ai_baseline import MODES, author_workspace, mode_for, option_changes, option_for, refined_habits
 from app.ai_dialogue_examples import explains_last_quote, local_quote_reply, original_dialogue_requested
 from app.ai_edition import NoteTrial, public_text, released_notes, select_notes
-from app.ai_plans import mentioned_day, plan_question
+from app.ai_plans import mentioned_day, plan_question, rescheduling
 from app.ai_social import hurt_by_name, quiet_aside, social_turn
 from app.ai_experiences import choice_followup, experience_question, past_actions, progress_question
 from app.ai_growth import GrowthTurn, References
@@ -574,6 +574,11 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                     '说好看几集和实际看到哪儿也要分开。他问了几件事，就把那几件串起来聊。'
                     '记不清的地方直说，不重新替他挑，不许诺定时提醒或自动播放。')
             dated = [r for r in remembered if '约好活动的日期' in r]
+            if dated and rescheduling(plan):
+                if any('这次约定' in row for row in dated):
+                    hint += '他在问改后的时间。只说双方说定的那一次，别替他把原日期和过程也补出来。'
+                else:
+                    hint += '他这么问，不等于你们改成了。要是只记得原本约的时间，别把它说成改后的日子。'
             if dated and len(remembered) == 1:
                 hint += '他问片名就先告诉他片名，问时间就顺口说是哪天。你在和他对一下记忆，省下其他细节。'
             elif dated:

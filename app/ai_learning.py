@@ -5,7 +5,8 @@ import unicodedata
 
 from app.ai_dialogue_examples import original_dialogue_requested
 from app.ai_plan_dates import activity_label, local_today
-from app.ai_plans import (cancelled_plan, dated_agreement, plan_interaction, plan_question, revised_plan, same_plan,
+from app.ai_plans import (cancelled_plan, changed_booking, dated_agreement, duplicate_booking, limited_agreement,
+                          plan_interaction, plan_question, rescheduled_text, revised_plan, same_plan,
                           saved_timing, uncertain_plan, unrelated_plan, unsupported_plan)
 from app.ai_experiences import (SPEAKER_PAIR, activities, agreed_plan, attributed_choices, choice_followup, clauses, clip_kind,
                                 completed_agreement, corrected_text, denies_attribution, disowned, event_correction, event_denial,
@@ -582,15 +583,31 @@ def plan_date(row, *, today=None):
     return activity_label(saved_timing(row.text, row.first_recorded), today or local_today())
 
 
-def _plan_disputes(text, records, key):
-    if not records or not cancelled_plan(text) or not safe_personal(text, key):
+def plan_updates(text, records, key='', *, today=None):
+    """Propose a correction for review. Offline examples can supply their own local day."""
+    if not records or not safe_personal(text, key):
         return []
-    today = local_today()
-    matches = [r for r in records if r.kind == 'event' and r.state == 'active' and r.enabled
+    moved = changed_booking(text)
+    if not moved and not cancelled_plan(text):
+        return []
+    today = today or local_today()
+    reference = moved[0] if moved else text
+    matches = [r for r in usable_records(records) if r.kind == 'event' and r.enabled
                and not r.key.startswith('pact/') and activities(r.text) == {'pact'}
                and safe_to_keep(r.text, key) and not other_company(r.text)
-               and same_plan(text, r.text, recorded=r.first_recorded, today=today)]
-    return _verify_events(matches, text, False)
+               and same_plan(reference, r.text, recorded=r.first_recorded, today=today)]
+    if not moved:
+        return _verify_events(matches, text, False)
+    options = {rescheduled_text(moved, r.text) for r in matches}
+    if len(options) != 1 or '' in options:
+        return []
+    summary = options.pop()
+    if not safe_personal(summary, key):
+        return []
+    if duplicate_booking(summary, records, today):
+        return []
+    candidate = personal_record('event', summary, pending=True, origin='reschedule')
+    return [replace(candidate, targets=' '.join(sorted(r.version for r in matches)), evidence=text)]
 
 
 def _event_disputes(denial, records, key):
@@ -685,7 +702,7 @@ def proposals_for(message, key='', *, records=()):
         return proposals
     changed_plan = revised_plan(text)
     if changed_plan and not denial:
-        proposals.extend(_plan_disputes(text, records, key))
+        proposals.extend(plan_updates(text, records, key))
     plain = prose(text)
     uncertain = bool(correction) or any(w in plain for w in _UNCERTAIN)
     if denial and not uncertain:
@@ -700,7 +717,8 @@ def proposals_for(message, key='', *, records=()):
         if safe_personal(choice, key, limit=160):
             proposals.append(personal_record('event', choice, pending=uncertain))
     preceding_event = None
-    parts = list(progress_clauses(text))
+    limited = limited_agreement(text)
+    parts = [(limited, '')] if limited else list(progress_clauses(text))
     for index, (phrase, separator) in enumerate(parts):
         preceding, preceding_event = preceding_event, None
         if len(proposals) >= 4 or phrase in choices or '…' in phrase or (denial and phrase == denial.phrase):
@@ -1124,5 +1142,7 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
         label = plan_date(r, today=today)
         if label:
             note['约好活动的日期'] = label
+            if r.origin == 'rescheduled':
+                note['这次约定'] = '已核对改期后的时间'
         return note
     return [describe(r) for _, r in ranked[:3]]

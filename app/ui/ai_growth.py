@@ -19,6 +19,7 @@ from app.ui.ai_forget import MemoryRemovalDialog
 
 _KINDS = {'preference': '偏好', 'event': '共同经历', 'habit': '交流习惯'}
 _ORIGINS = {'chat': '对话中明确提到', 'feedback': '对话中的直接反馈', 'model': '模型建议', 'approval': '你喜欢的说法',
+            'reschedule': '改期待核对', 'rescheduled': '已确认改期',
             'reference': '作品名待核对', 'answer': '根据上一问补全的偏好',
             'confirmed': '手动确认', 'manual': '手动调整', 'reset': '恢复默认', 'correction': '对话中更正'}
 _TABS = ('偏好与经历', '交流习惯', '待确认', '已替换')
@@ -35,6 +36,8 @@ def _label(text=''):
 def _title(r):
     if r.origin == 'rescope':
         return '更改场合 · ' + habit_label(r.key, r.enabled)
+    if r.origin == 'reschedule':
+        return '核对改期 · ' + r.text
     if r.origin == 'choose_event':
         return '选择' + record_label(r, short=True) + ' · ' + r.text.replace('\n', ' ')
     if r.origin == 'dispute':
@@ -344,6 +347,8 @@ class GrowthDialog(QDialog):
         self.affected.clear()
         self.affected.hide()
         dispute = r and r.origin == 'dispute'
+        move = r and r.origin == 'reschedule'
+        self.revision_label.setText('改期后' if move else '更正后（可编辑）')
         self.remove.setVisible(bool(r))
         self.apply_button.setVisible(bool(r))
         self.editor.setVisible(bool(r and r.kind != 'habit'))
@@ -404,7 +409,7 @@ class GrowthDialog(QDialog):
             if reason:
                 evidence = f'\n这条内容可能{reason}，聊天时会跳过。'
         if r.version in self.paused_records:
-            evidence = '\n这条' + record_label(r, short=True) + '已暂停引用。到“待确认”选择保留或撤下，也可以在这里修改。'
+            evidence = '\n这条' + record_label(r, short=True) + '已暂停引用。请到“待确认”核对，也可以在这里修改。'
         if r.origin == 'approval' and r.state == 'pending' and keep_style(r.evidence):
             evidence += '\n根据上一轮的临时要求提出，确认后才会长期使用。'
         if r.origin == 'answer' and r.state == 'pending':
@@ -430,7 +435,15 @@ class GrowthDialog(QDialog):
         self.scope_changed(self.scope.currentIndex())
         if r.targets:
             choose = r.origin == 'choose_event'
-            if choose:
+            if move:
+                one = len(r.targets.split()) == 1
+                note = ('核对前暂停引用原约定。' if one else '原约定都还在。请先选要改期的那一场。')
+                self.detail.setText(f'你说过　{r.evidence}\n{note}这里只更新记忆。')
+                self.original.setAccessibleName('要改期的原约定')
+                self.original.setPlaceholderText('选择要改期的那一场')
+                self.editor.setAccessibleName('改期后的约定')
+                self.remove.setText('保留原约定')
+            elif choose:
                 label = record_label(r, short=True)
                 self.detail.setText(f'你说过　{r.text}\n有几次{label}很相似，尚未撤下任何一条。请选中要撤下的那次，或全部保留。')
                 self.original.setAccessibleName('选择要撤下的' + label)
@@ -497,6 +510,13 @@ class GrowthDialog(QDialog):
             return
         chosen = self.original.currentData()
         source = next((row for row in self.records if row.version == chosen), None)
+        if r.origin == 'reschedule':
+            self.editor.setPlainText('　'.join(filter(None, [plan_date(r), r.text])))
+            self.editor.setReadOnly(True)
+            self.original.setToolTip(source.text if source else '')
+            self.apply_button.setEnabled(bool(source))
+            self.apply_button.setText('确认改期' if source else '先选原约定')
+            return
         if r.origin == 'choose_event':
             self.editor.setPlainText(source.text if source else '')
             self.editor.setReadOnly(True)
@@ -528,7 +548,7 @@ class GrowthDialog(QDialog):
         self.update_affected()
 
     def edited_record(self, row):
-        if row.state == 'replaced':
+        if row.state == 'replaced' or row.origin == 'reschedule':
             return None
         if row.kind != 'habit':
             return personal_record(row.kind, self.editor.toPlainText())
@@ -614,6 +634,9 @@ class GrowthDialog(QDialog):
             if r not in self.rows:
                 self.items.setCurrentRow(-1)
             return
+        if r.origin == 'reschedule':
+            self.removed('已更新约定的时间。可以在“已替换”中恢复原约定。')
+            return
         self.refresh('已更新本机记录。' if self.saved_mode != 'off' else '已保存，恢复读写后生效。')
 
     def delete(self):
@@ -628,6 +651,8 @@ class GrowthDialog(QDialog):
             self.store.change(r, 'delete')
             if r.origin == 'rescope':
                 self.refresh('已保留原记录，适用场合没有改变。')
+            elif r.origin == 'reschedule':
+                self.refresh('已保留原约定。')
             elif r.origin == 'choose_event':
                 self.refresh('已保留全部原' + record_label(r, short=True) + '。')
             elif r.origin == 'dispute':
