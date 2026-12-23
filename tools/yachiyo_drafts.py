@@ -27,6 +27,15 @@ class Scene:
     turns: tuple
 
 
+@dataclass(frozen=True)
+class Reading:
+    code: str
+    state: str
+    question: str
+    original: str
+    current: str
+
+
 def read_book(source=SOURCE):
     blocks = source.read_text('utf8').strip().split('\n## ')[1:]
     scenes = []
@@ -185,6 +194,18 @@ class RewriteBook:
 
     def revised(self):
         return [code for code, value in self.lines.items() if value != self.original[code]]
+
+    def reading(self, scene):
+        """Immutable local preview, keeping rejected questions out of both columns."""
+        rows = []
+        for turn in scene.turns:
+            code = turn.code
+            state = self.status(code)
+            if state == 'unsuitable':
+                rows.append(Reading(code, state, '', '', ''))
+            else:
+                rows.append(Reading(code, state, turn.question, turn.answer, self.lines.get(code, turn.answer)))
+        return tuple(rows)
 
     def excerpt(self, scene):
         """Caller chooses a scene and explicitly copies reviewed lines only."""

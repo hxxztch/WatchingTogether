@@ -27,7 +27,8 @@ FIXED = {
     'tools/yachiyo_drafts.py', 'tools/yachiyo_draft_editor.py', 'evaluations/yachiyo/dialogue_01.md',
 }
 # Optional additions. Checkpoints created before these features remain usable.
-EXTRA_FILES = {'evaluations/yachiyo/dialogue_02.md', 'tools/yachiyo_comparisons.py'}
+EXTRA_FILES = {'evaluations/yachiyo/dialogue_02.md', 'tools/yachiyo_comparisons.py',
+               'tools/yachiyo_draft_previews.py'}
 LIVE_TOPICS = {
     'X275': '谁给我报了名', 'X276': '陪我生会儿气', 'X277': '就是气他们没问', 'X278': '不用替我生气啦',
     'X279': '这次来商量办法', 'X280': '还没说缘由', 'X281': '我还挺高兴的', 'X282': '没有人替我报名',

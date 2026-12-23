@@ -3,46 +3,12 @@ import sqlite3
 
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
-from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QTabBar, QVBoxLayout)
+from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
+                               QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QTabBar, QVBoxLayout)
 
-from app.ui.ai_trial import TrialPane, label
-from app.ai_edition import Preview
+from app.ui.ai_trial import label
+from tools.yachiyo_draft_previews import LinePreview, ScenePreview, button
 from tools.yachiyo_drafts import BOOKS, RewriteBook
-
-
-def button(title, action):
-    widget = QPushButton(title)
-    widget.setAutoDefault(False)
-    widget.clicked.connect(action)
-    return widget
-
-
-class LinePreview(QDialog):
-    def __init__(self, parent, turn, text):
-        super().__init__(parent)
-        self.setWindowTitle('第 ' + turn.code + ' 轮 · 看逐句节奏')
-        self.resize(520, 376)
-        layout = QVBoxLayout(self)
-        grid = QGridLayout()
-        layout.addLayout(grid, 1)
-        self.pane = pane = TrialPane('八千代', Preview.current(), grid, 0)
-        for widget in (pane.heading, pane.summary, pane.info, pane.send_button):
-            widget.hide()
-        grid.setRowStretch(2, 1)
-        self.info = label('离线预览，停顿和发送方式与日常聊天一致。')
-        layout.addWidget(self.info)
-        layout.addWidget(button('回去改稿', self.reject))
-        pane.more.clicked.connect(lambda: pane.advance(on_done=self.finished_batch))
-        pane.reveal.clicked.connect(lambda: pane.advance(all_parts=True, on_done=self.finished_batch))
-        pane.add(turn.question, text, on_done=self.finished_batch)
-
-    def finished_batch(self):
-        self.info.setText('还有下文，可以接着看。' if self.pane.pending else '这轮说完啦。')
-
-    def done(self, result):
-        self.pane.clear()
-        super().done(result)
 
 
 class BookReviewDialog(QDialog):
@@ -304,6 +270,8 @@ class DraftEditor(QDialog):
         self.heading = QLabel()
         self.heading.setObjectName('cardTitle')
         head.addWidget(self.heading, 1)
+        self.read_segment = button('连读本段', self.preview_scene)
+        head.addWidget(self.read_segment)
         self.back = button('上一段', lambda: self.move_scene(-1))
         self.forward = button('下一段', lambda: self.move_scene(1))
         head.addWidget(self.back)
@@ -534,6 +502,14 @@ class DraftEditor(QDialog):
         self.notice.setText('有未保存的改动。切换情境会保留草稿。' if book.changed else
                             f"保留 {counts['kept']}   改写 {counts['edited']}   删答 {counts['removed']}   待评 {counts['pending']}"
                             if reviewed else '这些是预先写好的对话，改稿不调用接口。')
+
+    def preview_scene(self):
+        dialog = ScenePreview(self, self.scene.title, self.book.reading(self.scene))
+        try:
+            if dialog.exec() == QDialog.Accepted and dialog.target is not None:
+                self.fields[dialog.target].setFocus()
+        finally:
+            dialog.deleteLater()
 
     def preview(self, row):
         dialog = LinePreview(self, self.scene.turns[row], self.fields[row].toPlainText().strip())

@@ -171,6 +171,26 @@ class DraftTests(TestCase):
         self.assertEqual(RewriteBook().unsuitable, set())
         self.assertNotIn('过期窗口'.encode(), b.path.read_bytes())
 
+    def test_script_reading_is_a_local_snapshot_with_explicit_gaps(self):
+        b = RewriteBook()
+        scene = b.scenes[0]
+        pending = b.reading(scene)
+        self.assertTrue(all(row.state == 'pending' and row.current == row.original for row in pending))
+        self.assertFalse(b.changed)
+        b.lines.update({'01': '我把这句改了。\n下一句也改了。', '02': ''})
+        b.mark_unsuitable('03')
+        edited, deleted, skipped = b.reading(scene)
+        self.assertEqual((edited.original, edited.current), (b.original['01'], b.lines['01']))
+        self.assertEqual((deleted.question, deleted.current), (scene.turns[1].question, ''))
+        self.assertEqual(deleted.original, b.original['02'])
+        self.assertEqual((skipped.state, skipped.question, skipped.original, skipped.current),
+                         ('unsuitable', '', '', ''))
+        b.lines['01'] = b.original['01']
+        self.assertEqual(b.reading(scene)[0].state, 'kept')
+        self.assertNotEqual(edited.current, b.lines['01'])
+        self.assertEqual(pending[2].question, scene.turns[2].question)
+        self.assertFalse(b.path.exists())
+
     def test_book_review_status_and_atomic_subset(self):
         for source in BOOKS.values():
             b = RewriteBook(source)

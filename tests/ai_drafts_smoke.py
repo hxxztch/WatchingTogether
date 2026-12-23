@@ -12,7 +12,74 @@ from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 from tools.yachiyo_draft_editor import BookReviewDialog, DraftEditor, LinePreview
 from tools.yachiyo_drafts import BOOKS, RewriteBook
+from tools.yachiyo_draft_previews import ScenePreview
 from tools.yachiyo_experience import STYLE
+
+
+def check_sequence(w, app):
+    w.fields[0].setPlainText('第一句。\n第二句。\n第三句。\n第四句。\n第五句。')
+    w.skips[1].click()
+    w.fields[2].clear()
+    before = (dict(w.book.lines), set(w.book.unsuitable))
+    rows = w.book.reading(w.scene)
+    view = ScenePreview(w, w.scene.title, rows)
+    view.resize(720, 410)
+    view.show()
+    app.processEvents()
+    left, right = view.panes
+    assert all(p.reply_timer.isActive() and p.transcript.dots.isVisible() for p in view.panes)
+    assert all(1000 <= p.reply_timer.interval() <= 5000 for p in view.panes)
+    view.pause.click()
+    assert len(view.stopped) == 2
+    assert not any(p.reply_timer.isActive() or p.transcript.dots.isVisible() for p in view.panes)
+    view.pause.click()
+    assert all(p.reply_timer.isActive() for p in view.panes)
+    assert view.index == 0 and right.pending
+    while left.speech:
+        left.show_part()
+    assert not view.gap.isActive() and '第五句' not in right.transcript.toPlainText()
+    while right.speech:
+        assert 1 <= right.reply_timer.interval() <= 5000  # The resumed sentence keeps only its remaining time.
+        right.show_part()
+    assert '第五句' in right.transcript.toPlainText() and view.gap.isActive()
+    view.pause.click()
+    assert not view.gap.isActive()
+    view.pause.click()
+    assert view.gap.isActive()
+    view.next_question()
+    assert view.gap.isActive() and view.index == 1
+    for p in view.panes:
+        text = p.transcript.toPlainText()
+        assert '跳过此轮' in text and w.scene.turns[1].question not in text and w.scene.turns[1].answer not in text
+    view.next_question()
+    assert view.index == 2 and '本轮删答' in right.transcript.toPlainText()
+    assert not right.reply_timer.isActive() and left.reply_timer.isActive()
+    while left.speech:
+        left.show_part()
+    assert not view.gap.isActive() and not view.pause.isEnabled()
+    timed = [p.transcript.toPlainText() for p in view.panes]
+    view.again.click()
+    assert view.index == 0 and '第五句' not in right.transcript.toPlainText()
+    view.pause.click()
+    view.full.click()
+    assert timed == [p.transcript.toPlainText() for p in view.panes]
+    assert not view.stopped and not view.gap.isActive()
+    view.again.click()
+    view.reject()
+    assert not any(p.reply_timer.isActive() or p.speech or p.pending or p.history for p in view.panes)
+    assert not view.gap.isActive() and not view.stopped
+
+    def jump(dialog):
+        dialog.jumps[2].click()
+        return dialog.result()
+
+    with patch.object(ScenePreview, 'exec', jump):
+        w.read_segment.click()
+    assert w.focusWidget() == w.fields[2]
+    assert (w.book.lines, w.book.unsuitable) == before and not w.book.path.exists()
+    for i in range(3):
+        w.reset(i)
+    assert not w.book.changed
 
 
 def check_book_review(w, app):
@@ -99,6 +166,7 @@ def run():
     app.processEvents()
     assert not w.book.path.exists() and not w.save_button.isEnabled()
     assert w.sets.count() == 2 and w.book.source == BOOKS['02']
+    check_sequence(w, app)
     check_book_review(w, app)
     # Check every scene at the smallest supported window and at the usual size.
     for width, height in ((810, 625), (970, 744)):
