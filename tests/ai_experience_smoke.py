@@ -272,6 +272,38 @@ def check_trial_interruption(ui, meta, deck):
             assert w.last[:2] == (('', draft) if changed else (key, q))
             assert len(w.pane.history) == len(prior) + (4 if stage == 'partial' else 2)
             assert service.call_count == 2 and not Feedback().path.exists()
+            if stage == 'first':
+                acknowledged = w.last
+                for saved in (False, True):
+                    if saved:
+                        w.saved = acknowledged
+                    w.input.setPlainText(draft)
+                    start(w)
+                    w.collect()
+                    assert not w.rate.isEnabled()
+                    w.stop.click()
+                    assert w.last == acknowledged and w.rate.isEnabled() != saved
+                    assert w.input.toPlainText() == draft and w.pane.history[-1]['role'] == 'assistant'
+                    if not saved:
+                        with patch('tools.yachiyo_experience.Rate') as review:
+                            review.return_value.exec.return_value = 0
+                            w.rate.click()
+                            assert review.call_args.args[1:] == acknowledged
+                assert service.call_count == 4 and not Feedback().path.exists()
+            if stage == 'partial':
+                # Resuming a paused answer is local. Cancelling it before a
+                # new line appears must not make a saved answer rateable again.
+                w.pane.add('还有呢？', '先是一场雨。\n后来才听见了鼓声。', one_sentence=True)
+                w.record('')
+                assert w.pane.pending
+                w.saved = w.last
+                w.rate.setEnabled(False)
+                snapshot = w.last
+                w.advance(False)
+                assert w.waiting and w.pane.speech
+                w.stop.click()
+                assert w.last == w.saved == snapshot and not w.rate.isEnabled()
+                assert not w.pane.pending and not w.waiting and service.call_count == 2
         w.reject()
 
 

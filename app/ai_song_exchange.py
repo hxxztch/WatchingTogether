@@ -9,10 +9,11 @@ from app.ai_turn import QUOTED_SPEECH, requests_verbatim
 _PEOPLE = re.compile(r'我妈|家人|同桌|朋友|同学|同事|闺蜜|室友|阿姨|姐姐|妹妹|母亲|妈妈|女儿|女孩|女生|女友|前任|表姐|表妹|邻居|队友|粉丝|别人|另一位|其他人')
 _KNOWN = re.compile(r'彩[叶葉](?:和我|跟我)?(?:一直|也)?是(?:我|你)?的?(?:最好|好)?的?朋友|我(?:的)?好?朋友彩[叶葉]')
 _OTHER = re.compile(r'《(?!\s*(?:remember|リメンバー)\s*》)|remember\s+me\b|另(?:一首|一支|一段)|别的歌|换首|翻唱|二创|同名|我自己写的歌', re.I)
+TITLE_INTRO = r'[,，。.\s]*(?:名字|歌名)?(?:也|就)?(?:叫做?|取名[叫为]?|名叫|起名[叫为]?)\s*'
 _OWN = re.compile(
     r'我(?:自己|刚|以前|昨天|最近|也|还){0,3}(?:写|创作|编|有)(?:了|过|好)?一?首(?:同名的)?'
-    r'(?:新?歌[,， ]*(?:名字)?(?:也?叫|取名|名叫|就?叫做))?这首歌|'
-    r'我(?:自己)?写的(?:歌[,， ]*(?:也?叫|叫做))?这首歌|我的这首歌(?:终于|刚)?写(?:完|好)了')
+    rf'(?:新?歌{TITLE_INTRO})?这首歌|'
+    rf'我(?:自己)?写的(?:歌{TITLE_INTRO})?这首歌|我的这首歌(?:终于|刚)?写(?:完|好)了')
 _CREDIT = re.compile(r'电影里|现实|真实|制作|署名|作词|作曲|作者|填词人|原唱|声优|原著|原作|小说|出处|官方|查一|搜索|搜一|联网|网页|歌词原文|翻译|创作团队')
 _TURN_ASIDE = re.compile(r'别(?:再|总|老)?(?:提|讲|聊|说)|先不聊|不想听|不想聊|不说了|不是(?:那首|这首|你的|说)?[《〈]?(?:remember|リメンバー)|换个话题|另外一首', re.I)
 _TITLE = re.compile(r'(?:[《〈]?\s*(?:remember|リメンバー)\s*[》〉]?|(?:你|八千代)的出道曲)', re.I)
@@ -96,6 +97,11 @@ def _song(text):
 
 def _own_song(text):
     return (_OWN.search(_TITLE.sub('这首歌', text)) and not re.search(r'[?？]|吗|要是|如果|假如|翻唱', text))
+
+
+def listener_song_title(text):
+    """Preserve the listener's authorship when the conversation names Remember."""
+    return bool(_song(text) and _own_song(text))
 
 
 def _someone_else(text):

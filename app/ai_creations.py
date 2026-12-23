@@ -2,6 +2,7 @@
 import re
 
 from app.ai_social import SocialTurn
+from app.ai_song_exchange import TITLE_INTRO, listener_song_title
 from app.ai_turn import QUOTED_SPEECH, another_speaker, quoted_translation, requests_verbatim, without_titles
 
 
@@ -14,7 +15,7 @@ _SELF = re.compile(_TIME + r'(?:我' + _NOW + r'{0,6}|(?:刚刚?|终于|第一�
 _ART = r'(?:首歌|首曲子|曲子|旋律|乐曲|小调|小样|首新歌|首自己的歌|动画|短片|动图|表情包|幅画|插画)'
 # Require completion, not "我在写一首歌", and keep the noun whole. A song
 # title, an essay about a song and the first frame are different creations.
-_END = r'(?=$|[。，,、！!…啦了呢啊呀哟～~ ]|给你|送你|以后|之后|的时候|用的|只用)'
+_END = r'(?=$|[。，,、！!…啦了呢啊呀哟～~\s]|越[听看]越|给你|送你|以后|之后|的时候|用的|只用)'
 _MEASURE = r'(?:第一次做的|第[一二三两0-9]+|自己(?:写的|做的|的)?|人生|很短的|[一这那我新小部张幅段个支版的]){0,6}'
 _MADE = re.compile(r'(?:给(?:自己|你|朋友))?(?:写|编|做|画|剪|谱|录)(?:完了?|好了?|出了?|成了?|了)'
                    + _MEASURE + _ART + _END + r'|(?:把)?' + _MEASURE + _ART +
@@ -25,7 +26,7 @@ _COVER = re.compile(r'(?:(?:录制?|弹|唱|翻唱|哼|演奏|翻弹)(?:完|好|
                     r'|把' + _SONG + r'(?:的.{1,8})?(?:改|唱|录|翻唱|弹|编|做|换|哼)(?:成|完|好|了|出|过|到))', re.I)
 _OTHER = re.compile(_TIME + r'(?:[他她]们?|(?:我[家的]?)?(?:室友|同学|同桌|朋友|同事|哥哥?|弟弟?|姐姐?|妹妹?|队友|邻居))'
                     + _NOW + r'{0,5}')
-_COMPARISON = re.compile(r'(?:[，,。！？?! ]|^)(?:那|小八[，, ]*)?你(?:在录|录|当时|那(?:时|天|次)|原来唱|唱原版|唱的那)'
+_COMPARISON = re.compile(r'(?:[，,。！？?!\s]|^|(?=你(?:当时|那时|那天)))(?:那|小八[，, ]*)?你(?:在录|录|当时|那(?:时|天|次)|原来唱|唱原版|唱的那)'
                          r'.{0,16}(?:[？?]|吗|呢|几遍|是不是|有没有)')
 _LIMIT = re.compile(r'(?:是啊|对呀|其实|说起来|我|可惜|可是?|只不过|但是|不过|还是|就|呢|啦|啊|[，, ]){0,8}'
                     r'(?:只会|总共就会|就会|一共只会|只用了?|只用上了|会的只有|用上了(?:自己)?会的(?:全部)?)'
@@ -41,9 +42,27 @@ _UNRELATED = re.compile(r'如果|假如|要是|本来想|不是我|我没|我不
                         r'记住|以后(?:别|不|请|都|叫|喊)|不想提|不想说|不想聊|别这么|别再|不开心|好难过|很难过|伤心|受伤|摔伤|出事|求助|着急|害怕|很痛苦')
 
 
+_WORK_TITLE = re.compile(TITLE_INTRO + r'(?:remember|リメンバー|…)[。！!.~～ ]*$', re.I)
+
+
 def _line(text):
     line = re.sub(r'《\s*(?:remember|リメンバー)\s*》', 'remember', text.strip(), flags=re.I)
-    return re.sub(r' *… *', '…', without_titles(line))
+    line = re.sub(r' *… *', '…', without_titles(line))
+    # A title or a reaction may follow the completed work with no comma.
+    # Separate only the hint text, never the message sent to the model.
+    speaker = _SELF.match(line)
+    if speaker:
+        action = line[speaker.end():]
+        name = _WORK_TITLE.search(action)
+        if name and _MADE.fullmatch(action[:name.start()]):
+            return line[:speaker.end() + name.start()]
+        piece = _MADE.match(action)
+        if piece:
+            end = speaker.end() + piece.end()
+            tail = line[end:].lstrip()
+            if tail and tail[0] not in '，,。！!' and (_LIMIT.match(tail) or tail.startswith(('越看越', '越听越'))):
+                return line[:end] + '，' + tail
+    return line
 
 
 def _performance(action):
@@ -156,6 +175,9 @@ def shared_work(question, recent=()):
     """Offer one reaction at a time. A short follow-up needs contiguous evidence."""
     if (not 3 <= len(question) <= 145 or another_speaker(question) or QUOTED_SPEECH.search(question)
             or quoted_translation(question) or requests_verbatim(question)):
+        return None
+    if listener_song_title(question):
+        # Let the specific song exchange distinguish the two songs.
         return None
     line = _line(question)
     current = _work(line)

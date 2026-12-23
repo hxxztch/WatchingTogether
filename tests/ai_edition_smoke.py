@@ -1009,7 +1009,68 @@ def main():
                     assert single.title not in request and single.uid not in request and sentinel not in request
                     assert panel.allow_note.isEnabled()
             assert panel.evaluate.isEnabled() == (value == question)
+            if value != question:
+                # An unseen answer using a note must never qualify the previous
+                # unrelated pair for evaluation, even after it reached the timer.
+                old_inputs = [p.last_input for p in panel.panes]
+                old_histories = [list(p.history) for p in panel.panes]
+                prior_info, basis = panel.right.info.text(), panel.input_basis()
+                marker = '本条提问不带入后续对话'
+                assert all(old_inputs) and not panel.used_note and basis
+                for stage in ('waiting', 'failure', 'first', 'draft'):
+                    draft = '我想先改一下这个问题。'
+                    panel.message.setPlainText(question)
+                    with patch('app.ai_assistant._open_chat', return_value=reply('这句还没显示。')) as api:
+                        if stage == 'failure':
+                            api.side_effect = ValueError('synthetic error')
+                        panel.right.send_button.click()
+                        panel.worker.join(6)
+                        assert not panel.worker.is_alive()
+                        if stage != 'waiting':
+                            panel.collect()
+                        if stage in ('draft', 'first'):
+                            assert panel.destination is panel.right and panel.right.speech
+                            assert not panel.used_note and not panel.evaluate.isEnabled()
+                            if stage == 'draft':
+                                panel.message.setPlainText(draft)
+                        if stage != 'failure':
+                            panel.stop.click()
+                        assert api.call_count == 1
+                    assert old_histories == [p.history for p in panel.panes]
+                    assert old_inputs == [p.last_input for p in panel.panes] and panel.input_basis() == basis
+                    assert not panel.used_note and not panel.evaluate.isEnabled()
+                    assert panel.message.toPlainText() == (draft if stage == 'draft' else question)
+                    assert panel.last == value and panel.right.info.text() == prior_info
+                    assert marker in panel.right.transcript.toPlainText() and marker not in panel.left.transcript.toPlainText()
+                    assert '这句还没显示' not in panel.right.transcript.toPlainText()
+                    assert not panel.right.reply_timer.isActive() and not panel.right.speech
         assert '已附这条笔记' in panel.right.info.text() and not panel.left.preview.notes
+        # The first visible line commits the metadata even if a later one
+        # is stopped. A cancelled retry leaves the rated pair available.
+        ready_info = panel.right.info.text()
+        previous = panel.right.last_input
+        for partial in (False, True):
+            follow = '那你刚刚听到了什么？'
+            panel.message.setPlainText(follow)
+            with patch('app.ai_assistant._open_chat', return_value=reply('咦，你也听见啦？\n我还以为只有小八听见了呢。')) as api:
+                panel.right.send_button.click()
+                panel.worker.join(5)
+                panel.collect()
+                assert api.call_count == 1 and panel.right.speech
+                assert panel.right.last_input == previous and panel.right.info.text() == ready_info
+                assert panel.last == question and not panel.evaluate.isEnabled()
+                if partial:
+                    panel.right.show_part()
+                    assert panel.last == follow and panel.right.last_input != previous and panel.right.speech
+                panel.stop.click()
+            assert panel.used_note and panel.evaluate.isEnabled() != partial
+            if partial:
+                assert panel.right.history[-1]['content'].strip() == '咦，你也听见啦？'
+                assert '只有小八听见' not in panel.right.transcript.toPlainText()
+                assert not panel.message.toPlainText()
+            else:
+                assert panel.right.last_input == previous and panel.right.info.text() == ready_info
+                assert panel.last == question and panel.message.toPlainText() == follow
         panel.allow_note.click()
         assert not panel.left.history and not panel.right.history and not panel.used_note
         assert not panel.right.send_button.isEnabled() and not panel.evaluate.isEnabled()

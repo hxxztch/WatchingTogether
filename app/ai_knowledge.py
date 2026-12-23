@@ -11,7 +11,7 @@ from app.ai_story import (IROHA_SCENES, before_departure, focused_topics, iroha_
                           linked_moment, origin_followup, origin_memory, return_motive, return_song,
                           reunion_topics, song_followup, story_moments, unrelated_voyage)
 from app.ai_taste import TASTE, her_food_question, her_food_turn
-from app.ai_turn import QUOTED_SPEECH, expand_previous, reference_scope, singing_now, without_declined_detail, without_titles
+from app.ai_turn import QUOTED_SPEECH, expand_previous, reference_scope, singing_now, titles, without_declined_detail, without_titles
 
 OUTLOOK_HEADING = '【从经历延伸出的日常偏好】'
 SOURCES_HEADING = '【资料来源】'
@@ -809,6 +809,44 @@ def wants_sources(question):
             '出处', '来源', '参考资料', '页码', '出自哪', '小说哪一章', '小说哪一页', '搜索', '查一下',
             '查查', '查证', '核实', '联网', '网页链接',
             'source', 'citation', 'search', 'look up', 'verify')))
+
+
+def continued_story(prefs, question):
+    """A request to go on can recover one named public story, never a new subject."""
+    if (not question or len(question) > 220 or wants_sources(question)
+            or QUOTED_SPEECH.search(question) or declined_story(question)):
+        return None
+    if titles(question) - {'remember', 'リメンバー'}:
+        return None
+    # First person can introduce an invitation. It cannot establish a joint
+    # memory, a listener's own song or who a relative was singing to.
+    plain = re.sub(r'(?:给|跟|向)我(?=[讲说聊介])|告诉我|我(?:还|很|就)?想(?:听|知道)|我(?:很|非常|好)?喜欢(?:你的)?',
+                   '', without_titles(question))
+    if re.search(r'我|别再?|不想|不用|不要|假如|要是|如果|朋友|同学|同事|妈妈|爸爸|'
+                 r'记住|以后|同名|续写|仿写|录音|第.{0,5}秒|翻唱|练习|编一', plain):
+        return None
+    entries = select_knowledge_entries(prefs, question=question)
+    base = [item for item in entries if item['id'] in CHAT_BASE_IDS]
+    candidates = [item for item in entries if item['id'] not in CHAT_BASE_IDS and item.get('scope') != 'production']
+    if not candidates:
+        return None
+    focus = story_focus(question, entries)
+    if focus:
+        single = next((item for item in candidates if item.get('recall') == focus), None)
+        if single:
+            return base + [dict(single, chat_text=focus)]
+    if not (invited_history(question) and re.search(
+            r'说说|聊聊|讲讲|讲一讲|说一说|当时|小时候|为什么|是怎么|怎么会|故事|谁写|写给谁|后来', plain)):
+        return None
+    if len(candidates) == 1:
+        return base + candidates
+    story = next((item for item in candidates if item['id'] == 'remember_story'), None)
+    if {item['id'] for item in candidates} <= {'remember', 'remember_story', 'remember_memory'}:
+        if not story and '故事' in plain:
+            story = next((item for item in load_knowledge()['entries'] if item['id'] == 'remember_story'), None)
+        if story and story.get('recall'):
+            return base + [dict(story, chat_text=story['recall'])]
+    return None
 
 
 def story_focus(question, entries):

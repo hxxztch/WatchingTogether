@@ -1,6 +1,7 @@
 """Separate spoken chat from unrequested stage directions, then time the speech."""
 import re
 
+from app.ai_calls import LOCAL_ADDRESS
 from app.ai_dialogue_examples import original_dialogue_requested
 from app.ai_knowledge import wants_sources
 from app.ai_persona import quiet_guidance, reply_correction, rephrase_only, restatement_request, split_voice_feedback
@@ -52,8 +53,14 @@ _WAIT = re.compile(r'^(?:八千代[，,、 ]*)?(?:等一下|等等|先等等|等
 _STOP = re.compile(r'^(?:八千代[，,、 ]*)?(?:请|麻烦你)?(?:先)?'
                    r'(?:别说了|别讲了|不用说了|不用讲了|不用再说了|别继续了|说到这|讲到这|打住|停一下)'
                    r'(?:里|就好|就行|吧|啦|了)*[。！!，,、\s]*')
-_CONTINUE = re.compile(r'(?:八千代[，,、 ]*)?(?:你|请你|请)?(?:接着[说讲]|往下[说讲]|继续[说讲]?)'
-                       r'[吧呀啊啦。！!…~～\s]*')
+_RESUME_LEAD = (r'(?:好了|好啦|我回来了|我好了|我(?:今天|现在)?(?:不太?想说话|先不说|没心情说话)|还是刚才那件事)'
+                r'[，,。！!…\s]*')
+# The name may come before or after the greeting. Still require an entire
+# invitation, never “接着播放”, a new question or a line of quoted dialogue.
+_CONTINUE = re.compile(
+    rf'(?:(?:{_RESUME_LEAD})?(?:{LOCAL_ADDRESS})?|{LOCAL_ADDRESS}{_RESUME_LEAD})'
+    r'(?:(?:你|请你|请)?(?:接着(?:刚才的?)?[说讲]|往下[说讲]|继续[说讲]?)'
+    r'(?:下去)?|我(?:还)?想(?:接着|继续)听)[吧呀啊啦。！!…~～\s]*')
 _NEXT_QUESTION = re.compile(
     r'(?:八千代[，,、 ]*)?(?:请你|请|你)?(?:继续问|接着问|再问(?:我)?一?个(?:问题)?|下一个问题|下一问)'
     r'[吧啊呀啦。！!~～\s]*')
@@ -73,7 +80,7 @@ _ASK_APPROVAL = re.compile(
 
 
 def continue_reply(message):
-    """Only a standalone request while a long answer is waiting is local."""
+    """A standalone invitation can reveal an existing remainder or resume ordinary speech."""
     return bool(_CONTINUE.fullmatch(message.strip()))
 
 

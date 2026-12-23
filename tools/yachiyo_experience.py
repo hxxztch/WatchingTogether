@@ -1005,6 +1005,7 @@ class Window(QDialog):
         self.status.setText('演示内容不会发给模型。' + ('发送草稿才会调用接口。' if self.transport['api_key'] else '当前接口未配置。'))
 
     def say(self, part):
+        self.spoke_this_batch = True
         self.pet.set_state('speaking', part)
 
     def delivered(self):
@@ -1092,6 +1093,8 @@ class Window(QDialog):
         self.timer.start()
 
     def busy(self, value):
+        if value:
+            self.spoke_this_batch = False
         self.waiting = value
         self.inspection_available()
         self.pane.transcript.set_waiting(value)
@@ -1121,24 +1124,19 @@ class Window(QDialog):
             self.pane.discard_tail()
             self.finish()
             if visible:
-                self.record(self.playing_case)
+                if self.spoke_this_batch:
+                    self.record(self.playing_case)
                 self.status.setText('已停止。只保留已经显示的内容。')
             else:
                 # Nothing reached the listener. A retry still belongs to the
                 # original topic if its wording and example history are intact.
                 self.active = self.playing_case
                 self.restore('第一句显示前已停止')
-                self.last = None
-                self.rate.setEnabled(False)
                 self.status.setText('已停止。发出的请求仍可能计费。')
             self.pet.set_state('idle')
 
     def restore(self, reason):
-        # The submitted question remains visible. Mark the gap like the
-        # main chat window, without inserting a fake answer into history.
-        self.pane.transcript.appendPlainText(reason + '，本条提问不带入后续对话。')
-        if not self.input.toPlainText().strip():
-            self.input.setPlainText(self.question)
+        self.pane.restore_prompt(reason, self.input, self.question)
 
     def collect(self):
         w = self.worker

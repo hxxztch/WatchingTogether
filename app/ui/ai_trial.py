@@ -40,6 +40,7 @@ class TrialPane:
     def __init__(self, title, preview, layout, column):
         self.history = []
         self.last_input = b''
+        self.on_first = None
         self.pending = deque()
         self.heading = label()
         self.heading.setStyleSheet('font-weight: 600; font-size: 16px;')
@@ -83,8 +84,14 @@ class TrialPane:
         self.send_button.setText('发给' + title)
 
     def add(self, question, answer, *, one_sentence=False, more_room=False, trial_input=b'',
-            user_visible=False, on_done=None, on_speech=None, **tags):
-        self.last_input = trial_input
+            user_visible=False, on_done=None, on_speech=None, on_first=None, **tags):
+        # Keep the previous comparison intact until the first line is visible.
+        def started():
+            self.last_input = trial_input
+            if on_first:
+                on_first()
+
+        self.on_first = started
         self.pending = deque([[answer]] if tags else delivery_batches(
             answer, question, one_sentence=one_sentence, more_room=more_room))
         self.history.extend([{'role': 'user', 'content': question}, {'role': 'assistant', 'content': '', **tags}])
@@ -119,6 +126,9 @@ class TrialPane:
         text = (part.strip() if self.history[-1].get('web_search') or self.history[-1].get('local_reference')
                 else display_part(part, self.history[-2]['content']))
         self.transcript.assistant(text)
+        first, self.on_first = self.on_first, None
+        if first:
+            first()
         if self.on_speech:
             self.on_speech(text)
         if self.speech:
@@ -137,7 +147,7 @@ class TrialPane:
         self.reply_timer.stop()
         if self.speech and self.history and not self.history[-1]['content']:
             del self.history[-2:]
-            self.last_input = b''
+        self.on_first = None
         self.speech.clear()
         self.on_done = self.on_speech = None
         self.transcript.set_waiting(False)
@@ -151,6 +161,12 @@ class TrialPane:
         self.history.clear()
         self.transcript.clear()
         self.info.clear()
+
+    def restore_prompt(self, reason, editor, question):
+        # Leave a visible gap, never a fake answer in the request history.
+        self.transcript.appendPlainText(reason + '，本条提问不带入后续对话。')
+        if not editor.toPlainText().strip():
+            editor.setPlainText(question)
 
     def start_from(self, pairs):
         """Display the agreed setup in full, without treating it as a reply from this version."""
@@ -730,14 +746,18 @@ class TrialDialog(QDialog):
     def cancel(self):
         if self.worker:
             self.worker.control.cancel()
-            if not self.message.toPlainText():
-                self.message.setPlainText(self.question)
+            self.destination.restore_prompt('已停止等待', self.message, self.question)
             self.finish()
             self.status.setText('已停止等待。本轮未加入试聊，已发送的请求仍可能计费。')
         elif self.destination:
-            self.destination.discard_tail()
+            pane = self.destination
+            if pane.on_first:
+                pane.restore_prompt('第一句显示前已停止', self.message, self.question)
+                self.status.setText('已停止。已发送的请求仍可能计费。')
+            else:
+                self.status.setText('已停止。只保留已经显示的内容。')
+            pane.discard_tail()
             self.finish()
-            self.status.setText('已停止。只保留已经显示的内容。')
 
     def collect(self):
         worker, pane = self.worker, self.destination
@@ -747,8 +767,7 @@ class TrialDialog(QDialog):
         self.worker = None
         try:
             if not worker.result or worker.error:
-                if not self.message.toPlainText():
-                    self.message.setPlainText(self.question)
+                pane.restore_prompt('未收到回复', self.message, self.question)
                 self.status.setText(worker.error or '没有收到回复。')
                 return
             if worker.query is not None:
@@ -756,20 +775,25 @@ class TrialDialog(QDialog):
                 for src in worker.result.sources:
                     pane.transcript.appendPlainText(f'[{src.number}] {src.title} {src.url}')
                 pane.info.setText('联网只使用查询和公开的搜索提示。')
+                self.last = self.question
             else:
-                pane.add(self.question, worker.result, one_sentence=worker.growth.one_sentence,
-                         more_room=worker.growth.more_room, trial_input=worker.growth.trial_input,
-                         user_visible=True, on_done=self.delivered)
                 refs = worker.growth.references
+                used = False
                 details = list(refs.edition_labels()) + list(refs.knowledge)
                 if self.allow_note is not None and pane is self.right:
                     used = bool(refs.author_notes)
-                    self.used_note = self.used_note or used
                     details.insert(0, '已附这条笔记' if used else '本轮未附笔记')
                 if refs.outlook:
                     details.append(refs.outlook)
-                pane.info.setText('本轮参考　' + ('、'.join(details) or '基础设定'))
-            self.last = self.question
+
+                def heard():
+                    self.last = self.question
+                    self.used_note = self.used_note or used
+                    pane.info.setText('本轮参考　' + ('、'.join(details) or '基础设定'))
+
+                pane.add(self.question, worker.result, one_sentence=worker.growth.one_sentence,
+                         more_room=worker.growth.more_room, trial_input=worker.growth.trial_input,
+                         user_visible=True, on_done=self.delivered, on_first=heard)
             if not pane.speech:
                 self.delivered()
         finally:

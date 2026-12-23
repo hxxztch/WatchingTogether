@@ -11,7 +11,8 @@ from app.ai_growth import GrowthTurn
 from app.ai_memory_store import MemoryStore
 from app.ai_persona import quiet_guidance
 from app.ai_providers import PROVIDERS
-from app.ai_reply import reply_interruption
+from app.ai_reply import continue_reply, reply_interruption
+from app.ai_trial import trial_route
 from app.ai_turn import active_request, current_topic, topic_transition
 
 
@@ -181,3 +182,125 @@ class QuietConversation(unittest.TestCase):
                 h = BEFORE + [dict(role='user', content=q)]
                 self.assertEqual(current_topic(h), h)
                 self.assertNotEqual(reply_interruption(q), 'stop')
+
+    def test_invitation_needs_an_entire_request_not_a_pause_after_hello(self):
+        history = pair('讲讲《Remember》的故事。', '那时候我还没听到这首歌。') + pair('等我一会儿。', '好呀。')
+        for sep in ('', ' ', '　', '，'):
+            for parts in (('好了', '小八', '接着讲吧。'), ('我回来了', '你接着说。'),
+                          ('我不想说话', '你接着讲吧。'), ('八千代', '我回来了', '接着说吧。'),
+                          ('月见八千代', '好啦', '你继续讲吧。')):
+                q = sep.join(parts)
+                with self.subTest(q=q):
+                    self.assertTrue(continue_reply(q))
+                    self.assertEqual(trial_route(q, history, True, '').kind, 'continue')
+                    self.assertEqual(trial_route(q, history, False, '').kind, 'chat')
+                    self.assertIn('他还想听你讲', self.packet(q, history))
+                    self.assertEqual(self.growth.references.knowledge, ('Remember与彩叶的歌',))
+        for q in ('我回来了接着播放', '你接着讲台上的人走了。', '好啦你继续忙吧。', '我不想说话你先听我唱。',
+                  '「我回来了接着说」这句该怎么翻译？', '小八我好了我想继续听那首歌。', '我回来了别继续说了。',
+                  '好了小八接着讲讲月读。', '先别用记忆你接着说吧。', '听到她问“好了你接着讲？”我笑了'):
+            with self.subTest(q=q):
+                self.assertFalse(continue_reply(q))
+                self.assertNotEqual(trial_route(q, history, True, '').kind, 'continue')
+
+    def test_a_second_clause_can_identify_the_artist_or_change_the_feeling(self):
+        origin = pair('给我讲讲《Remember》的故事。', '一开始我还没听过。')
+        for join in ('', ' ', '　', '，', '。'):
+            for first, second, cue in (
+                    ('我刚剪完一部短片', '越看越不满意。', '别急着替他下结论'),
+                    ('我自己做了一部动画', '只用了两种颜色。', '做成了什么'),
+                    ('我写了一首歌', '也叫《Remember》。', '自己的同名歌'),
+                    ('我录《Remember》的时候有点紧张', '你当时也这样吗？', '确认演唱或录音的细节')):
+                q = first + join + second
+                with self.subTest(q=q):
+                    self.assertIn(cue, self.packet(q, []))
+                    self.assertFalse(self.growth.references.knowledge)
+                    if '同名歌' in cue:
+                        self.packet('接着说吧。', origin + pair(q, '原来你也写了一首。'))
+                        self.assertNotIn('Remember与彩叶的歌', self.growth.references.knowledge)
+        for q in ('我刚剪完一部短片的片头。', '她剪完一部短片越看越不满意。', '我打算做一部动画只用两种颜色。',
+                  '如果我写了一首歌也叫《Remember》呢？', '「我写了一首歌也叫《Remember》」是谁说的？'):
+            with self.subTest(q=q):
+                answer = self.packet(q, [])
+                self.assertFalse(any(cue in answer for cue in ('自己的同名歌', '做成了什么', '别急着替他下结论')))
+
+    def test_resuming_a_public_anecdote_after_an_optional_pause(self):
+        prompts = (('你能给我讲讲《Remember》吗？', 'Remember与彩叶的歌'),
+                   ('你为什么会把月读做成一张松饼？', '松饼与共同经历'),
+                   ('讲讲你小时候的事吧。', '刚被捡回去就给彩叶起了个外号'),
+                   ('给我讲讲你的八千年吧。', '一讲就停不下来的捕鱼故事'))
+        after = pair('我想静一静。', '好呀。')
+        for source, title in prompts:
+            for pause in ([], after, after + pair('接着讲。', '你知道那时候我在想什么吗？')):
+                for provider in ('deepseek', 'qwen'):
+                    for preview in (False, True):
+                        with self.subTest(title=title, gap=len(pause), provider=provider, preview=preview):
+                            h = pair(source, '后来又有件事。你还想听吗？') + pause
+                            cue = self.packet('好了，小八，接着说吧。', h, provider=provider, preview=preview)
+                            self.assertIn('他还想听你讲', cue)
+                            self.assertNotIn('你刚问过他了', cue)
+                            self.assertEqual(self.growth.references.knowledge, (title,))
+                            self.assertFalse(self.growth.proposals or self.growth.ask)
+                            self.assertFalse(self.growth.references.earlier or self.growth.references.earlier_search)
+                            self.assertNotIn('作词作曲', self.text)
+                            if 'Remember' in source:
+                                self.assertIn('分别后彩叶通过手镯', self.text)
+
+    def test_a_shared_title_does_not_make_every_work_her_song(self):
+        for sep in ('', ' ', '，', '。'):
+            for naming in ('叫', '也叫', '就叫', '取名叫', '名字也叫', '名叫'):
+                for who in ('我写了一首歌', '我自己写的歌', '我刚做完一部动画', '我剪了一部短片'):
+                    q = who + sep + naming + '《Remember》。'
+                    with self.subTest(q=q):
+                        answer = self.packet(q, [])
+                        self.assertFalse(self.growth.references.knowledge)
+                        if '歌' in who:
+                            self.assertIn('自己的同名歌', answer)
+                        else:
+                            self.assertIn('分享亲手做的东西', answer)
+                            self.assertNotIn('自己的同名歌', answer)
+        for q in ('我录了一首《Remember》的翻唱。', '朋友写了一首歌叫《Remember》。',
+                  '我听过一首歌叫《Remember》。', '我写的歌叫《Remember Me》。',
+                  '我刚剪完一部动画的预告片，名字叫《Remember》。'):
+            with self.subTest(q=q):
+                self.assertNotIn('自己的同名歌', self.packet(q, []))
+
+    def test_pick_up_only_the_nearby_subject_and_never_a_previous_guess(self):
+        origin = pair('讲讲《Remember》的故事吧。', '先从那次分别说起吧。')
+        pause = pair('你先陪我坐会儿吧。', '我在呢。')
+        for q in ('后来呢？', '然后呢？', '我想接着听。', '我回来了，接着说吧。', '我不想说话，你接着讲吧。'):
+            self.assertIn('他还想听你讲', self.packet(q, origin + pause), q)
+            self.assertEqual(self.growth.references.knowledge, ('Remember与彩叶的歌',))
+        for subject in ('我家猫又跑上床了。', '我想讲讲自己听《Remember》的故事。', '我写了一首同名歌叫《Remember》。',
+                        '给我讲讲《另一个月读》的故事。', '你想听我给你讲讲小时候的故事吗？', '我昨天做了松饼。',
+                        '我姐姐给我讲讲《Remember》的故事。', '你和我之前一起去过月读，能说说那次吗？',
+                        '我写了一首歌。', '我想听你说说话。', '记住，我想听《Remember》的故事。'):
+            with self.subTest(q=subject):
+                self.packet('你接着讲。', origin + pair(subject, '《Remember》是小八的出道曲哦。') + pause)
+                self.assertFalse(self.growth.references.knowledge)
+                self.assertNotIn('分别后彩叶通过手镯', self.text)
+
+    def test_two_breaks_or_a_missing_link_cannot_reopen_the_story(self):
+        origin = pair('给我讲讲《Remember》的故事。', '那天是彩叶先开口的。')
+        pause = pair('能等我一会儿吗？', '好呀。')
+        for h, opts in (([], {}), (origin + pause + pause, {}), (origin + pause, dict(gaps=(1,))),
+                        (origin + pause, dict(gaps=(2,))), (origin + pause, dict(adjacent=False)),
+                        (origin + pair('换个话题吧。', '小八在想今天吃什么。'), {}),
+                        (origin + pair('不用继续了。', '好呀。'), {}),
+                        (origin + pair('查一下天气。', '示例天气', web_search=True) + pause, {}),
+                        (origin + pair('看看原话。', '示例原话', local_reference=True) + pause, {})):
+            with self.subTest(turns=len(h), opts=opts):
+                self.assertIn('别猜故事', self.packet('继续讲吧。', h, **opts))
+                self.assertFalse(self.growth.references.knowledge)
+                self.assertFalse(self.growth.references.earlier)
+        cue = self.packet('你接着讲。', origin + pair('请翻译“我想听《Remember》”。', '示例译文'))
+        self.assertIn('别续写成原文', cue)
+        self.assertFalse(self.growth.references.knowledge)
+
+    def test_resume_does_not_take_over_media_quotes_or_specific_followups(self):
+        for q in ('小八，你接着讲吧。', '我想接着听。', '好了，接着说。', '我回来了，接着刚才的讲。'):
+            self.assertTrue(continue_reply(q), q)
+        for q in ('继续播放', '你接着问。', '我想继续听《Remember》。', '接着说这三个字怎么翻译？',
+                  '我回来了，接着播放吧。', '她问我，“你接着讲”。', '请查一下“继续讲”。', '不用继续说了。',
+                  '接着讲完吧。', '你接着讲，我想听更多跟彩叶有关的事。'):
+            self.assertFalse(continue_reply(q), q)

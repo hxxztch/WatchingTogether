@@ -445,7 +445,7 @@ def main():
             second = reach_pause()
             assert second.startswith(first) and len(second) > len(first)
             assert dialog.message.toPlainText() == '我的下一句'
-            dialog.message.setPlainText('八千代，接着讲吧。')
+            dialog.message.setPlainText('好了，小八，接着讲吧。')
             dialog.send_button.click()
             third = reach_pause()
             assert third.startswith(second) and len(third) > len(second)

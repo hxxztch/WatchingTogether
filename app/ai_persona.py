@@ -150,7 +150,7 @@ _PAUSE = re.compile(
     r'(?:(?:小八|八千代)[，, ]*)?(?:你|请你|请|能|可以|能不能|先|再){0,4}'
     r'(?:停一?下|等我(?:一?下下?|一?会儿?)|给我一点时间)(?:好吗|行吗|好不好|可以吗)?[呀啊吗吧啦。！!？?~～… ]*')
 _QUIET_COMPANY = re.compile(
-    r'(?:那|小八|八千代|你|能不能|能|愿意|可以|就|只要|想让你|安静地?|安安静静地?|静静地?|什么都不用说|[，, ]){0,6}'
+    r'(?:那|小八|八千代|你|先|能不能|能|愿意|可以|就|只要|想让你|安静地?|安安静静地?|静静地?|什么都不用说|[，, ]){0,6}'
     r'(?:陪着?我(?:待|坐|安静|静静)?(?:一?会儿?|一下|一小会儿?)|陪着我|一起待一?会儿?)(?:别说话)?'
     r'(?:就好|就行|行吗|好不好|好吗|可以吗|[呀啊吗吧了啦。！!？?~～… ])*')
 _JUST_LISTEN = re.compile(
@@ -195,6 +195,11 @@ def _quiet_kind(text, parts):
                                   and _QUIET.fullmatch('，'.join(parts[:-1]))):
         return 'pause'
     return ''
+
+
+def pauses_story(text):
+    """A short request for quiet company preserves where the exchange paused."""
+    return bool(_quiet_kind(text, _quiet_parts(text)))
 
 
 def _spoken_pair(text, first, *seconds):

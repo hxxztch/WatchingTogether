@@ -21,9 +21,9 @@ from app.ai_memory_store import StoreError
 from app.ai_personal_context import assumption_hint, personal_issue, private_field
 from app.ai_perspective import conversation_perspective
 from app.ai_private import FIELDS as PRIVATE_FIELDS, private_changes, read_profile
-from app.ai_reply import recording_reply, spoken_text
+from app.ai_reply import continue_reply, recording_reply, spoken_text
 from app.ai_song_exchange import song_link
-from app.ai_story import STORY_SCENES
+from app.ai_story import STORY_SCENES, song_followup
 from app.ai_taste import paired_tastes, returning_taste, short_taste_answer, ungrounded_question, work_invitation
 from app.ai_turn import (RECENT_MESSAGES, active_request, correction_subject, current_topic, length_request, mistaken_listener,
                          repeated_opening, requests_verbatim, topic_transition)
@@ -35,10 +35,10 @@ from app.ai_search import search, search_query
 from app.ai_persona import (SONG_EXCHANGE, CHOICE_KEPT, INFERENCE_CORRECTION, LISTENER_CORRECTION, LISTENER_PRAISE, split_voice_feedback,
                             correction_at, everyday_outlook,
                             experience_correction, implied_critique, listener_guidance,
-                            creative_turn, persona_prompt, recording_subject, reply_correction, rephrase_only, restatement_request,
+                            creative_turn, pauses_story, persona_prompt, recording_subject, reply_correction, rephrase_only, restatement_request,
                             search_followup, song_impression, taste_answer_guidance,
                             STYLE_OPTIONS, TURN_REMINDER, turn_guidance, work_question_guidance)
-from app.ai_knowledge import (CHAT_BASE_IDS, food_preference, food_story_scope, knowledge_text, load_knowledge,
+from app.ai_knowledge import (CHAT_BASE_IDS, continued_story, food_preference, food_story_scope, knowledge_text, load_knowledge,
                               select_knowledge_entries, song_exchange_entries, song_opening, story_focus, wants_sources)
 
 _, DEFAULT_ENDPOINT, DEFAULT_MODEL = PROVIDERS['deepseek']
@@ -215,14 +215,14 @@ def _prior_questions(history):
     return questions[::-1], recent[::-1], query
 
 
-def _neighbours(history, recent, prefs, growth, retry):
-    """A scene can span two consecutive remarks, never a tool result or an intervening trial."""
+def _neighbours(history, recent, prefs, growth, retry, *, limit=2):
+    """A scene needs consecutive remarks. Stop at tools and intervening trials."""
     if not growth.previous_adjacent or not recent:
         return ()
     end = len(history) - 1 - (2 if retry else 0)
     gaps = prefs.get('_turn_gaps', ())
     linked = []
-    for text in reversed(recent[-2:]):
+    for text in reversed(recent[-limit:]):
         if end < 2 or end // 2 in gaps:
             break
         user, answer = history[end - 2:end]
@@ -235,6 +235,35 @@ def _neighbours(history, recent, prefs, growth, retry):
         linked.append(text)
         end -= 2
     return tuple(reversed(linked))
+
+
+def _resume_chat(prefs, neighbours):
+    """Recover at most one pause. Use a listener's actual question, never a model's reply, for lookup."""
+    # Last three adjacent requests can span one pause and one invitation.
+    # Neither an unrelated topic nor two missing turns may be skipped.
+    pause = more = False
+    while neighbours:
+        if not pause and pauses_story(neighbours[-1]):
+            pause = True
+        elif not more and continue_reply(neighbours[-1]):
+            more = True
+        else:
+            break
+        neighbours = neighbours[:-1]
+    if (not neighbours or topic_transition(neighbours[-1]) or pauses_story(neighbours[-1])
+            or continue_reply(neighbours[-1])):
+        return None, '他请你接下去，可眼前没有能接上的那一段。顺口问他是想从哪儿听起，别猜故事。'
+    source = neighbours[-1]
+    if requests_verbatim(source) or original_dialogue_requested(source, check_archive=False):
+        return None, '他请你接下去。别续写成原文或假装记得后文，确认一下他想听哪一段。'
+    if '故事' in source and any(word in source for word in ('编个', '编一', '一起编', '一起写', '接龙')):
+        return None, '他还想听你讲。你们在一起编故事，接着刚才停下的地方想一点新情节，给他留个接得上的地方。'
+    entries = continued_story(prefs, source)
+    if entries:
+        return entries, ('他还想听你讲。看你刚刚讲到了哪里，从那里接着说一点自己的经历。'
+                         '别重讲开头，也别把自己上一句的猜测当往事。讲完了就说说现在回头看是什么心情。')
+    return None, ('他还想听你讲。你说到一半就从那里接下去。要是刚才是他在说自己的事，'
+                  '就聊聊你听到这里的反应。别替他回答或编后来的经历。')
 
 
 def _taste_in_chat(history, neighbours, replies, question, position):
@@ -424,11 +453,25 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     elif correction in (CHOICE_KEPT, INFERENCE_CORRECTION, LISTENER_CORRECTION, LISTENER_PRAISE):
         listening = correction
         growth.skip_nomination()
+    resume = (not (special_request or style_only or after_search or retry or moving_on or redirected or listening)
+              and (continue_reply(question) or (bool(neighbours) and pauses_story(neighbours[-1])
+                   and question.strip('，。！？!?~～… ') in ('后来呢', '然后呢', '再后来呢', '接下来呢'))))
+    resumed_entries = None
+    if resume:
+        linked = _neighbours(session, previous_questions, prefs, growth, retry, limit=3)
+        # Consecutive invitations within a known song already have a more
+        # specific follow-up cue. Keep that uninterrupted exchange intact.
+        if (len(linked) >= 2 and song_followup(question) == song_followup(linked[-1]) == 'next'
+                and any(e['id'] == 'remember_story' for e in (continued_story(prefs, linked[-2]) or ()))):
+            resume = False
+        else:
+            resumed_entries, listening = _resume_chat(prefs, linked)
+            growth.skip_nomination()
     if after_search and not (direct_quote or sourced or listening):
         listening = search_followup(question)
     social = None
     if not (special_request or style_only or event_reply or retry or after_search
-            or moving_on or correction or redirected):
+            or moving_on or correction or redirected or resume):
         last_reply = replies[-1] if (neighbours and replies and session[-2]['content'] == replies[-1]) else ''
         social = social_turn(question, neighbours, data=load_knowledge(), reply=last_reply)
         # A separate preference or correction in the same message must keep
@@ -473,7 +516,9 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         else:
             listening += '用一句自然的话说清楚你自己也拿不准，不追加解释。'
     subject = correction_subject(question) if correction and retry else lookup
-    if both:
+    if resumed_entries:
+        entries = resumed_entries
+    elif both:
         entries = select_knowledge_entries(prefs, question=both[1])
     elif listening or recalling or style_only:
         entries = select_knowledge_entries(prefs)
@@ -520,7 +565,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     name = private_field('user_name', prefs.get('user_name', '')[:80], key=key, skipped=skipped)
     preference = private_field('persona', prefs.get('persona', '')[:4000], key=key, skipped=skipped)
     invitation = work_invitation(lookup) if listening else None
-    general_only = style_only or moving_on or (not invitation and ungrounded_question(lookup))
+    general_only = style_only or moving_on or resume or (not invitation and ungrounded_question(lookup))
     memory = memory_for_chat(prefs.get('memory', ''), '' if general_only else lookup, () if general_only else recent_chat,
                              key=key, skipped=skipped)
     refs.skipped_private = tuple(skipped)
@@ -535,7 +580,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                   else song_impression(lookup, topics - CHAT_BASE_IDS, recent_chat, adjacent=neighbours))
     persona_only = bool(listening or impression or taste_check or 'present' in voice)
     edition_notes, remembered = [], []
-    if not (direct_quote or sourced or recording or after_search or social) and (not style_only or keep):
+    if not (direct_quote or sourced or recording or after_search or social or resume) and (not style_only or keep):
         growth.link_previous_turn(history, taste=taste)
     if not (direct_quote or sourced or recording or after_search or style_only or moving_on):
         available = preview.notes if preview else None
@@ -546,8 +591,9 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         refs.edition = tuple(item.title for item in edition_notes)
         knowledge_terms = [item.keywords() for item in edition_notes if item.kind == 'knowledge']
         memory_question = plan or (lookup if retry or usual else message)
-        remembered = growth.memories(memory_question, recent_chat, topics,
-                                     named=avoid_name or bool(personal['用户希望的称呼']), knowledge_terms=knowledge_terms)
+        if not resume:
+            remembered = growth.memories(memory_question, recent_chat, topics,
+                                         named=avoid_name or bool(personal['用户希望的称呼']), knowledge_terms=knowledge_terms)
     if remembered:
         personal['与此刻有关的成长记录'] = remembered
     if invitation:
