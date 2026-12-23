@@ -106,27 +106,65 @@ def memory_request(text):
 
 
 # “Don't use my notes for this reply” is neither a correction nor an erasure.
-_TEMPORARY = re.compile(r'(?:^|[，,。！？!?；;\s])(?:' + LOCAL_ADDRESS + r')?(?:这次|这回|这轮|这一次|这句话|这条|今天|现在)?'
+_TEMPORARY = re.compile(r'(?:^|[，,。.！？!?；;\s])(?:' + LOCAL_ADDRESS + r')?(?:这次|这回|这轮|这一次|这句话|这条|今天|现在)?'
                         r'(?:你|请|麻烦|先|暂时|就|也|能不能|可以){0,4}'
                         r'(?:别|不要|不用|无需|不必|不需要|不|先不)(?:再|去|拿)?'
-                        r'(?:参考|考虑|按照?|根据|用|使用|带上?|读(?:取)?|调(?:用|取)|看|提起?|回忆|翻)'
-                        r'(?:我(?:的|们的)?|以往|以前|之前|平时|过去|上次|先前|原来|保存|已保存|记下|长期|私人|个人|'
-                        r'手写|本机|的|任何|所有|旧|有关|相关|既有|成长){0,8}'
-                        r'(?P<what>口味|喜好|偏好|记忆|资料|记录|聊天记录|聊天内容|聊天历史|对话历史|旧账|共同经历|'
-                        r'(?:聊天|对话)(?=[了吧啦哦。！？!?，,；;\s]|$)|喜欢的(?:东西|口味|食物|电影|歌)|我(?:最|平时|很)?(?:喜欢|偏爱|爱吃|爱喝|爱听|爱看))')
-_FRESH = re.compile(r'(?:^|[，,。！？!?；;\s])(?:这次|这回|这轮|今天)?(?:请|就|先|暂时){0,2}'
-                    r'(?:当作?|假装|就当)(?:我(?:们)?是?|咱们)?(?:新用户|第一次见面|第一次聊天|还不认识)'
-                    r'(?:一样|那样)?(?:[吧啦呀哦。！？!?，,；;\s]|$)')
+                        r'(?P<verb>参考|考虑|按照?|根据|用|使用|带上?|读(?:取)?|调(?:用|取)|看|提起?|回忆|翻)'
+                        r'(?P<context>(?:我(?:的|们的?)?|咱们的?|以往|以前|之前|平时|过去|过往|上次|上回|先前|原来|保存|已保存|记下|长期|私人|个人|'
+                        r'手写|本机|的|任何|所有|旧|有关|相关|既有|成长){0,8})'
+                        r'(?P<what>口味|喜好|偏好|记忆|资料|记录|聊天记录|聊天内容|聊天历史|对话(?:记录|内容|历史)|旧账|共同经历|'
+                        r'聊天|对话|[说聊]过?的(?:话|事|内容)|喜欢的(?:东西|口味|食物|电影|歌)|我(?:最|平时|很)?(?:喜欢|偏爱|爱吃|爱喝|爱听|爱看))')
+_FRESH = re.compile(r'(?:^|[，,。.！？!?；;\s])(?:' + LOCAL_ADDRESS + r')?(?:这次|这回|这轮|今天)?(?:请|就|先|暂时){0,2}'
+                    r'(?:当作?|假装|就当)(?:我(?:们)?|咱们)?是?(?:新用户|第一次见面|第一次聊天|还不认识)'
+                    r'(?:一样|那样)?')
+
+
+# A one-turn limit still applies when the user immediately asks something
+# else. Disambiguate the object (“对话框”, “聊天软件”) instead of trying
+# to predict every possible next question after “别参考之前的聊天”.
+_BREAKS = '了吧啦哦呀啊，,。.!！?？；;…~～ \t\r\n'
+_CHAT_NOUN = re.compile(r'的?(?:软件|工具|程序|机器人|框|窗口|界面|背景|截图|表情|平台|风格|方式|语气|习惯|模式|模板)')
+_EXAMPLE_INTRO = re.compile(r'(?:例如|举例|举个例子|比如|比方说|假如|假设|如果|要是)[，,\s]*$')
+_THIS_PHRASE = re.compile(r'(?:这(?:句(?:话|台词)?|个词|个说法)|这样[说写做]?|这么[说写做]|的话|究竟|到底|请问){0,3}')
+
+
+def _direct_instruction(match, about_words):
+    text = match.string
+    if _EXAMPLE_INTRO.search(text, max(0, match.start() - 32), match.start()):
+        return False
+    # “别参考之前的聊天，这个梗是什么意思” asks about the joke.
+    # “别参考之前的聊天是什么意思” asks about the phrase itself.
+    if about_words and _THIS_PHRASE.fullmatch(text[match.end():about_words.start()].strip(_BREAKS)):
+        return False
+    tail = text[match.end():]
+    if match.re is _FRESH:
+        return not tail.startswith(('的', '时', '那天', '那次', '这句话'))
+    if match['what'].startswith(('聊天', '对话')) and _CHAT_NOUN.match(tail):
+        return False
+    if match['what'] in ('聊天', '对话') and not match['context'] and match['verb'] not in (
+            '参考', '读取', '翻', '回忆', '调取', '调用'):
+        # “不用对话我也看得懂” can simply describe a silent film.
+        return not tail or tail[0] in _BREAKS
+    return True
+
+
+def _unquoted(text):
+    return re.sub(LOCAL_START, '', without_titles(QUOTED_SPEECH.sub('…', text)).strip(), count=1)
 
 
 def temporary_scope(text):
-    """A one-turn instruction is local to the current request, never inferred from a title or quotation."""
-    direct = without_titles(QUOTED_SPEECH.sub('…', active_request(text)))
-    if _SPOKEN.search(direct) or another_speaker(text):
+    """A privacy instruction applies to this whole message, including a change of topic."""
+    if another_speaker(text):
         return ''
-    if _FRESH.search(direct):
+    direct = _unquoted(text)
+    if _SPOKEN.match(direct):
+        direct = _unquoted(active_request(text))
+        if _SPOKEN.match(direct):
+            return ''
+    about_words = _SPOKEN.search(direct)
+    if any(_direct_instruction(m, about_words) for m in _FRESH.finditer(direct)):
         return 'fresh'
-    kinds = {match['what'] for match in _TEMPORARY.finditer(direct)}
+    kinds = {m['what'] for m in _TEMPORARY.finditer(direct) if _direct_instruction(m, about_words)}
     if not kinds:
         return ''
     return 'taste' if kinds <= {'口味', '喜好', '偏好'} else 'fresh'

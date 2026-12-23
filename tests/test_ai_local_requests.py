@@ -83,6 +83,64 @@ class LocalRequestTests(unittest.TestCase):
                 self.assertIsNone(parse_action(q))
                 self.assertEqual(trial_route(q, [], False, '').kind, 'chat')
 
+    def test_omit_can_run_into_the_next_question_or_precede_a_redirect(self):
+        prior = [user('明晚约好看《小纸船》'), reply('上次还没看到渡口呢。')]
+        prefs = dict(user_name='橙子同桌', memory='喜欢苦荞茶', persona='喜欢逛旧书店',
+                     author_notes=True, learning_mode='auto')
+        cases = (
+            '别参考之前的聊天我们明晚看什么来着？',
+            '这次别参考我们以前的对话帮我挑部片',
+            '这回就当第一次见面你会怎么介绍自己？',
+            '请别翻聊天记录，换个话题，我们明晚看什么来着？',
+            '别参考之前的聊天.我们明晚看什么来着?',
+            '不看以前的对话，这个梗是什么意思？',
+            '别参考我之前说过的话随便聊两句吧',
+            '别看我们上次聊的内容带我认识一下月读',
+            '别提起过往的对话就讲讲你自己',
+            '解释一下，算了，别用记忆我们聊聊今晚看什么',
+            '别看旧记忆，算了，还是聊聊唱歌吧',
+            '这次先别用我的偏好，也别参考上次的聊天明天看什么？',
+        )
+        for prefix in ('', '小八，', '月见八千代'):
+            for request in cases:
+                q = prefix + request
+                with self.subTest(message=q):
+                    history = prior + [user(q)]
+                    before = deepcopy(history)
+                    self.assertEqual(temporary_scope(q), 'fresh')
+                    self.assertFalse(local_memory_request(q) or eligible(q))
+                    self.assertEqual(trial_route(q, prior, False, '').kind, 'chat')
+                    with patch('app.ai_growth.MemoryStore') as store, patch('app.ai_assistant.trial_notes') as notes:
+                        turn = GrowthTurn(q, prefs)
+                        messages = messages_for(history, dict(prefs, _growth=turn))
+                        store.assert_not_called()
+                        notes.assert_not_called()
+                    self.assertEqual(history, before)
+                    self.assertEqual(turn.references.omit, 'fresh')
+                    self.assertEqual(turn.commit(), [])
+                    self.assertIn(q, messages[-1]['content'])
+                    self.assertEqual(len(messages), 3)
+                    for marker in ('小纸船', '渡口', '橙子同桌', '苦荞茶', '旧书店'):
+                        self.assertNotIn(marker, str(messages))
+        again = messages_for(prior + [user('我们明晚看什么来着？')],
+                             dict(prefs, author_notes=False, learning_mode='off', _no_private_sources=True))
+        self.assertIn('小纸船', str(again))
+        self.assertIn('橙子同桌', str(again))
+
+    def test_mentioning_a_phrase_or_a_chat_app_is_not_an_opt_out(self):
+        for q in ('电影里说“小八，别参考之前的聊天我们明晚看什么”',
+                  '朋友说，别看之前的聊天我也会猜', '《别参考之前的聊天我们再来一次》好听吗？',
+                  '小八不用对话我也能看懂这部默片', '不用聊天我们也能猜到对方在想什么',
+                  '别用之前的聊天软件，改用邮件吧', '别看对话框，先看图',
+                  '这不是让你别参考之前的聊天我们明天再说', '别参考之前的聊天会怎样？',
+                  '比如，别参考之前的聊天我们重来，这句话听着像台词吗？',
+                  '请帮我翻译，别参考之前的聊天我还是听不懂',
+                  '小八帮我翻译，别参考之前的聊天我还是听不懂',
+                  '别用聊天记录软件', '别按上次的聊天风格说话', '假装第一次见面的时候她还笑了',
+                  '别参考之前的聊天，这句话到底是什么意思？'):
+            with self.subTest(message=q):
+                self.assertFalse(temporary_scope(q))
+
     def test_explicit_query_actions_and_one_turn_preferences(self):
         for prefix in ADDRESSES:
             with self.subTest(prefix=prefix):
