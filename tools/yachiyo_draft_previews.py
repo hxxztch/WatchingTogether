@@ -1,9 +1,10 @@
-"""Local dialogue previews. Only scripted text reaches these widgets."""
+"""Play locally provided drafts and reviews. No generation or storage."""
 from PySide6.QtCore import QTimer
 from PySide6.QtWidgets import QDialog, QGridLayout, QHBoxLayout, QPushButton, QVBoxLayout
 
 from app.ai_edition import Preview
 from app.ui.ai_trial import TrialPane, label
+from tools.yachiyo_drafts import Reading
 
 
 def button(title, action):
@@ -41,13 +42,19 @@ class LinePreview(QDialog):
 
 
 class ScenePreview(QDialog):
-    """Compare three turns, starting each question together on both sides."""
+    """Read a scene or a single review, starting each question together."""
     STATES = {'edited': '改写', 'kept': '保留', 'pending': '待评，沿用原答',
               'unsuitable': '换题，跳过此轮', 'removed': '删答'}
 
-    def __init__(self, parent, title, rows):
+    @classmethod
+    def review(cls, parent, question, answer, rewrite):
+        row = Reading('', 'edited', question, answer, rewrite)
+        return cls(parent, '原答与我的改写', (row,), single=True)
+
+    def __init__(self, parent, title, rows, *, single=False):
         super().__init__(parent)
-        self.setWindowTitle('连读本段  ·  ' + title)
+        self.single = single
+        self.setWindowTitle(title if single else '连读本段  ·  ' + title)
         self.resize(878, 535)
         self.setMinimumSize(720, 410)
         self.rows = rows
@@ -65,25 +72,28 @@ class ScenePreview(QDialog):
         grid = QGridLayout()
         layout.addLayout(grid, 1)
         self.panes = []
-        for index, name in enumerate(('原稿', '当前稿')):
+        names = ('原答', '我的改写') if single else ('原稿', '当前稿')
+        for index, name in enumerate(names):
             pane = TrialPane(name, Preview.current(), grid, index)
             pane.heading.setText(name)
             for widget in (pane.summary, pane.info, pane.send_button):
                 widget.hide()
-            pane.transcript.setPlaceholderText('本段从第一轮开始。')
+            if not single:
+                pane.transcript.setPlaceholderText('本段从第一轮开始。')
             self.panes.append(pane)
         grid.setRowStretch(2, 1)
-        layout.addWidget(label('离线逐句试读，等两边说完再读下一轮。待评不计作保留，换题不显示原问和回答。'))
+        layout.addWidget(label('按日常试聊的分句和停顿重放这两段文字。仅在本机预览。' if single else
+                               '离线逐句试读，等两边说完再读下一轮。待评不计作保留，换题不显示原问和回答。'))
         controls = QHBoxLayout()
         layout.addLayout(controls)
         self.pause = button('暂停', self.pause_reading)
         self.again = button('从头读', self.start)
-        self.full = button('看完整段', lambda: self.start(full=True))
+        self.full = button('立即看完' if single else '看完整段', lambda: self.start(full=True))
         for widget in (self.pause, self.again, self.full):
             controls.addWidget(widget)
         controls.addStretch(1)
         self.jumps = []
-        for i, row in enumerate(rows):
+        for i, row in enumerate(() if single else rows):
             jump = button('改 ' + row.code, lambda checked=False, n=i: self.visit(n))
             jump.setAccessibleName(f'回到第 {row.code} 轮改稿')
             self.jumps.append(jump)
@@ -116,7 +126,8 @@ class ScenePreview(QDialog):
         self.gap.stop()
         self.index += 1
         row = self.rows[self.index]
-        self.info.setText(f'正在读第 {row.code} 轮   ·   {self.index + 1} / {len(self.rows)}')
+        self.info.setText('逐句对照' if self.single else
+                          f'正在读第 {row.code} 轮   ·   {self.index + 1} / {len(self.rows)}')
         self.display(row, timed=True)
         self.check_delivery()
 
@@ -125,13 +136,15 @@ class ScenePreview(QDialog):
             if row.state == 'unsuitable':
                 pane.transcript.appendPlainText(f'第 {row.code} 轮  ·  换题，跳过此轮')
                 continue
-            pane.transcript.user(row.question, sample_turn=int(row.code))
+            pane.transcript.user(row.question, sample_turn=None if self.single else int(row.code))
             if answer:
                 pane.add(row.question, answer, user_visible=True, on_done=self.check_delivery if timed else None)
                 if not timed:
                     pane.advance(all_parts=True)
             else:
                 pane.transcript.appendPlainText('本轮删答')
+        if self.single:
+            return
         if row.state not in ('unsuitable', 'removed'):
             self.panes[1].heading.setText('当前稿  ·  ' + self.STATES[row.state])
         else:
@@ -153,6 +166,9 @@ class ScenePreview(QDialog):
     def finished_reading(self):
         self.pause.setEnabled(False)
         self.full.setEnabled(False)
+        if self.single:
+            self.info.setText('两边都读完了。')
+            return
         self.panes[1].heading.setText('当前稿')
         summary = '     '.join(f'{row.code}  {self.STATES[row.state]}' for row in self.rows)
         self.info.setText('全段已显示   ·   ' + summary)

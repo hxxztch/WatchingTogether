@@ -10,10 +10,12 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import Qt, QTimer
+from PySide6.QtGui import QTextCursor
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
 from tools.yachiyo_experience import ROOT, STYLE, Window, Rate, ReviewList, StudyDialog, TopicPicker
 from tools.yachiyo_feedback import Feedback
+from tools.yachiyo_draft_previews import ScenePreview
 from app.ui.ai_plan_preview import PlanPreview
 from app.ui.ai_trial import TrialInspectionDialog
 from app.ai_providers import profile
@@ -88,6 +90,117 @@ def inspect_calendar(ui, w):
         assert w.calendar.isEnabled()
     assert found == [True] and w.input.toPlainText() == '没有发送的草稿' and not w.pane.history
     w.input.clear()
+
+
+def check_review_rewrite(ui, w):
+    before = repr(w.pane.history), w.input.toPlainText(), w.last, w.saved
+    # A first-time user can try rewriting even on an empty account.
+    empty = ReviewList(w)
+    checks = []
+
+    def try_sample(panel):
+        panel.show()
+        ui.processEvents()
+        panel.use_answer.click()
+        panel.rewrite.insertPlainText('这次想和你一起看。')
+        panel.kind.buttons()[0].click()
+        panel.save()
+        checks.append((panel.practice, panel.submit.isVisible(), panel.compare.isEnabled()))
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Discard):
+            panel.reject()
+        return panel.result()
+
+    with patch.object(Rate, 'exec', try_sample):
+        empty.practice.click()
+    assert checks == [(True, False, True)] and not Feedback().path.exists()
+    assert not empty.compare.isEnabled() and not empty.remove.isEnabled()
+    rate = Rate(w, *w.last)
+    rate.show()
+    ui.processEvents()
+    rate.save()
+    assert not Feedback().path.exists() and not rate.submit.isEnabled()
+    next(b for b in rate.kind.buttons() if b.property('rating') == 'miss').click()
+    rate.comment.setText('测试评语')
+    rate.use_answer.click()
+    assert rate.rewrite.toPlainText() == rate.answer and not rate.proposed()
+    assert not rate.compare.isEnabled() and rate.submit.isEnabled()
+    long = '雨' * 599 + '\n嗯'
+    rate.rewrite.setPlainText(long)
+    assert rate.rewrite.toPlainText() == long and not rate.submit.isEnabled() and not rate.compare.isEnabled()
+    assert '601' in rate.count.text()
+    rate.save()
+    assert not Feedback().path.exists()
+    rate.rewrite.setPlainText('第一句。\ntest-transport')
+    with patch.object(ScenePreview, 'exec', side_effect=AssertionError('private draft')):
+        rate.compare.click()
+        rate.submit.click()
+    assert '敏感' in rate.status.text() and not Feedback().path.exists()
+    first, last = '你说最后那一声呀？', '我还以为只有我自己听见了呢。'
+    rewrite = first + '\n' + last
+    rate.rewrite.setPlainText(first)
+    rate.rewrite.moveCursor(QTextCursor.End)
+    QTest.keyClick(rate.rewrite, Qt.Key_Return)
+    rate.rewrite.insertPlainText(last)
+    assert rate.proposed() == rewrite and not rate.use_answer.isEnabled()
+    assert rate.compare.isEnabled() and not Feedback().path.exists()
+    with patch.object(QMessageBox, 'question', return_value=QMessageBox.Cancel) as ask:
+        rate.reject()
+    assert ask.call_args.args[-1] == QMessageBox.Cancel and rate.isVisible()
+    assert rate.proposed() == rewrite
+    snapshots = []
+
+    def inspect(panel):
+        panel.show()
+        ui.processEvents()
+        left, right = panel.panes
+        started = [pane.reply_timer.isActive() and 1000 <= pane.reply_timer.interval() <= 5000
+                   for pane in panel.panes]
+        panel.pause.click()
+        paused = all(not pane.reply_timer.isActive() for pane in panel.panes)
+        panel.pause.click()
+        right.show_part()
+        one = right.history[-1]['content'].strip()
+        panel.full.click()
+        complete = [pane.history[-1]['content'] for pane in panel.panes]
+        headings = [pane.heading.text() for pane in panel.panes]
+        panel.again.click()
+        panel.reject()
+        cleared = not panel.gap.isActive() and all(not p.reply_timer.isActive() and not p.history for p in panel.panes)
+        snapshots.append((started, paused, one, complete, headings, cleared))
+        return panel.result()
+
+    with patch.object(ScenePreview, 'exec', inspect):
+        rate.compare.click()
+        assert snapshots == [([True, True], True, first, [rate.answer, rewrite], ['原答', '我的改写'], True)]
+        assert not Feedback().path.exists() and rate.proposed() == rewrite
+        rate.submit.click()
+        reviews, skipped = Feedback().read()
+        assert len(reviews) == 1 and not skipped, rate.status.text()
+        review = reviews[0]
+        assert review.sample.kind == 'miss' and review.case == 'X47'
+        assert review.sample.rewrite == rewrite and review.sample.answer == w.last[2]
+        assert all(part.encode() not in Feedback().path.read_bytes()
+                   for part in ('测试评语', '换气', 'test-transport', first, last))
+        offline = Rate(w, 'X47', w.deck['X47']['ask'], '最后那一声呀？', '')
+        offline.kind.buttons()[0].click()
+        offline.use_answer.click()
+        offline.save()
+        saved, skipped = Feedback().read()
+        assert not skipped and [r.origin for r in saved] == ['offline', 'live']
+        assert not saved[0].sample.rewrite
+        viewer = ReviewList(w)
+        assert viewer.items.count() == 2 and not viewer.compare.isEnabled()
+        viewer.items.setCurrentIndex(1)
+        assert viewer.compare.isEnabled() and rewrite in viewer.detail.toPlainText()
+        viewer.compare.click()
+        assert len(snapshots) == 2 and snapshots[0] == snapshots[1]
+        assert Feedback().read() == (saved, 0)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
+            viewer.delete()
+            assert not viewer.compare.isEnabled()
+            viewer.delete()
+        assert Feedback().read() == ([], 0)
+    assert before == (repr(w.pane.history), w.input.toPlainText(), w.last, w.saved)
 
 
 def run():
@@ -166,28 +279,8 @@ def run():
         assert w.last[0] == 'X47' and w.rate.isEnabled() and not Feedback().path.exists()
         assert service.call_count == 1 and len(w.pane.history) == 4
         if os.name == 'nt':
-            rate = Rate(w, *w.last)
-            rate.save()
-            assert not Feedback().path.exists()
-            next(b for b in rate.kind.buttons() if b.property('rating') == 'miss').click()
-            rate.comment.setText('测试评语')
-            rate.rewrite.setText('你说最后那一声呀？')
-            rate.save()
-            reviews, skipped = Feedback().read()
-            assert len(reviews) == 1 and not skipped, rate.status.text()
-            assert reviews[0].sample.kind == 'miss' and reviews[0].case == 'X47'
-            assert all(part.encode() not in Feedback().path.read_bytes()
-                       for part in ('测试评语', '换气', 'test-transport'))
-            offline = Rate(w, 'X47', deck['X47']['ask'], '最后那一声呀？', '')
-            offline.kind.buttons()[0].click()
-            offline.save()
-            assert [r.origin for r in Feedback().read()[0]] == ['offline', 'live']
-            viewer = ReviewList(w)
-            assert viewer.items.count() == 2
-            with patch.object(QMessageBox, 'question', return_value=QMessageBox.Yes):
-                viewer.delete()
-                viewer.delete()
-            assert Feedback().read() == ([], 0)
+            check_review_rewrite(ui, w)
+            assert service.call_count == 1
         w.input.setPlainText('今天有些困。')
         w.send()
         pending = w.worker

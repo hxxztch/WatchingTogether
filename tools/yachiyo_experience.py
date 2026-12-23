@@ -103,17 +103,36 @@ class Editor(QPlainTextEdit):
         super().keyPressEvent(event)
 
 
+def read_dialog(panel):
+    """A closed review must not leave a hidden copy of an unsaved draft on its parent."""
+    try:
+        return panel.exec()
+    finally:
+        panel.deleteLater()
+
+
+def compare_reply(parent, question, answer, rewrite):
+    from tools.yachiyo_draft_previews import ScenePreview
+    read_dialog(ScenePreview.review(parent, question, answer, rewrite))
+
+
 class Rate(QDialog):
-    def __init__(self, parent, case, question, answer, provider):
+    def __init__(self, parent, case, question, answer, provider, *, practice=False):
         super().__init__(parent)
-        self.meta, self.case = parent.meta, case
+        self.meta, self.case, self.practice = parent.meta, case, practice
         self.question, self.answer, self.provider = question, answer, provider
-        self.setWindowTitle('给这句留个评价')
-        self.resize(520, 436)
+        self.setWindowTitle('试改示例' if practice else '给这句留个评价')
+        self.resize(596, 578)
         layout = QVBoxLayout(self)
-        section(layout, title(self.meta) + '   ' + (PROVIDERS[provider][0] if provider else '离线模拟'))
+        layout.setContentsMargins(16, 15, 16, 14)
+        layout.setSpacing(9)
+        section(layout, '试改示例  ·  预写对白，不调用接口，不保存' if practice else
+                title(self.meta) + '   ' + (PROVIDERS[provider][0] if provider else '离线模拟'))
         text = QPlainTextEdit('你　' + question + '\n\n八千代　' + answer)
+        text.setAccessibleName('本轮原问和原答')
         text.setReadOnly(True)
+        text.setTabChangesFocus(True)
+        text.setMinimumHeight(88)
         layout.addWidget(text, 1)
         line = row(layout)
         self.kind = QButtonGroup(self)
@@ -128,27 +147,90 @@ class Rate(QDialog):
         self.focus = box(line, SAMPLE_FOCUS)
         self.focus.setAccessibleName('评价的方面')
         line.setStretch(3, 1)
-        self.comment, self.rewrite = QLineEdit(), QLineEdit()
-        for field, hint, size in [(self.comment, '可选 · 哪儿像她，哪儿让你出戏？', 300),
-                                  (self.rewrite, '可选 · 换成她，你觉得会怎么说？', 600)]:
-            field.setPlaceholderText(hint)
-            field.setMaxLength(size)
-            layout.addWidget(field)
-        self.status = section(layout, '仅在本机加密保存上面这一问一答、版本、题号、接口类别和评价。不会发给模型。')
+        self.comment = QLineEdit()
+        self.comment.setAccessibleName('评语')
+        self.comment.setPlaceholderText('可选 · 哪儿像她，哪儿让你出戏？')
+        self.comment.setMaxLength(300)
+        layout.addWidget(self.comment)
+        head = row(layout)
+        head.addWidget(label('我的改写  ·  可选'))
+        self.count = label()
+        self.count.setObjectName('subtle')
+        head.addWidget(self.count, 1)
+        self.use_answer = action('从原答开始', self.prefill)
+        self.compare = action('对照节奏', self.preview)
+        head.addWidget(self.use_answer)
+        head.addWidget(self.compare)
+        self.rewrite = QPlainTextEdit()
+        self.rewrite.setAccessibleName('我的改写，回车换行，最多 600 字')
+        self.rewrite.setTabChangesFocus(True)
+        self.rewrite.setMinimumHeight(96)
+        self.rewrite.setPlaceholderText('换成她，你觉得会怎么说？\n按回车换行，点「对照节奏」看两边怎么分句。')
+        layout.addWidget(self.rewrite, 1)
+        self.status = section(layout, '')
         buttons = row(layout)
-        buttons.addWidget(action('取消', self.reject))
-        save = action('保存评价', self.save)
-        save.setObjectName('primary')
-        save.setEnabled(False)
-        self.kind.buttonClicked.connect(lambda: save.setEnabled(True))
-        buttons.addWidget(save)
+        buttons.addWidget(action('返回' if practice else '取消', self.reject))
+        self.submit = action('保存评价', self.save)
+        self.submit.setObjectName('primary')
+        buttons.addWidget(self.submit)
+        if practice:
+            for part in (*self.kind.buttons(), self.focus, self.comment, self.submit):
+                part.hide()
+        self.rewrite.textChanged.connect(self.refresh)
+        self.kind.buttonClicked.connect(self.refresh)
+        self.refresh()
+
+    def proposed(self):
+        text = self.rewrite.toPlainText().strip()
+        return '' if text == self.answer.strip() else text
+
+    def refresh(self):
+        text = self.rewrite.toPlainText().strip()
+        self.count.setText(f'{len(text)} / 600')
+        self.use_answer.setEnabled(not text)
+        # Keep long drafts intact and let the author choose what to shorten.
+        changed = bool(text) and text != self.answer.strip()
+        over = changed and len(text) > 600
+        self.submit.setEnabled(not self.practice and not over and self.kind.checkedButton() is not None)
+        self.compare.setEnabled(not over and changed)
+        if over:
+            self.status.setText('改写超过 600 字。请先缩短一些，原文会保留在输入框里。')
+        elif self.practice:
+            self.status.setText('可以从原答开始，试试换个停顿。返回时会清空这次练习。')
+        elif text and not changed:
+            self.status.setText('和原答相同，保存时只记评价，不另存改写。')
+        else:
+            self.status.setText('仅在本机加密保存本轮问答、版本、题号、接口类别和评价。评语和改写不会发给模型。')
+
+    def prefill(self):
+        if not self.rewrite.toPlainText().strip():
+            self.rewrite.setPlainText(self.answer)
+        self.rewrite.setFocus()
+
+    def preview(self):
+        proposed = self.proposed()
+        if not proposed or len(proposed) > 600:
+            return
+        if sensitive_text(proposed, '' if self.practice else self.parent().transport['api_key']):
+            self.status.setText('请移除敏感信息。')
+            return
+        compare_reply(self, self.question, self.answer, proposed)
+        self.rewrite.setFocus()
+
+    def reject(self):
+        if self.proposed() or self.comment.text().strip():
+            prompt = '返回后练习里的改写会清空。确定返回吗？' if self.practice else '评语和改写还没保存。确定放弃吗？'
+            if QMessageBox.question(self, self.windowTitle(), prompt,
+                                    QMessageBox.Discard | QMessageBox.Cancel, QMessageBox.Cancel) != QMessageBox.Discard:
+                return
+        super().reject()
 
     def save(self):
-        if self.kind.checkedButton() is None:
+        if self.practice or self.kind.checkedButton() is None:
             return
         sample = ConversationSample(self.question, self.answer, self.kind.checkedButton().property('rating'),
                                     self.comment.text().strip(), focus=self.focus.currentData(),
-                                    rewrite=self.rewrite.text().strip(), provider=self.provider)
+                                    rewrite=self.proposed(), provider=self.provider)
         try:
             key = self.parent().transport['api_key']
             if any(sensitive_text(t, key) for t in (sample.question, sample.answer, sample.comment, sample.rewrite) if t):
@@ -177,16 +259,23 @@ class ReviewList(QDialog):
         layout.addWidget(self.items)
         self.detail = QPlainTextEdit()
         self.detail.setReadOnly(True)
+        self.detail.setPlaceholderText('试聊后点「评价这句」可以留下改写。也可以先用「试改示例」看看分句的效果。')
         layout.addWidget(self.detail)
         buttons = row(layout)
+        self.practice = action('试改示例', self.practice_rewrite)
+        buttons.addWidget(self.practice)
         self.remove = action('删除这条', self.delete)
         buttons.addWidget(self.remove)
+        self.compare = action('对照节奏', self.preview)
+        self.compare.setEnabled(False)
+        buttons.addWidget(self.compare)
         buttons.addWidget(action('返回', self.accept))
         self.refresh()
 
     def refresh(self):
         self.items.clear()
         self.detail.clear()
+        self.items.hide()
         self.remove.setEnabled(False)
         try:
             reviews, bad = Feedback().read()
@@ -198,11 +287,25 @@ class ReviewList(QDialog):
             s = item.sample
             source = PROVIDERS[s.provider][0] if s.provider else '离线模拟'
             self.items.addItem(' · '.join([source, SAMPLE_KINDS[s.kind], s.question[:24]]))
+        self.items.setVisible(bool(self.reviews))
         self.remove.setEnabled(bool(self.reviews))
         self.status.setText(title(self.meta) + f'   本版 {len(self.reviews)} 条' +
                             (f'   本机另有 {bad} 条无法读取' if bad else ''))
 
+    def practice_rewrite(self):
+        dialog = Rate(self, '', '我抢到两张票，给小八留了一张。', '咦，我也有份呀？\n这回我可以和你一起坐在台下了！',
+                      '', practice=True)
+        read_dialog(dialog)
+
+    def preview(self):
+        index = self.items.currentIndex()
+        if 0 <= index < len(self.reviews):
+            sample = self.reviews[index].sample
+            if sample.rewrite:
+                compare_reply(self, sample.question, sample.answer, sample.rewrite)
+
     def show_selected(self, index):
+        self.compare.setEnabled(index >= 0 and bool(self.reviews[index].sample.rewrite))
         if index >= 0:
             s = self.reviews[index].sample
             self.detail.setPlainText(f'你　{s.question}\n八千代　{s.answer}\n\n{SAMPLE_FOCUS[s.focus]}'
@@ -332,7 +435,7 @@ class StudyDialog(QDialog):
         if not self.save.isEnabled():
             return
         question = self.owner.deck[self.key]['ask']
-        if Rate(self, self.key, question, self.current, '').exec() == QDialog.Accepted:
+        if read_dialog(Rate(self, self.key, question, self.current, '')) == QDialog.Accepted:
             self.save.setEnabled(False)
             self.status.setText('已保存这条模拟回答的评价。回到试聊，点“我的评价”可回看或删除。')
             self.owner.status.setText('已保存离线试读评价。')
@@ -728,7 +831,7 @@ class Window(QDialog):
         self.reset = action('新对话', self.clear)
         self.stop = action('停止', self.cancel)
         self.stop.hide()
-        for widget in (self.rate, action('我的评价', lambda: ReviewList(self).exec()), self.reset):
+        for widget in (self.rate, action('我的评价', lambda: read_dialog(ReviewList(self))), self.reset):
             buttons.addWidget(widget)
         buttons.addStretch()
         buttons.addWidget(self.inspect)
@@ -856,7 +959,7 @@ class Window(QDialog):
             dialog.deleteLater()
 
     def review(self):
-        if self.last and not self.waiting and Rate(self, *self.last).exec() == QDialog.Accepted:
+        if self.last and not self.waiting and read_dialog(Rate(self, *self.last)) == QDialog.Accepted:
             self.saved = self.last
             self.status.setText('已保存在本机。点击“我的评价”可以回看或删除。')
             self.rate.setEnabled(False)
