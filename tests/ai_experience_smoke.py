@@ -203,11 +203,84 @@ def check_review_rewrite(ui, w):
     assert before == (repr(w.pane.history), w.input.toPlainText(), w.last, w.saved)
 
 
+def check_trial_interruption(ui, meta, deck):
+    """Exercise each boundary between the worker, the timer and a displayed line."""
+    first, second = '咦，连那一拍你也听见啦？', '我当时可能正想偷偷换一口气呢。'
+    key = 'X47'
+    q = deck[key]['ask']
+    marker = '本条提问不带入后续对话'
+    draft = '我还没有写完呢。'
+
+    def result(*args, **kwargs):
+        return BytesIO(json.dumps({'choices': [{'message': {'content': first + '\n' + second}}]}).encode())
+
+    def start(window):
+        window.send()
+        assert window.worker and window.waiting
+        worker = window.worker
+        worker.join(7)
+        assert not worker.is_alive()
+        return worker
+
+    for stage in ('waiting', 'failure', 'first', 'draft', 'partial'):
+        w = Window(meta, deck, {}, dict(profile({}), api_key='test-transport'))
+        w.show()
+        ui.processEvents()
+        w.setup(key)
+        prior = list(map(dict, w.pane.history))
+        with patch('app.ai_assistant._open_chat', side_effect=result) as service:
+            if stage == 'failure':
+                service.side_effect = ValueError('synthetic test error')
+            worker = start(w)
+            if stage == 'waiting':
+                w.cancel()
+                w.collect()
+            elif stage == 'failure':
+                assert worker.error
+                w.collect()
+                assert 'synthetic test error' not in w.pane.transcript.toPlainText()
+                service.side_effect = result
+            else:
+                w.collect()
+                assert w.pane.speech and w.pane.reply_timer.isActive()
+                if stage == 'draft':
+                    w.input.setPlainText(draft)
+                if stage == 'partial':
+                    w.pane.show_part()
+                w.stop.click()
+            assert not w.waiting and not w.pane.reply_timer.isActive() and not w.pane.speech
+            visible = w.pane.transcript.toPlainText()
+            assert second not in visible and q in visible and not w.pane.transcript.dots.isVisible()
+            if stage == 'partial':
+                assert first in visible and marker not in visible
+                assert w.last[:2] == (key, q) and w.last[2].strip() == first
+                assert w.pane.history[-1]['content'].strip() == first and not w.input.toPlainText()
+                w.input.setPlainText(draft)
+            else:
+                assert w.pane.history == prior and not w.last and not w.rate.isEnabled()
+                assert first not in visible and marker in visible and w.active == key, stage
+                assert w.input.toPlainText() == (draft if stage == 'draft' else q), stage
+            assert service.call_count == 1
+            start(w)
+            outgoing = json.loads(service.call_args.args[0].data)['messages']
+            assert marker not in str(outgoing) and second not in str(outgoing)
+            assert (first in str(outgoing)) == (stage == 'partial')
+            w.collect()
+            while w.pane.speech:
+                w.pane.show_part()
+            changed = stage in ('draft', 'partial')
+            assert w.last[:2] == (('', draft) if changed else (key, q))
+            assert len(w.pane.history) == len(prior) + (4 if stage == 'partial' else 2)
+            assert service.call_count == 2 and not Feedback().path.exists()
+        w.reject()
+
+
 def run():
     ui = QApplication([])
     ui.setStyleSheet(STYLE)
     deck = {x['id']: x for x in json.loads((ROOT / 'evaluations/yachiyo/cases.json').read_text('utf-8'))}
     meta = dict(slot='20261221-1302', commit='b'*40, focus='聊歌', topics=[('X47', '换气'), ('X46', '写歌')])
+    check_trial_interruption(ui, meta, deck)
     w = Window(meta, deck, {'X47': ['最后那一声呀？']}, dict(profile({}), api_key='test-transport'))
     w.show()
     ui.processEvents()

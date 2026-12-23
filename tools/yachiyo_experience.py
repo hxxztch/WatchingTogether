@@ -1110,7 +1110,7 @@ class Window(QDialog):
     def cancel(self):
         if self.worker:
             self.worker.control.cancel()
-            self.restore()
+            self.restore('已停止等待')
             self.finish()
             self.status.setText('已停止等待，发出的请求仍可能计费。')
             self.pet.set_state('idle')
@@ -1122,13 +1122,21 @@ class Window(QDialog):
             self.finish()
             if visible:
                 self.record(self.playing_case)
+                self.status.setText('已停止。只保留已经显示的内容。')
             else:
+                # Nothing reached the listener. A retry still belongs to the
+                # original topic if its wording and example history are intact.
+                self.active = self.playing_case
+                self.restore('第一句显示前已停止')
                 self.last = None
                 self.rate.setEnabled(False)
+                self.status.setText('已停止。发出的请求仍可能计费。')
             self.pet.set_state('idle')
-            self.status.setText('已停止。只保留已经显示的内容。')
 
-    def restore(self):
+    def restore(self, reason):
+        # The submitted question remains visible. Mark the gap like the
+        # main chat window, without inserting a fake answer into history.
+        self.pane.transcript.appendPlainText(reason + '，本条提问不带入后续对话。')
         if not self.input.toPlainText().strip():
             self.input.setPlainText(self.question)
 
@@ -1140,7 +1148,7 @@ class Window(QDialog):
         self.worker = None
         if w.error or not w.result:
             self.finish()
-            self.restore()
+            self.restore('未收到回复')
             self.status.setText('本轮没有收到回复。请核对接口配置或稍后再试。')
             self.pet.set_state('error')
             return
