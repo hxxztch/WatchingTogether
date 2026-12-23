@@ -972,15 +972,15 @@ class Window(QDialog):
 
     def edit_drafts(self):
         from tools.yachiyo_draft_editor import DraftEditor
+        if self.waiting:
+            return
         try:
-            dialog = DraftEditor(self)
+            dialog = DraftEditor(self, deck=self.deck, topics=self.meta['topics'])
         except (ValueError, OSError, sqlite3.Error):
             self.status.setText('无法打开本机的对白改稿，请核对试写文件和 Windows 账户。')
             return
-        try:
-            dialog.exec()
-        finally:
-            dialog.deleteLater()
+        if read_dialog(dialog) == QDialog.Accepted and dialog.topic and not self.waiting:
+            self.setup(dialog.topic)
 
     def demonstrate(self):
         if not self.clear():
@@ -1168,16 +1168,18 @@ def main():
     app.setStyleSheet(STYLE)
     try:
         meta = verify(ROOT)
+        deck = {case['id']: case for case in json.loads((ROOT / 'evaluations/yachiyo/cases.json').read_text('utf-8'))}
+        requested = ''
         if '--drafts' in sys.argv[1:]:
             from tools.yachiyo_draft_editor import DraftEditor
-            editor = DraftEditor()
+            editor = DraftEditor(deck=deck, topics=meta['topics'])
             if check:
                 print('OK', meta['slot'], 'drafts', len(editor.book.scenes), len(editor.book.original))
                 editor.reject()
                 return 0
-            editor.show()
-            return app.exec()
-        deck = {case['id']: case for case in json.loads((ROOT / 'evaluations/yachiyo/cases.json').read_text('utf-8'))}
+            if read_dialog(editor) != QDialog.Accepted or not editor.topic:
+                return 0
+            requested = editor.topic
         try:
             offline, comparisons = read_study(meta)
         except (ValueError, OSError):
@@ -1185,6 +1187,8 @@ def main():
                 raise
             offline, comparisons = {}, {}
         w = Window(meta, deck, offline, profile({}) if check else current_transport(), comparisons)
+        if requested:
+            w.setup(requested)
         if not offline and meta.get('offline_hash'):
             if check:
                 raise ValueError('缺少本机离线试读。')

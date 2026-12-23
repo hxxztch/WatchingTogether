@@ -8,6 +8,7 @@ from app.ai_dialogue_examples import dialogue_examples_text
 from app.ai_experiences import event_denial
 from app.ai_knowledge import food_story_scope, map_choice_cue, recording_meal
 from app.ai_perspective import ASK_VIEW, adjacent_perspective, song_user
+from app.ai_song_listening import pause_account
 from app.ai_story import (REGRET_SCENES, STORY_SCENES, before_departure, names_remember, return_song, reunion_reaction,
                           song_followup)
 from app.ai_taste import REMEMBER_NAMES
@@ -876,6 +877,9 @@ def creative_turn(text, recent):
 
 def recording_subject(text, recent, *, data):
     """Return the listener's account only for a question about an unverified take."""
+    pause = pause_account(text, recent)
+    if pause:
+        return pause
     if (_SINGALONG.search(text)
             and any(w in text for w in ('吗', '有没有', '多少人', '几个人', '是不是', '？', '?'))
             and not any(w in text for w in ('如果', '假如', '要是', '希望', '想让', '喜欢', '我唱', '我上台', '“', '「', '"'))

@@ -9,6 +9,49 @@ from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout, QLabe
 from app.ui.ai_trial import label
 from tools.yachiyo_draft_previews import LinePreview, ScenePreview, button
 from tools.yachiyo_drafts import BOOKS, RewriteBook
+from tools.yachiyo_draft_practice import practice_pair
+
+
+class PracticeDialog(QDialog):
+    """Choose between public exercises without copying the source dialogue into a request."""
+    def __init__(self, parent, choices):
+        super().__init__(parent)
+        self.selected = ''
+        self.fields = []
+        self.buttons = {}
+        self.setWindowTitle('同类试聊  ·  ' + parent.scene.title)
+        self.resize(790, 428)
+        self.setMinimumSize(600, 338)
+        self.setStyleSheet('QPlainTextEdit:read-only { color:#483d35; background:#fffefd; }')
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(18, 16, 18, 14)
+        layout.setSpacing(12)
+        layout.addWidget(label('换个场景听一听。只会填入选中的公开问题和示例前文，不会带入改稿或自动发送。'))
+        cards = QHBoxLayout()
+        cards.setSpacing(14)
+        layout.addLayout(cards, 1)
+        for code, name, question, history in choices:
+            stack = QVBoxLayout()
+            cards.addLayout(stack, 1)
+            head = label(code + '   ' + name)
+            head.setObjectName('cardTitle')
+            stack.addWidget(head)
+            turns = [f'你　{q}\n八千代　{a}' for q, a in history]
+            field = QPlainTextEdit('\n\n'.join(turns + ['你　' + question]))
+            field.setAccessibleName(name + '的公开前文和问题')
+            field.setTabChangesFocus(True)
+            field.setReadOnly(True)
+            self.fields.append(field)
+            stack.addWidget(field, 1)
+            choose = button('填入 ' + code, lambda checked=False, key=code: self.use(key))
+            choose.setAccessibleName('把「' + name + '」填入试聊')
+            self.buttons[code] = choose
+            stack.addWidget(choose)
+        layout.addWidget(button('回去改稿', self.reject))
+
+    def use(self, code):
+        self.selected = code
+        self.accept()
 
 
 class BookReviewDialog(QDialog):
@@ -200,8 +243,10 @@ class TurnCard(QFrame):
 
 
 class DraftEditor(QDialog):
-    def __init__(self, parent=None, *, book=None):
+    def __init__(self, parent=None, *, book=None, deck=None, topics=()):
         super().__init__(parent)
+        self.deck, self.topics = deck or {}, dict(topics)
+        self.topic = ''
         self.book = book or RewriteBook(next(iter(BOOKS.values())))
         self.positions = {}
         self.batches = []
@@ -249,7 +294,12 @@ class DraftEditor(QDialog):
         side.addWidget(self.count)
         self.review = button('核对本册', self.review_book)
         self.undo = button('撤销批量换题', self.undo_batch)
-        side.addWidget(self.review)
+        self.practice = button('同类试聊', self.try_related)
+        self.practice.setToolTip('看看与本段相关的两道公开题')
+        controls = QHBoxLayout()
+        controls.addWidget(self.review)
+        controls.addWidget(self.practice)
+        side.addLayout(controls)
         side.addWidget(self.undo)
         self.search = QLineEdit()
         self.search.setPlaceholderText('搜情境、原话、改稿或轮次')
@@ -331,6 +381,31 @@ class DraftEditor(QDialog):
         self.list.setFocus()
         self.sets.currentChanged.connect(self.switch_book)
 
+    def practice_choices(self):
+        pair = practice_pair(self.book.key, self.scene.turns[0].code, self.deck)
+        if not pair or any(code not in self.topics for code in pair[1:]):
+            return ()
+        return tuple((code, self.topics[code], self.deck[code]['ask'], self.deck[code].get('prior', ()))
+                     for code in pair[1:])
+
+    def try_related(self):
+        choices = self.practice_choices()
+        if not choices:
+            return
+        panel = PracticeDialog(self, choices)
+        try:
+            if panel.exec() != QDialog.Accepted or panel.selected not in {row[0] for row in choices}:
+                return
+            if self.book.changed:
+                reply = QMessageBox.question(self, '改稿还没保存', '先把本册改动保存在本机，再回到试聊？',
+                                             QMessageBox.Save | QMessageBox.Cancel, QMessageBox.Cancel)
+                if reply != QMessageBox.Save or not self.save():
+                    return
+            self.topic = panel.selected
+            self.accept()
+        finally:
+            panel.deleteLater()
+
     def review_book(self):
         panel = BookReviewDialog(self)
         try:
@@ -392,6 +467,7 @@ class DraftEditor(QDialog):
         if index < 0:
             return
         self.scene = self.book.scenes[index]
+        self.practice.setVisible(bool(self.practice_choices()))
         self.heading.setText(self.scene.title)
         for row, turn in enumerate(self.scene.turns):
             self.questions[row].setText(turn.code + '　你　' + turn.question)

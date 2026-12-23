@@ -28,8 +28,11 @@ FIXED = {
 }
 # Optional additions. Checkpoints created before these features remain usable.
 EXTRA_FILES = {'evaluations/yachiyo/dialogue_02.md', 'tools/yachiyo_comparisons.py',
-               'tools/yachiyo_draft_previews.py'}
+               'tools/yachiyo_draft_previews.py', 'tools/yachiyo_draft_practice.py'}
 LIVE_TOPICS = {
+    'X423': '跟着她哼了两声', 'X424': '是等我接唱吗', 'X425': '我在这里接一句', 'X426': '她当时知道吗',
+    'X427': '哼起来总差半拍', 'X428': '唱歌的是隔壁', 'X429': '彩叶也喜欢这里呢', 'X430': '变过的那一段',
+    'X431': '后来是你添进去的', 'X432': '想知道她真选了哪句', 'X433': '这是听众自己的改编', 'X434': '她说的是地图',
     'X411': '当年发过一条弹幕', 'X412': '认得出是哪一条吗', 'X413': '现在能喊一声吗', 'X414': '明晚我也会来',
     'X415': '发弹幕的是朋友', 'X416': '中途换了件事', 'X417': '只是想听一次', 'X418': '今天试试另一个名字',
     'X419': '当时用的是哪个网名', 'X420': '现在的称呼', 'X421': '也有不能破例的称呼', 'X422': '念一遍比分',
@@ -403,6 +406,24 @@ def comparison_summary():
               '有评语' if vote.note else '', '、'.join(related))
 
 
+def practice_notes(book, cases, lessons):
+    """Only recommend a full, reviewed scene. Never infer an opinion from an unanswered turn."""
+    from tools.yachiyo_draft_practice import practice_pair
+
+    for scene in book.scenes:
+        codes = [turn.code for turn in scene.turns]
+        states = {book.status(c) for c in codes}
+        if 'edited' not in states or not states <= {'kept', 'edited'}:
+            continue
+        pair = practice_pair(book.key, codes[0], cases)
+        if not pair:
+            continue
+        lesson, left, right = pair
+        entry = lessons.get(lesson)
+        if entry and {left, right} <= set(entry['replay'] + entry['variants'] + entry['controls']):
+            yield f'复查 {codes[0]} 至 {codes[-1]} 轮  {lesson}  {left} / {right}'
+
+
 def draft_notes(book):
     """Review only saved choices. Keep the author's words out of the report."""
     from tools.yachiyo_drafts import message_changes, review_gap, review_runs
@@ -443,6 +464,8 @@ def summary(report=None):
         raise ValueError('无法打开体验评价。') from exc
     print('固定体验版主动保存的评价', len(reviews), '未读', skipped)
     from tools.yachiyo_drafts import BOOKS, RewriteBook
+    from app.ai_prompt_suite import read_suite
+    cases, lessons = read_suite()
     for edition, source in BOOKS.items():
         try:
             book = RewriteBook(source)
@@ -450,6 +473,8 @@ def summary(report=None):
             print('对白试写', edition, '保留', counts['kept'], '改写', counts['edited'], '删答', counts['removed'],
                   '换题', counts['unsuitable'], '待评', counts['pending'])
             for note in draft_notes(book):
+                print(' ', note)
+            for note in practice_notes(book, cases, lessons):
                 print(' ', note)
         except (OSError, ValueError, sqlite3.Error):
             print('对白试写', edition, '暂时无法读取，其他组单独统计。')

@@ -8,6 +8,7 @@ from app.ai_decisions import choice_turn
 from app.ai_knowledge import ACTUAL_MEAL, plaza_shape
 from app.ai_plans import plan_interaction
 from app.ai_reunions import reunion
+from app.ai_song_listening import listening_turn
 from app.ai_viewers import viewer_turn
 from app.ai_turn import (NICKNAME, QUOTED_SPEECH, another_speaker, nickname_choice,
                          quoted_translation, requests_verbatim, without_titles)
@@ -523,6 +524,19 @@ def social_turn(question, previous=(), *, data=None, reply=''):
         plan = _plan_turn(question, previous, data)
         if plan:
             return plan
+    music = listening_turn(question, previous)
+    if music == 'join':
+        return SocialTurn('他在跟着你唱',
+            '以前和彩叶一起做歌的时候，你喜欢两个人想到一块儿，也喜欢她唱出你没想到的东西。'
+            '现在轮到眼前这个人给歌添一点他自己的意思了。',
+            '让他听出你也想跟他一起玩，或是想听他怎么唱。说的是今天的兴致，不是当初特意留给他的。'
+            '还没听到他的声音，别夸唱功、假装已经合唱或安排日程。')
+    if music == 'if_liked':
+        return SocialTurn('要是彩叶也喜欢这段变奏',
+            '这首歌从你和彩叶一起做音乐的时候一路唱到了今天。你最在意的那个人要是也喜欢'
+            '你这些年慢慢改出来的地方，光想想就有点得意。',
+            '这只是他的假设。直接告诉他那会让你多高兴，顺口说清你最在意哪一点。'
+            '别用反问绕开，不替彩叶选具体哪句，也不重讲整首歌的来历。')
     if (_EXPLAIN.search(line) or another_speaker(line) or without_titles(line) != line
             or QUOTED_SPEECH.fullmatch(line)):
         return None
