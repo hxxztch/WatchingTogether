@@ -124,6 +124,29 @@ class RewriteBook:
             'pending': len(self.original) - len(self.reviewed),
         }
 
+    def status(self, code):
+        if code in self.unsuitable:
+            return 'unsuitable'
+        if code not in self.lines:
+            return 'pending'
+        if not self.lines[code]:
+            return 'removed'
+        return 'kept' if self.lines[code] == self.original[code] else 'edited'
+
+    @property
+    def available_to_replace(self):
+        # An unsaved undo of a previous review is still a deliberate choice.
+        # It can be revisited individually but never included in a bulk action.
+        return self.original.keys() - self.reviewed - self.saved.keys() - self.saved_unsuitable
+
+    def mark_pending(self, codes):
+        """Stage one checked subset or nothing. Only save() may write the review."""
+        chosen = frozenset(codes)
+        if chosen - self.available_to_replace:
+            raise ValueError('有轮次已经评过或不在本册，请重新核对。')
+        self.unsuitable.update(chosen)
+        return chosen
+
     def mark_unsuitable(self, code, checked=True):
         if code not in self.original or (checked and code in self.lines):
             raise ValueError('请先还原这一轮的回答，再标记换题。')

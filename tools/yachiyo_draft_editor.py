@@ -4,7 +4,7 @@ import sqlite3
 from PySide6.QtCore import QSignalBlocker, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
-                               QListWidget, QMessageBox, QPlainTextEdit, QPushButton, QTabBar, QVBoxLayout)
+                               QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QPushButton, QTabBar, QVBoxLayout)
 
 from app.ui.ai_trial import TrialPane, label
 from app.ai_edition import Preview
@@ -45,6 +45,187 @@ class LinePreview(QDialog):
         super().done(result)
 
 
+class BookReviewDialog(QDialog):
+    """Explore just this book's draft. Checking items never changes a review."""
+    FILTERS = {'pending': '待评', 'edited': '改写', 'kept': '保留',
+               'removed': '删答', 'unsuitable': '换题', 'all': '全部'}
+
+    def __init__(self, parent):
+        super().__init__(parent)
+        book = self.book = parent.book
+        self.setWindowTitle('核对本册  ·  ' + parent.sets.tabText(parent.active_set))
+        self.setStyleSheet('QPlainTextEdit:read-only { color:#52483f; background:#fffefd; }')
+        self.resize(800, 568)
+        self.setMinimumSize(710, 478)
+        self.target = None
+        self.requested = ()
+        self.rows = {t.code: (i, j, scene, t) for i, scene in enumerate(book.scenes)
+                     for j, t in enumerate(scene.turns)}
+        available = book.available_to_replace
+        counts = book.counts()
+        counts['all'] = len(self.rows)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(16, 16, 16, 13)
+        layout.setSpacing(10)
+        self.tabs = QTabBar()
+        self.tabs.setAccessibleName('按本册评价筛选')
+        self.tabs.setDrawBase(False)
+        for key, title in self.FILTERS.items():
+            self.tabs.setTabData(self.tabs.addTab(f'{title}  {counts[key]}'), key)
+        if not counts['pending']:
+            self.tabs.setCurrentIndex(self.tabs.count() - 1)
+        layout.addWidget(self.tabs)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText('输入数字定位轮次，或搜情境、问题、原答和改稿')
+        self.search.setClearButtonEnabled(True)
+        layout.addWidget(self.search)
+        QShortcut(QKeySequence.Find, self, activated=self.search.setFocus)
+        middle = QHBoxLayout()
+        layout.addLayout(middle, 1)
+        left = QVBoxLayout()
+        middle.addLayout(left)
+        self.list = QListWidget()
+        self.list.setFixedWidth(298)
+        self.list.setAccessibleName('符合筛选的轮次，按空格勾选待评题')
+        self.list.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        self.list.setTextElideMode(Qt.ElideRight)
+        left.addWidget(self.list, 1)
+        self.items = {}
+        for code, (_, _, scene, turn) in self.rows.items():
+            item = QListWidgetItem(f'{code}   {turn.question}', self.list)
+            item.setData(Qt.UserRole, code)
+            if code in available:
+                item.setCheckState(Qt.Unchecked)
+            else:
+                item.setFlags(item.flags() & ~Qt.ItemIsUserCheckable)
+            self.items[code] = item
+        actions = QHBoxLayout()
+        left.addLayout(actions)
+        self.pick = button('勾选显示的待评题', lambda: self.check_items(True))
+        self.unpick = button('清空勾选', lambda: self.check_items(False))
+        actions.addWidget(self.pick)
+        actions.addWidget(self.unpick)
+        right = QVBoxLayout()
+        right.setContentsMargins(6, 0, 0, 0)
+        middle.addLayout(right, 1)
+        self.caption = label()
+        self.caption.setObjectName('status')
+        self.question = label()
+        self.question.setObjectName('ask')
+        right.addWidget(self.caption)
+        right.addWidget(self.question)
+        self.original = self.readout(right, '原答')
+        self.current = self.readout(right, '当前评价或改稿')
+        self.jump = button('回到这轮', self.visit)
+        right.addWidget(self.jump)
+        layout.addWidget(label('只有未评过的题可以勾选。换题只表示问题不合适，不评价回答。'))
+        bottom = QHBoxLayout()
+        layout.addLayout(bottom)
+        self.status = label()
+        self.status.setObjectName('status')
+        bottom.addWidget(self.status, 1)
+        bottom.addWidget(button('返回', self.reject))
+        self.apply = button('将勾选题标为换题…', self.confirm)
+        self.apply.setObjectName('primary')
+        bottom.addWidget(self.apply)
+        self.list.currentItemChanged.connect(self.describe)
+        self.list.itemChanged.connect(self.refresh_selection)
+        self.tabs.currentChanged.connect(self.filter_items)
+        self.search.textChanged.connect(self.filter_items)
+        self.filter_items()
+
+    @staticmethod
+    def readout(layout, title):
+        field = QPlainTextEdit()
+        field.setAccessibleName(title)
+        field.setReadOnly(True)
+        field.setTabChangesFocus(True)
+        layout.addWidget(label(title))
+        layout.addWidget(field, 1)
+        return field
+
+    def filter_items(self):
+        tab = self.tabs.tabData(self.tabs.currentIndex())
+        query = self.search.text().strip().casefold()
+        number = f'{int(query):02d}' if query.isdecimal() and len(query) <= 2 else None
+        visible = []
+        with QSignalBlocker(self.list):
+            for code, item in self.items.items():
+                _, _, scene, turn = self.rows[code]
+                found = code == number if number else query in ' '.join((
+                    scene.title, turn.question, turn.answer, self.book.lines.get(code, ''))).casefold()
+                match = (tab == 'all' or tab == self.book.status(code)) and found
+                item.setHidden(not match)
+                if match:
+                    visible.append(item)
+            if not visible:
+                self.list.setCurrentRow(-1)
+            elif self.list.currentItem() not in visible:
+                self.list.setCurrentItem(visible[0])
+        self.describe(self.list.currentItem())
+        self.refresh_selection()
+
+    def describe(self, item):
+        self.jump.setEnabled(item is not None)
+        if item is None:
+            self.caption.setText('当前筛选没有匹配的对白。')
+            self.question.clear()
+            self.original.clear()
+            self.current.clear()
+            return
+        code = item.data(Qt.UserRole)
+        _, _, scene, turn = self.rows[code]
+        state = self.book.status(code)
+        self.caption.setText(f'{scene.title}   /   {self.FILTERS[state]}')
+        self.question.setText(f'{code}   你　{turn.question}')
+        self.original.setPlainText(turn.answer)
+        note = {'pending': '尚未评价。', 'kept': '保留原答。', 'removed': '删掉回答，保留这个问题。',
+                'unsuitable': '换题，不评价这一轮的回答。'}
+        if state == 'pending' and code not in self.book.available_to_replace:
+            note[state] = '正在撤回已保存的评价。请回到这轮单独处理。'
+        self.current.setPlainText(note.get(state, self.book.lines.get(code, '')))
+
+    def check_items(self, checked):
+        with QSignalBlocker(self.list):
+            for code in self.book.available_to_replace:
+                item = self.items[code]
+                if not checked or not item.isHidden():
+                    item.setCheckState(Qt.Checked if checked else Qt.Unchecked)
+        self.refresh_selection()
+
+    def checked_codes(self):
+        return tuple(code for code, item in self.items.items() if item.checkState() == Qt.Checked)
+
+    def refresh_selection(self):
+        selected = self.checked_codes()
+        hidden = sum(self.items[code].isHidden() for code in selected)
+        count = sum(not item.isHidden() for item in self.items.values())
+        other = f'，其中 {hidden} 题不在当前列表' if hidden else ''
+        self.status.setText(f'显示 {count} 轮   ·   已勾选 {len(selected)} 题{other}')
+        self.apply.setEnabled(bool(selected))
+        self.unpick.setEnabled(bool(selected))
+        self.pick.setEnabled(any(not self.items[code].isHidden() and code not in selected
+                                 for code in self.book.available_to_replace))
+
+    def visit(self):
+        item = self.list.currentItem()
+        if item is not None:
+            self.target = self.rows[item.data(Qt.UserRole)][:2]
+            self.accept()
+
+    def confirm(self):
+        codes = self.checked_codes()
+        if not codes:
+            return
+        numbers = '\n'.join('、'.join(codes[i:i + 10]) for i in range(0, len(codes), 10))
+        message = (f'将本册以下 {len(codes)} 轮标为换题？\n\n{numbers}'
+                   + '\n\n仅加入草稿，保存前可以撤销。')
+        if QMessageBox.question(self, '确认换题轮次', message, QMessageBox.Ok | QMessageBox.Cancel,
+                                QMessageBox.Cancel) == QMessageBox.Ok:
+            self.requested = codes
+            self.accept()
+
+
 class TurnCard(QFrame):
     def hasHeightForWidth(self):
         # Let the outer layout divide space by the number of dialogue lines.
@@ -57,6 +238,7 @@ class DraftEditor(QDialog):
         super().__init__(parent)
         self.book = book or RewriteBook(next(iter(BOOKS.values())))
         self.positions = {}
+        self.batches = []
         self.sets = QTabBar()
         self.sets.setAccessibleName('切换对白试写')
         self.sets.setDrawBase(False)
@@ -99,6 +281,10 @@ class DraftEditor(QDialog):
         self.count = QLabel()
         self.count.setObjectName('cardTitle')
         side.addWidget(self.count)
+        self.review = button('核对本册', self.review_book)
+        self.undo = button('撤销批量换题', self.undo_batch)
+        side.addWidget(self.review)
+        side.addWidget(self.undo)
         self.search = QLineEdit()
         self.search.setPlaceholderText('搜情境、原话、改稿或轮次')
         self.search.setClearButtonEnabled(True)
@@ -177,6 +363,34 @@ class DraftEditor(QDialog):
         self.list.setFocus()
         self.sets.currentChanged.connect(self.switch_book)
 
+    def review_book(self):
+        panel = BookReviewDialog(self)
+        try:
+            if panel.exec() != QDialog.Accepted:
+                return
+            if panel.target is not None:
+                index, row = panel.target
+                self.search.clear()
+                self.list.setCurrentRow(index)
+                self.list.scrollToItem(self.list.item(index))
+                self.fields[row].setFocus()
+            elif panel.requested:
+                try:
+                    self.batches.append(self.book.mark_pending(panel.requested))
+                except ValueError as exc:
+                    self.notice.setText(str(exc))
+                    return
+                self.refresh()
+                self.notice.setText(f'已将 {len(panel.requested)} 题放进换题草稿，保存前可撤销。')
+        finally:
+            panel.deleteLater()
+
+    def undo_batch(self):
+        if self.batches:
+            for code in self.batches.pop():
+                self.book.mark_unsuitable(code, False)
+            self.refresh()
+
     def can_leave(self):
         if not self.book.changed:
             return True
@@ -198,6 +412,7 @@ class DraftEditor(QDialog):
             return
         self.positions[self.active_set] = self.list.currentRow()
         self.active_set, self.book = index, target
+        self.batches.clear()
         with QSignalBlocker(self.search):
             self.search.clear()
         with QSignalBlocker(self.list):
@@ -290,6 +505,11 @@ class DraftEditor(QDialog):
     def refresh(self):
         book = self.book
         reviewed = book.reviewed
+        # If a row is individually reopened, later decisions belong to the author.
+        self.batches = [left for batch in self.batches if (left := batch & book.unsuitable)]
+        self.undo.setVisible(bool(self.batches))
+        if self.batches:
+            self.undo.setText(f'撤销上次批量换题  ·  {len(self.batches[-1])} 题')
         self.count.setText(f'已看 {len(reviewed)} / {len(book.original)} 轮   ·   换题 {len(book.unsuitable)}')
         self.back.setEnabled(self.next_row(-1) is not None)
         self.forward.setEnabled(self.next_row(1) is not None)
@@ -337,6 +557,7 @@ class DraftEditor(QDialog):
         except (OSError, sqlite3.Error):
             self.notice.setText('本机加密保存失败。改稿仍在窗口中。')
             return False
+        self.batches.clear()
         self.refresh()
         self.notice.setText('已在本机加密保存。')
         return True

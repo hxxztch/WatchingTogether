@@ -171,6 +171,53 @@ class DraftTests(TestCase):
         self.assertEqual(RewriteBook().unsuitable, set())
         self.assertNotIn('过期窗口'.encode(), b.path.read_bytes())
 
+    def test_book_review_status_and_atomic_subset(self):
+        for source in BOOKS.values():
+            b = RewriteBook(source)
+            b.lines.update({'01': b.original['01'], '02': '第二轮的新答。', '03': ''})
+            b.mark_unsuitable('04')
+            self.assertEqual([b.status(f'{i:02d}') for i in range(1, 6)],
+                             ['kept', 'edited', 'removed', 'unsuitable', 'pending'])
+            self.assertEqual(b.available_to_replace, set(b.original) - {'01', '02', '03', '04'})
+            for protected in ('01', '02', '03', '04', '99'):
+                with self.assertRaises(ValueError):
+                    b.mark_pending(['05', protected])
+                self.assertEqual(b.unsuitable, {'04'})
+            self.assertFalse(b.mark_pending([]))
+            self.assertEqual(b.mark_pending(['05', '06', '05']), {'05', '06'})
+            self.assertEqual(b.unsuitable, {'04', '05', '06'})
+            self.assertEqual(b.revised(), ['02', '03'])
+            self.assertFalse(b.path.exists())
+
+    def test_unsaved_resets_saved_answers_and_stale_window_are_protected(self):
+        if os.name != 'nt':
+            self.skipTest('Uses Windows user encryption')
+        b = RewriteBook(BOOKS['02'])
+        b.lines.update({'01': b.original['01'], '02': '另一版回答。', '03': ''})
+        b.mark_unsuitable('04')
+        b.save()
+        payload = b.previous
+        stale = RewriteBook(BOOKS['02'])
+        stale.lines.clear()
+        stale.mark_unsuitable('04', False)
+        self.assertEqual(stale.counts()['pending'], 48)
+        self.assertEqual(len(stale.available_to_replace), 44)
+        for code in ('01', '02', '03', '04'):
+            with self.assertRaises(ValueError):
+                stale.mark_pending(['05', code])
+        stale.mark_pending(['06'])
+        b.mark_pending(['05'])
+        b.save()
+        with self.assertRaisesRegex(ValueError, '另一个窗口'):
+            stale.save()
+        after = RewriteBook(BOOKS['02'])
+        self.assertEqual(after.previous, payload)
+        self.assertEqual(after.unsuitable, {'04', '05'})
+        self.assertEqual(after.lines, b.lines)
+        self.assertTrue(stale.changed)
+        self.assertEqual(stale.unsuitable, {'06'})
+        self.assertFalse(RewriteBook(BOOKS['01']).reviewed)
+
     def test_case_only_review_is_reversible(self):
         if os.name != 'nt':
             self.skipTest('Uses Windows user encryption')

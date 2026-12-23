@@ -10,9 +10,85 @@ os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
 from PySide6.QtCore import QPoint, Qt
 from PySide6.QtTest import QTest
 from PySide6.QtWidgets import QApplication, QMessageBox
-from tools.yachiyo_draft_editor import DraftEditor, LinePreview
+from tools.yachiyo_draft_editor import BookReviewDialog, DraftEditor, LinePreview
 from tools.yachiyo_drafts import BOOKS, RewriteBook
 from tools.yachiyo_experience import STYLE
+
+
+def check_book_review(w, app):
+    w.fields[0].setPlainText('按作者的意思改过。\n<原样显示>')
+    w.keeps[1].click()
+    w.fields[2].clear()
+    w.forward.click()
+    w.skips[0].click()
+    lines = dict(w.book.lines)
+    view = BookReviewDialog(w)
+    view.resize(710, 470)
+    view.show()
+    app.processEvents()
+    assert not view.checked_codes() and not view.apply.isEnabled()
+    assert all(not view.items[c].flags() & Qt.ItemIsUserCheckable for c in ('01', '02', '03', '04'))
+    view.pick.click()
+    assert len(view.checked_codes()) == 44
+    view.tabs.setCurrentIndex(1)
+    view.search.setText('按作者的意思')
+    assert view.current.toPlainText() == lines['01']
+    assert '44 题不在当前列表' in view.status.text()
+    view.search.setText('没有匹配的轮次')
+    assert not view.jump.isEnabled() and not view.current.toPlainText()
+    view.unpick.click()
+    assert not view.checked_codes() and not view.apply.isEnabled()
+    view.search.clear()
+    view.tabs.setCurrentIndex(0)
+    view.search.setText('08')
+    view.pick.click()
+    assert view.checked_codes() == ('08',)
+    with patch.object(QMessageBox, 'question', return_value=QMessageBox.Cancel) as ask:
+        view.apply.click()
+    assert ask.call_args.args[-1] == QMessageBox.Cancel and '08' in ask.call_args.args[2]
+    assert view.isVisible() and not view.requested
+    view.reject()
+    assert w.book.lines == lines and w.book.unsuitable == {'04'} and not w.book.path.exists()
+
+    def jump(panel):
+        panel.list.setCurrentItem(panel.items['05'])
+        panel.jump.click()
+        return panel.result()
+
+    w.search.setText('没有这一句')
+    with patch.object(BookReviewDialog, 'exec', jump):
+        w.review.click()
+    assert not w.search.text() and w.scene == w.book.scenes[1] and w.focusWidget() == w.fields[1]
+    assert w.book.lines == lines and w.book.unsuitable == {'04'}
+
+    def stage(panel):
+        for code in chosen:
+            panel.items[code].setCheckState(Qt.Checked)
+        with patch.object(QMessageBox, 'question', return_value=QMessageBox.Ok):
+            panel.apply.click()
+        return panel.result()
+
+    with patch.object(BookReviewDialog, 'exec', stage):
+        for chosen in (('05', '06'), ('07', '08')):
+            w.review.click()
+        assert w.book.unsuitable == {'04', '05', '06', '07', '08'} and w.undo.isVisible()
+        assert w.fields[1].isReadOnly() and w.fields[2].isReadOnly()
+        w.skips[1].click()
+        w.fields[1].setPlainText('我单独改了这题。')
+        w.undo.click()
+        assert w.book.unsuitable == {'04', '06'} and w.undo.isVisible()
+        w.undo.click()
+        assert w.book.unsuitable == {'04'} and not w.undo.isVisible()
+        assert w.book.lines['05'] == '我单独改了这题。'
+        chosen = ('06',)
+        w.review.click()
+    assert not w.book.path.exists()
+    with patch.object(QMessageBox, 'question', return_value=QMessageBox.Discard):
+        w.sets.setCurrentIndex(1)
+    assert not w.batches and not w.undo.isVisible() and not w.book.reviewed
+    w.sets.setCurrentIndex(0)
+    assert not w.book.reviewed and not w.book.path.exists()
+    w.list.setCurrentRow(0)
 
 
 def run():
@@ -23,6 +99,7 @@ def run():
     app.processEvents()
     assert not w.book.path.exists() and not w.save_button.isEnabled()
     assert w.sets.count() == 2 and w.book.source == BOOKS['02']
+    check_book_review(w, app)
     # Check every scene at the smallest supported window and at the usual size.
     for width, height in ((810, 625), (970, 744)):
         w.resize(width, height)
