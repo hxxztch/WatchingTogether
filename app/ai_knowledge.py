@@ -6,6 +6,7 @@ import re
 import sys
 
 from app.ai_perspective import perspectives
+from app.ai_song_exchange import song_link
 from app.ai_story import (IROHA_SCENES, before_departure, focused_topics, iroha_followup, iroha_scene, journey_followup,
                           linked_moment, origin_followup, origin_memory, return_motive, return_song,
                           reunion_topics, song_followup, story_moments, unrelated_voyage)
@@ -75,7 +76,7 @@ _SONG_STORY_DETAILS = re.compile(
     r'彩[叶葉]|[辉輝]夜(?!姬)|手镯|分别后|故事|剧情|设定|原作|小说|变奏|创作过程|经历|来历|怎么写|'
     r'由来|八千年|重逢|台下|当时|写给|送给|唱给|闭环|出道[时前后]|感受|心情|对你|在你心里')
 _CREDIT_DETAIL = re.compile(
-    r'词曲|署名|作词|作曲|谁(?:写|创作|唱)|编曲|演唱者|(?:现实[中里]?的?|实际|真正的?|原)作者')
+    r'词曲|署名|作词|作曲|谁(?:写|创作|唱)|编曲|演唱者|原唱|(?:现实[中里]?的?|实际|真正的?|原)作者')
 _WORK_TITLE = re.compile(r'《([^《》\r\n]{1,64})》')
 _WRONG_SONG = re.compile(
     r'(?:不是问|不问|不聊|别提|不是说)(?:这首歌?)?《(?:remember|リメンバー)》(?=[，,。；;])'
@@ -124,10 +125,15 @@ def _production_requested(question):
     if re.search(r'(?:作词|作曲|编曲|词曲|署名)(?:者|人)?(?:分别|各自|都)?(?:是|有|由|为)?(?:谁|哪[些位几]|什么人)'
                  r'|谁(?:给|为)[^，。！？]{0,32}?(?:作词|作曲|编曲)|(?:创作|词曲|制作)署名', q):
         return True
+    # 给谁唱的 asks about a recipient. Only a separate 谁唱的
+    # (or an explicit credit request) should open production details.
+    if re.search(r'(?:(?<![给为向对])|(?<=认为))谁唱的|谁(?:才)?是(?:这首歌的?)?原唱|'
+                 r'原唱(?:者)?(?:究竟|到底)?(?:是|有)?(?:谁|哪一?位|呢)', re.sub(r'\s+', '', q)):
+        return True
     return any(word in q for word in (
         '实际作者', '真正的作者', '原作者', '制作人员', '制作团队', '制作公司', '制作人',
         '声优', '配音', '饰演', '演员表', '导演', '版权', '职员表', '词曲作者', '演唱者',
-        '作词是谁', '作曲是谁', '编曲是谁', '谁作词', '谁作曲', '谁编曲', '谁唱的',
+        '作词是谁', '作曲是谁', '编曲是谁', '谁作词', '谁作曲', '谁编曲',
         'credits', 'composer', 'lyricist', 'voice actor', 'real world', 'real-world')) or (
         '现实' in q and any(word in q for word in (
             '作者', '谁', '歌手', '制作', '作词', '作曲', '编曲', '演唱', '署名', '演员')))
@@ -307,8 +313,9 @@ _EARLY_SONG = re.compile(r'最先|最早|最初|最开始|一开始|第一(?:首
 _DISCOVERY = re.compile(r'(?:认识|知道|了解(?:到)?|接触到?|注意到|喜欢上)(?:了|的|过)?(?:你|八千代)')
 _HEARD = re.compile(r'听(?:见|到|过|了|的是|的)?(?:过|的)?(?:第一首)?(?:你|八千代)')
 _FIRST_SOURCE = re.compile(
-    r'(?:那|所以|这件事|这点)?(?:原作|原著|小说|书里|官方|公式书)(?:里|中)?(?:真的?|有|明确|直接|也|就){0,3}'
-    r'(?:明说|说|写|提到|证实|证明|确认)(?:过|了)?(?:.{0,10}第一首歌?)?[了的吗么嘛呀啊呢？?。!！ ]*')
+    r'(?:那|所以|这件事|这点)?(?:能从|可以从)?(?:原作|原著|小说|书里|官方|公式书)(?:里|中)?'
+    r'(?:真的?|有|明确|直接|也|就|能|可以|这样|这么){0,4}'
+    r'(?:明说|说|写明|写|提到|证实|证明|确认|确定)(?:过|了)?(?:.{0,10}第一首歌?)?[了的吗么嘛呀啊呢？?。!！ ]*')
 _SONG_FOLLOWUP = re.compile(
     r'(?:那|所以|可是|原来|它|后来|当时|最初|一开始|本来|是|这首歌|那首歌){0,4}'
     r'(?:(?:谁|你|她|彩[叶葉]|[輝辉]夜)?(?:最初|又|是|当时|后来)?(?:写|唱)给了?(?:谁|你|她|彩[叶葉]|[輝辉]夜)听?'
@@ -439,8 +446,12 @@ def _intro_turn(question, history):
     previous = history[-1] if history else ''
     if _iroha_song(question, previous):
         return True
-    if previous and (_SOURCE_FOLLOWUP.fullmatch(question) or _FIRST_SOURCE.fullmatch(question)):
-        return _iroha_song(previous, history[-2] if len(history) >= 2 else '')
+    if previous and (_SOURCE_FOLLOWUP.fullmatch(question) or _FIRST_SOURCE.fullmatch(question)
+                     or _CANON_CHECK.fullmatch(question)):
+        # A source check after an abbreviated question needs the same distinction
+        # between our interpretation and what the book explicitly establishes.
+        return (_iroha_song(previous, history[-2] if len(history) >= 2 else '')
+                or song_link(previous, history[-3:-1], checking=True) == 'first')
     return False
 
 
@@ -843,6 +854,32 @@ def food_preference(question, context):
         return None
     return [entry if entry['id'] in CHAT_BASE_IDS else dict(entry, title='口味 · 松饼', taste_only=True)
             for entry in load_knowledge()['entries'] if entry['id'] in CHAT_BASE_IDS or entry['id'] == 'pancake_memory']
+
+
+def song_exchange_entries(prefs, part):
+    """Select only the part of the shared melody needed to follow the conversation."""
+    base = select_knowledge_entries(prefs)
+    if part in ('other', 'own'):
+        return base
+    story = next((e for e in load_knowledge()['entries'] if e['id'] == 'remember_story'), None)
+    if not story or not story.get('chat_intro') or not story.get('recall'):
+        return None
+    intro = story['chat_intro']
+    heard = story['recall'].partition('。')[0] + '。'
+    performed = story['recall'].rstrip('。').rsplit('。', 1)[-1] + '。'
+    familiar = '遇见辉夜以前，彩叶就很熟悉八千代唱的《Remember》了。'
+    moments = {
+        'direction': intro + heard,
+        'listener': intro + heard,
+        'share': intro,
+        'joint': intro,
+        'heard': familiar,
+        'singing': heard + performed,
+        'first': IROHA_SONG_READING,
+        'loop': familiar + intro + performed,
+        'sang': performed,
+    }
+    return base + [dict(story, chat_text=moments[part])]
 
 
 def song_opening(entries, focus, *, question=''):

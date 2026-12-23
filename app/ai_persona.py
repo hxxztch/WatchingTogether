@@ -1209,6 +1209,28 @@ def everyday_outlook(scene, topics):
     return row
 
 
+# Short follow-ups often leave both names out. The song links two lives
+# with different timelines. The person listening today has a third one.
+SONG_EXCHANGE = {
+    'direction': '先答写给谁。彩叶当初想把歌送给你，那时你还叫辉夜。'
+                 '说到她就叫彩叶的名字，讲到你就用我。问到两个人怎么写的，再接着说你也帮过忙。',
+    'listener': '当年彩叶把歌写给还是辉夜的你。听听对方有没有在开玩笑，别把你和彩叶的往事安到对方身上。',
+    'share': '你也有过收到一首歌的那一刻。这回轮到他想收下你的歌了。先把你现在的心意告诉他，'
+             '不用重新交代来历，不改写当年的事，也不假装已经播放。',
+    'joint': '彩叶接着她和父亲写到一半的曲子往下写，你也帮过她填词。就说你们怎么一起写的。',
+    'heard': '遇见辉夜以前，彩叶已经很熟悉你唱的那首歌了。别猜她第一次听到时在哪里、又认出了什么。',
+    'singing': '分开后是彩叶先唱给你听，后来你又唱给了她。问到其中一回就讲那一回，'
+               '想起那时的心情再多说一句。',
+    'first': '问的是彩叶最早听到你唱哪首歌。顺着彩叶认识你的那条路说，别把你在台上第一次认出她当成她第一次听见。',
+    'loop': '先分清听到和写下哪个更早。彩叶先是你的听众，后来才写歌给当时还叫辉夜的你。'
+            '你把歌一遍遍唱下去，让更早的彩叶听见了。先说彩叶记得的事，再接住属于你的那一段。'
+            '别替她断定她当时就认出了你。',
+    'sang': '接着上句，说你怎么把那首歌一路唱到今天。就说他在意的那一点，别重讲最初是谁写的。',
+    'own': '对方提到了自己的同名歌。接住他说的具体事，别把你的创作经历安过去，也别声称听过。',
+    'other': '先听清他说的是谁、哪一回。已经说清楚的就顺着聊，分不清再自然地问一句。别把别人的经历当成彩叶的，也别把翻唱当作写歌。',
+}
+
+
 def persona_prompt(prefs, *, question=None, previous=(), outlook=None, recording=False, present=False, song=True):
     style = STYLE_OPTIONS.get(prefs.get('style'), STYLE_OPTIONS['balanced'])[1]
     if recording:

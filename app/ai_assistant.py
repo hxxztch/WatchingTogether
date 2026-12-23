@@ -22,6 +22,7 @@ from app.ai_personal_context import assumption_hint, personal_issue, private_fie
 from app.ai_perspective import conversation_perspective
 from app.ai_private import FIELDS as PRIVATE_FIELDS, private_changes, read_profile
 from app.ai_reply import recording_reply, spoken_text
+from app.ai_song_exchange import song_link
 from app.ai_story import STORY_SCENES
 from app.ai_taste import paired_tastes, returning_taste, short_taste_answer, ungrounded_question, work_invitation
 from app.ai_turn import (RECENT_MESSAGES, active_request, correction_subject, current_topic, length_request, mistaken_listener,
@@ -31,14 +32,14 @@ from app.ai_conversation import recall_exchange, rejected_reply, revisit_search
 from app.ai_providers import PROVIDERS, profile, profile_changes, service_for, valid_endpoint
 from app.ai_http import open_api_request as _open_chat
 from app.ai_search import search, search_query
-from app.ai_persona import (CHOICE_KEPT, INFERENCE_CORRECTION, LISTENER_CORRECTION, LISTENER_PRAISE, split_voice_feedback,
+from app.ai_persona import (SONG_EXCHANGE, CHOICE_KEPT, INFERENCE_CORRECTION, LISTENER_CORRECTION, LISTENER_PRAISE, split_voice_feedback,
                             correction_at, everyday_outlook,
                             experience_correction, implied_critique, listener_guidance,
                             creative_turn, persona_prompt, recording_subject, reply_correction, rephrase_only, restatement_request,
                             search_followup, song_impression, taste_answer_guidance,
                             STYLE_OPTIONS, TURN_REMINDER, turn_guidance, work_question_guidance)
-from app.ai_knowledge import (CHAT_BASE_IDS, food_preference, knowledge_text, load_knowledge, select_knowledge_entries,
-                              song_opening, story_focus, wants_sources)
+from app.ai_knowledge import (CHAT_BASE_IDS, food_preference, food_story_scope, knowledge_text, load_knowledge,
+                              select_knowledge_entries, song_exchange_entries, song_opening, story_focus, wants_sources)
 
 _, DEFAULT_ENDPOINT, DEFAULT_MODEL = PROVIDERS['deepseek']
 PUBLIC_RULES = (
@@ -491,7 +492,25 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                 prior, check_archive=check_archive):
             entries = select_knowledge_entries(prefs, question=prior, context='\n'.join(subjects[:-1])[-2000:])
             focus = story_focus(prior, entries)
-    opening = song_opening(entries, focus, question=subject)
+    opening = None
+    song_fact = False
+    if not (special_request or style_only or listening or recalling or recording or retry
+            or moving_on or redirected or 'present' in voice):
+        # Earlier assistant text can identify who is being discussed, never
+        # establish a song or contribute facts to the retrieved reference.
+        carried = subjects[-2:] if any(e['id'] in ('remember', 'remember_memory', 'remember_story')
+                                       for e in entries) else ()
+        part = song_link(food_story_scope(subject), neighbours, replies, carried=carried)
+        if part and (not after_search or part == 'other'):
+            opening = song_exchange_entries(prefs, part)
+            if opening:
+                listening = SONG_EXCHANGE[part]
+                # Factual follow-ups can still get stuck on the same introduction.
+                song_fact = part in ('direction', 'joint', 'heard', 'singing', 'first', 'loop', 'sang')
+                focus = ''
+                can_recall = False
+                growth.skip_nomination()
+    opening = opening or song_opening(entries, focus, question=subject)
     if opening:
         entries = opening
     # Mentioning music in feedback about our wording should not send a private
@@ -625,7 +644,8 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
             hint = '按这次的要求接着聊。平时怎么聊不用再复述。' + hint
         if recalled_search:
             hint = '他在问之前的查询。只参考那次的简答，没写明的就说不清楚。这次没有重新联网。'
-        if (not (special_request or retry or after_search or style_only or listening or recalling or earlier
+        if (not (special_request or retry or after_search or style_only or (listening and not song_fact)
+                 or recalling or earlier
                  or 'direct' in voice or length_request(question) in ('detail', 'whole') or requests_verbatim(question))
                 and repeated_opening(replies)):
             hint += '刚才几次起头有点像。这回从他刚提到的那个细节说起，省掉开场白。'
