@@ -3,9 +3,9 @@ import re
 
 from app.ai_dialogue_examples import original_dialogue_requested
 from app.ai_knowledge import wants_sources
-from app.ai_persona import reply_correction, rephrase_only, restatement_request, split_voice_feedback
+from app.ai_persona import quiet_guidance, reply_correction, rephrase_only, restatement_request, split_voice_feedback
 from app.ai_social import hurt_by_name
-from app.ai_turn import (PAIRS as _PAIRS, QUOTED_SPEECH, active_request, length_request,
+from app.ai_turn import (PAIRS as _PAIRS, QUOTED_SPEECH, active_request, ends_talk, length_request,
                          requests_verbatim, without_titles)
 from app.ai_voice import requests_question_list, separate_turn_habit, story_handoff
 
@@ -90,12 +90,16 @@ def reply_interruption(message, *, previous=()):
         text = text[waiting.end():]
         if not text:
             return 'stop'
+    if ends_talk(text):
+        return 'stop'
     match = _STOP.match(text)
     if match:
         if not text[match.end():]:
             return 'stop'
         if text[match.end()-1] in '。！!，,、 \n':
             return 'change'
+    if quiet_guidance(text):
+        return 'change'
     if text.startswith(('换个话题', '再换个话题', '先不聊这个', '不聊这个了', '聊点别的', '说点别的')):
         return 'change'
     preface, _ = split_voice_feedback(text)

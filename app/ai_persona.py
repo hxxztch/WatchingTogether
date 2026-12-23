@@ -13,7 +13,7 @@ from app.ai_story import (REGRET_SCENES, STORY_SCENES, before_departure, names_r
                           song_followup)
 from app.ai_taste import REMEMBER_NAMES
 from app.ai_turn import (QUOTED_SPEECH, another_speaker, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
-                         denied_inference, describes_someone_remembering,
+                         denied_inference, describes_someone_remembering, direct_request,
                          expand_previous, invites_guess, length_complaint, length_request, mistaken_listener,
                          quoted_translation, reference_scope, singing_now, titles, topic_transition, without_declined_detail,
                          without_titles)
@@ -141,16 +141,21 @@ _GREET = re.compile(r'(?:(?:(?:月见)?八千代|小八)[，、, ]*)?'
 _SIGN_OFF = re.compile(r'(?:八千代[，、, ]*)?(?:那|好|今天|我|先|就|这样|到这儿?|不聊了|有点累|好累|[啊吧啦了，,。 ]){0,8}'
                        r'(?:晚安|明天见|我?先去睡了|我去睡觉了|我?先睡了|我?想早点睡了)(?:[，, ]*八千代)?[啊呀哇啦。！!~～… ]*')
 _QUIET = re.compile(
-    r'(?:我|现在|今天|这会儿?|先|暂时|其实|根本|只|什么都|跟谁都|和谁都|谁也|谁都|就|有点|也|真的?|[，, ]){0,7}'
-    r'(?:(?:不太?想|没心情)(?:说话|说|聊(?:天)?|开口)|想(?:自己|一个人)?(?:静静|安静|安静地?待|静)(?:一下|一会儿?)?)'
-    r'[呀啊了啦。！!~～… ]*')
+    r'(?:小八|八千代|我|现在|今天|这会儿?|先|暂时|其实|根本|只|什么都|跟谁都|和谁都|谁也|谁都|就|有点|也|真的?|[，, ]){0,7}'
+    r'(?:(?:不太?想|没心情)(?:再|继续)?(?:说话|说|聊(?:天)?|开口)|'
+    r'(?:想|(?:能不能|可以|能|请)?先?让我)'
+    r'(?:先?(?:一个人|自己)待一?会儿?|(?:先|自己|一个人){0,2}(?:静一静|静静|安静地?待|安静|静)(?:一下|一?会儿?)?))'
+    r'[呀啊吗吧了啦。！!？?~～… ]*')
+_PAUSE = re.compile(
+    r'(?:(?:小八|八千代)[，, ]*)?(?:你|请你|请|能|可以|能不能|先|再){0,4}'
+    r'(?:停一?下|等我(?:一?下下?|一?会儿?)|给我一点时间)(?:好吗|行吗|好不好|可以吗)?[呀啊吗吧啦。！!？?~～… ]*')
 _QUIET_COMPANY = re.compile(
-    r'(?:八千代|你|能不能|能|可以|就|只要|想让你|安静地?|静静地?|什么都不用说|[，, ]){0,6}'
-    r'(?:陪我(?:待|坐|安静|静静)?(?:一会儿?|一下|一小会儿?)|陪着我|一起待一会儿?)'
-    r'(?:就好|行吗|好不好|好吗|可以吗|[呀啊吗吧了啦。！!？?~～… ])*')
+    r'(?:那|小八|八千代|你|能不能|能|愿意|可以|就|只要|想让你|安静地?|安安静静地?|静静地?|什么都不用说|[，, ]){0,6}'
+    r'(?:陪着?我(?:待|坐|安静|静静)?(?:一?会儿?|一下|一小会儿?)|陪着我|一起待一?会儿?)(?:别说话)?'
+    r'(?:就好|就行|行吗|好不好|好吗|可以吗|[呀啊吗吧了啦。！!？?~～… ])*')
 _JUST_LISTEN = re.compile(
-    r'(?:八千代[，, ]*)?(?:(?:我)?(?:就|只)?想听你|你(?:能不能|可以|能|就|来|随便){0,3})'
-    r'(?:说说话|说话|[说讲聊]一?点(?:什么|啥|别的|有趣的)?|说给我听)'
+    r'(?:(?:小八|八千代)[，, ]*)?(?:(?:我)?(?:现在|今天|这会儿?)?(?:就|只)?想听你|你(?:能不能|可以|能|就|来|随便){0,3})'
+    r'(?:说说话|说话|[说讲聊]一?点(?:什么|啥|别的|有趣的)?|说给我听|[说讲])'
     r'(?:就好|行吗|好不好|好吗|可以吗|[呀啊吗吧了啦。！!？?~～… ])*')
 _TIRED = re.compile(r'(?:唉|哎|(?:月见)?八千代|小八|我|今天|现在|这两天|这会儿?|刚下班|真的?|[，, ]){0,6}'
                     r'(?:好累|很累|有点儿?累|累坏了?|累死了?|累惨了?|太累了?|挺累的?|累得不想动|累)'
@@ -160,18 +165,88 @@ _EFFORT = re.compile(r'^(?:今天|昨天|明明|我|这几天|这周|一直|都|
                      r'(?:说|觉得|以为).{0,6}(?:没(?:做|干)(?:什么|啥|活|事)|什么都没[做干]|没用心|没出力|没努力|没有?付出)')
 
 
-def _quiet_now(text):
-    if (not text or len(text) > 110 or QUOTED_SPEECH.search(text) or without_titles(text) != text
-            or any(w in text for w in ('他想', '她想', '朋友', '同事说', '他说', '她说', '说我', '我说', '如果', '假如', '要是'))):
-        return False
-    tail = re.split(r'[，,。！!]\s*', text.rstrip('，,。！!'))[-1]
-    return bool(_QUIET_COMPANY.fullmatch(text) or _QUIET_COMPANY.fullmatch(tail)
-                or _QUIET.fullmatch(text) or (_QUIET.fullmatch(tail) and text.startswith(('我', '今天我'))))
+_TALK_TO_ME = re.compile(r'(?:小八|八千代)?你[说讲](?:话)?[，,\s]*我(?:听着?|就听着)(?:就好)?[呀啊吧啦。！!~～… ]*')
+_KEEP_QUIET = re.compile(r'(?:你|先|就|也|都|什么都){0,3}(?:别|不用|不要)(?:[讲说]话?|问我为什么|问了)(?:就好)?[呀啊吧啦。！!~～… ]*')
+
+
+def _quiet_parts(text):
+    """Only hear the speaker's own request, outside examples, titles and reported dialogue."""
+    if (not text or len(text) > 110 or not direct_request(text) or QUOTED_SPEECH.search(text)
+            or without_titles(text) != text or any(w in text for w in (
+                '朋友', '他想', '她想', '怎么回', '怎么办', '翻译', '复述', '台词', '这句话'))):
+        return ()
+    return re.split(r'[，,。！!…]\s*', text.rstrip('，,。！!…'))
+
+
+def _quiet_kind(text, parts):
+    if not parts:
+        return ''
+    tail = parts[-1]
+    if len(parts) > 1 and _KEEP_QUIET.fullmatch(tail):
+        return _quiet_kind('，'.join(parts[:-1]), parts[:-1])
+    if _QUIET_COMPANY.fullmatch(tail) or _QUIET_COMPANY.fullmatch(text):
+        return 'company'
+    if _QUIET.fullmatch(text) or (_QUIET.fullmatch(tail) and (
+            text.startswith(('我', '今天我', '小八', '八千代')) or tail.startswith(('我', '让', '能', '可以', '先让')))):
+        if '一个人' not in tail and len(parts) > 1 and _QUIET_COMPANY.fullmatch(parts[-2]):
+            return 'company'
+        return 'quiet'
+    if _PAUSE.fullmatch(text) or (len(parts) > 1 and _PAUSE.fullmatch(tail)
+                                  and _QUIET.fullmatch('，'.join(parts[:-1]))):
+        return 'pause'
+    return ''
+
+
+def _spoken_pair(text, first, *seconds):
+    """Recognize both clauses before inferring an unwritten pause. Guidance only."""
+    lead = first.match(text)
+    if lead and lead.end() < len(text):
+        rest = text[lead.end():].lstrip()
+        if any(rule.fullmatch(rest) for rule in seconds):
+            return lead[0].rstrip(), rest
+    return ()
+
+
+def _quiet_clauses(text):
+    if len(text) <= 110:
+        for first in (_QUIET, _TIRED):
+            pair = _spoken_pair(text, first, _TALK_TO_ME, _QUIET_COMPANY, _JUST_LISTEN, _PAUSE, _KEEP_QUIET)
+            if pair:
+                return '，'.join(pair)
+    return text
+
+
+def quiet_guidance(question, previous=()):
+    """The speaker may want company, solitude or a little time. None is a standing habit."""
+    plain = _quiet_clauses(question.strip())
+    # In “你说，我听” the second clause offers the floor. Check the whole turn.
+    if len(plain) <= 110:
+        start = re.split(r'[，,。！!…]\s*', plain.rstrip('，,。！!…'), maxsplit=1)
+        if _TALK_TO_ME.fullmatch(plain) or (len(start) == 2 and _TALK_TO_ME.fullmatch(start[1])
+                                            and _quiet_kind(start[0], _quiet_parts(start[0]))):
+            return '他想安静听你说。接着你们刚才的话往下讲一点。没有约好的话题就说件你自己的小事，不催他接话。'
+    parts = _quiet_parts(plain)
+    if not parts:
+        return ''
+    kind = _quiet_kind(plain, parts)
+    if kind == 'company':
+        return '他想让你陪一会儿。把你愿意陪他的心情说成一句家常话，让他自己决定什么时候再开口。别趁机追问、劝他或接着讲故事。'
+    if kind == 'quiet':
+        return '他想安静一会儿。轻轻应一句完整的话就好。让他自己决定什么时候再开口，不问原因，也不用交代你会等多久。'
+    if kind == 'pause':
+        return '他想先停一下。简短应一声，等他自己再开口。别接着讲，也别问他要等多久。'
+    tail = parts[-1]
+    if _JUST_LISTEN.fullmatch(tail):
+        before = '，'.join(parts[:-1]) if len(parts) > 1 else (previous[-1] if previous else '')
+        if (_quiet_kind(before, _quiet_parts(before)) or _TIRED.fullmatch(before)
+                or ('想听你' in tail and ('说话' in tail or '点' in tail))):
+            return '他想安静听你说。挑一件你自己眼下有点在意的小事讲给他听。说得具体一点，别出题，也别等他回答。'
+    return ''
 
 
 # The listener may volunteer a constraint before or after saying they're tired.
 # Only connect their own consecutive statements. Never infer an occupation.
-_CALL = re.compile(r'^(?:(?:小八|(?:月见)?八千代|唉|哎)[，, ]+){1,2}')
+_CALL = re.compile(r'^(?:(?:小八|(?:月见)?八千代|唉|哎)[，,\s]+){1,2}')
 _SHIFT = re.compile(
     r'(?:但是|可是|不过|可|但|只是|问题是|我|这会儿?|现在|今天|还|都|依然|[，, ]){0,8}'
     r'(?:没(?:有)?下班|没到下班(?:的)?(?:时间|点)|不能下班|下不了班|'
@@ -190,6 +265,8 @@ def _still_working(question, adjacent):
     if len(now) > 84 or not any(w in now for w in ('班', '工作', '累')):
         return ''
     parts = re.split(r'[，,。！!]\s*', now.rstrip('，,。！! '), maxsplit=2)
+    if len(parts) == 1:
+        parts = _spoken_pair(now, _TIRED, _SHIFT) or _spoken_pair(now, _SHIFT, _TIRED)
     earlier = plain(adjacent[-1]) if adjacent else ''
     follow = _SHIFT.fullmatch(now) and tired(earlier)
     if not (follow or (tired(now) and _SHIFT.fullmatch(earlier))
@@ -223,15 +300,7 @@ def _small_moment(question, previous):
     if _TIRED.fullmatch(plain):
         return ('他只说累。让他听出你有点心疼他今天这么辛苦，像熟人一样说句完整的关心。'
                 '原因等他自己想说。还不知道他能不能停下来，先别急着让他去睡、去休息或教他怎么做。')
-    clauses = re.split(r'[，,。！!]\s*', plain.rstrip('，,。！!'))
-    tail = clauses[-1]
-    if _JUST_LISTEN.fullmatch(tail):
-        before = '，'.join(clauses[:-1]) if len(clauses) > 1 else (previous[-1] if previous else '')
-        if '想听你' in tail or _quiet_now(before) or _TIRED.fullmatch(before):
-            return '他想安静听你说。想一件自己此刻有点想试的小事，说给他听就够了。别出题或等着他回答。'
-    if _quiet_now(plain):
-        return '他想安静一会儿。让他知道你听见了，几个字就够，留给他自己决定什么时候再开口。'
-    return ''
+    return quiet_guidance(plain, previous)
 
 
 def _picking_for_listener(message):
@@ -489,6 +558,9 @@ def listener_guidance(question, recent=(), *, adjacent=None):
     q = question.strip()
     if quoted_translation(q):
         return '他要翻译引号里的话。照目标语言保留原意和口气。没说要译成哪种语言就简短问清。'
+    quiet = quiet_guidance(q, recent if adjacent is None else adjacent)
+    if quiet:
+        return quiet
     # A whole-turn invitation like “要不要问我” contains the substring “不要问”.
     if invites_question(q):
         if requests_question_set(q):
@@ -970,7 +1042,7 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
         shift = _still_working(question, previous if adjacent is None else adjacent)
         if shift:
             return shift
-        moment = _small_moment(question, previous)
+        moment = _small_moment(question, previous if adjacent is None else adjacent)
         if moment:
             return moment
     handoff = _after_question(question, replies)

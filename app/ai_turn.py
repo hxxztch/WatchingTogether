@@ -18,7 +18,7 @@ _CHANGE = re.compile(
     r'(?:那就?|再|咱们|我们)?(?:换个话题|聊[点些]轻松的|聊[点些]别的)|'
     r'刚才那句算了|当我没说|先放一放|(?:先)?(?:别讲了|别说了|打住|不聊了|不说了|不讲了|不聊这个)|'
     r'(?:先)?(?:不聊|不说|别聊|不讲|别讲|别说(?!太|这[么种]|那[么种]|得|原文|原话|台词))[^“”「」『』\n]{1,16}了)[吧啦呀]*')
-_INLINE = re.compile(r'(?:算了|不对|我改主意了)(?=还是|我还是|换个话题|你先|先别)')
+_INLINE = re.compile(r'(?:算了|不对|我改主意了)[ \t　]*(?=还是|我还是|换个话题|你先|先别|反正)')
 # Closing the subject is stronger than correcting one detail or changing
 # the instructions in the same message. Only a complete clause can do it.
 _NEXT_TOPIC = re.compile(
@@ -26,6 +26,13 @@ _NEXT_TOPIC = re.compile(
     r'(?:换一?个(?:新的?)?话题|下一?个话题|[聊说](?:点|些|个)别的(?:东西|事)?|聊[点些]轻松的)(?:好不好)?[吧啊呀嘛吗呢啦~～ ]*')
 _SUBJECT = (r'(?:[这那](?:个话题|件事[情儿]?|个事儿?|事儿?|一?个|些|一?段|首歌(?:的故事)?)|'
             r'刚才(?:说的|聊的|的)(?:那件事|事|话题)|《[^《》\n]{1,64}》)')
+# Ask to wind up a conversation. A pause, a media command or “说到这里，我想起来了”
+# leaves the conversation available if the speaker goes on.
+_END_TALK = re.compile(
+    r'(?:(?:八千代|小八)[、 ]*)?(?:那|好|你|咱们|我们|今天|这个话题|这件事|这个故事|请|麻烦你|可以|能不能|先|就){0,5}'
+    r'(?:(?:不用|不必|别|不要)再?(?:[讲说]|继续[讲说]?)(?:下去)?了|(?:不[说聊讲]|别[说讲])了|'
+    r'[说聊讲]到这[里儿]?(?:就[好行]|吧|了)|我不想再?听了|到此为止)'
+    r'(?:好不好|好吗|可以吗|行吗)?[了吧啊呀啦吗哦~～ ]*')
 _CLOSE_TOPIC = re.compile(
     r'(?:八千代[、 ]*)?(?:(?:我们|咱们|今天|我|现在|先|暂时){0,3}'
     r'(?:(?:别再?|不要再?|不想再?|不再?)[说聊提讲谈听]' + _SUBJECT + r'|'
@@ -146,6 +153,24 @@ _ABOUT_SPEECH = re.compile(
     r'我不是(?:叫|让|要)你(?:别|不要|不用)|(?:我|他|她|朋友)的(?:回复|回答|台词|稿子|作文|文案|文章|语气)'
     r'.{0,20}(?:像客服|机器人|ai\s*味|生硬|太长)|(?:能不能|能|帮我|请你)?(?:评一评|点评|评价|分析|修改)'
     r'(?:一下)?(?:我的|我写的|这段|这句|这篇)', re.I)
+
+
+_CITED_CLAUSE = re.compile(
+    r'(?:[我你他她]们?(?:刚才|刚刚|之前|昨天|就|还|又|会|也|在|听见|跟[他她你我]们?){0,3}'
+    r'(?:[问说讲]过?|提到|问[他她你我]们?|写道)|台词|举个例子|举例|一句话)\s*[，,：:。](?=\s*\S)'
+    r'|(?:如果|假如|假设|要是|比如|例如|譬如|比方说)')
+
+
+def direct_request(text):
+    """A clause may belong to a reported conversation even without quotation marks."""
+    return not (_CITED_CLAUSE.search(text) or _REPORTED.search(text) or _OTHERS_WORDS.match(text.lstrip())
+                or _ABOUT_SPEECH.search(text))
+
+
+def ends_talk(text):
+    """Only an entire message can stop a pending reply without sending a new turn."""
+    clean = re.sub(r'^(?:小八|八千代)[，,、 ]+', '', text.strip())
+    return bool(_END_TALK.fullmatch(clean.rstrip(_BOUNDARY + ' ')))
 
 
 def assigned_pair(text):
@@ -692,6 +717,22 @@ def correction_subject(text):
     return re.sub(r'^我(?:是|只|就)?想(?:知道|问问?|了解)', '', subject).strip()
 
 
+# In an unpunctuated message, require a separate, recognizable request.
+# Leave descriptions like “说到这里我想起来了” and quoted words alone.
+_AFTER_STOP = re.compile(
+    r'(?:[讲说聊]一?[讲说聊].+|(?:你|能|可以|能不能|就|请){0,3}陪着?我(?:待|坐)?(?:一?会儿?|一下|就好)'
+    r'|(?:今天|今晚|明天|明晚)(?:吃|看|听)(?:点|些)?什么|明天见|回头见|再见|晚安)[呀吧哦吗啦~～ ]*')
+
+
+def _joined_stop(clause):
+    stop = _END_TALK.match(clause) or _CLOSE_TOPIC.match(clause)
+    if stop and stop.end() < len(clause):
+        tail = clause[stop.end():].lstrip()
+        if _AFTER_STOP.fullmatch(tail) or _NEXT_TOPIC.fullmatch(tail):
+            return stop
+    return None
+
+
 def _redirect(text):
     """Resolve a change within a message and an optional break with previous turns.
 
@@ -722,19 +763,26 @@ def _redirect(text):
             if direct:
                 if _NEXT_TOPIC.fullmatch(clause):
                     shift = 'next'
-                elif _CLOSE_TOPIC.fullmatch(clause):
+                elif (_CLOSE_TOPIC.fullmatch(clause) or _END_TALK.fullmatch(clause)) and direct_request(text):
                     shift = 'work' if _TITLE.search(clause) else 'stop'
             if shift:
                 transition = shift
             inline = _INLINE.match(clause)
-            if direct and inline:
+            stop = _joined_stop(clause) if direct and not shift else None
+            if stop and direct_request(text):
+                transition = 'work' if _TITLE.search(stop[0]) else 'stop'
+                cut = offset + stop.end()
+            elif direct and inline:
                 cut = offset + inline.end()
+                if _NEXT_TOPIC.fullmatch(clause[inline.end():].lstrip()) and direct_request(text):
+                    transition = 'next'
             elif shift or (direct and _CHANGE.fullmatch(clause)):
                 # A final "换个话题吧" is itself the request.
-                cut = i + 1 if i < end else start
+                if not (shift == 'stop' and i >= end and ends_talk(text)):
+                    cut = i + 1 if i < end else start
             start = i + 1
     if cut:
-        last = text[cut:].lstrip(_BOUNDARY + ' \t')
+        last = text[cut:].lstrip(_BOUNDARY + ' \t　')
         if last.strip():
             return last, transition
     return text, transition

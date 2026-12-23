@@ -482,6 +482,27 @@ def main():
             assert not dialog.more_button.isVisible() and not dialog.transcript.toPlainText()
             assert api.call_count == 4
 
+            first = begin()
+            dialog.message.setPlainText('小八，不用再继续讲了。')
+            dialog.send_button.click()
+            dialog.reply_timer.timeout.emit()
+            assert api.call_count == 5 and not dialog.worker
+            assert not dialog.later_batches and not dialog.pending_parts and not dialog.long_reply
+            assert dialog.history[-1]['content'] == first and len(dialog.history) == 2
+            assert tail not in dialog.transcript.toPlainText()
+
+            first = begin()
+            dialog.message.setPlainText('我想静一静，你陪我一会儿好吗？')
+            with patch('app.ui.ai_assistant.complete', return_value='小八就在这里哦。') as new:
+                dialog.send_button.click()
+                wait_for_reply(dialog)
+                new.assert_called_once()
+                assert new.call_args.args[0][1]['content'] == first
+                assert tail not in str(new.call_args.args[0]) + dialog.transcript.toPlainText()
+            assert not dialog.later_batches and not dialog.pending_parts and not dialog.long_reply
+            assert dialog.history[-1]['content'] == '小八就在这里哦。'
+            assert api.call_count == 6
+
             begin()
             dialog.message.setPlainText('继续讲')
             dialog.search_once.setChecked(True)
