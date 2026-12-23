@@ -22,16 +22,19 @@ _MULTIPLE = re.compile(r'[？?]+[^？?]+[？?]|分别(?:是|说|讲|介绍|写|�
                        r'各自(?:是|说|讲|介绍|写|选|在|做|喜欢|怎么|什么)|'
                        r'(?:比较|对比)一下|先.{1,30}(?:再|然后)(?:说|讲|问|聊|告诉|解释|介绍)|'
                        r'(?:推荐|举|列|说|讲|给我)[个出上来]{0,2}[两二三四五\d]+[个条首件部种点句]')
+# Match a whole speaker label, never an alias inside a longer name or a work title.
+_ALIAS = r'(?:(?:月[见見])?(?:八千代|ヤチヨ)|小八|Yachiyo)'
+_LABEL = r'(?:\*\*)?(?:【' + _ALIAS + r'】|' + _ALIAS + r')(?:\*\*)?[ \t]*'
 # A citation, command, list or quotation must stay easy to copy as one block.
 _FORMATTED = re.compile(r'[\x60]|https?://|www\.|^[ \t]*(?:[-#>•|]|[*+] |[0-9]+[.、)）]|'
                         r'第[一二三四五六七八九十\d]+步|[一二三四五六七八九十]+、|'
-                        r'来源[：:]|参考资料|出自《|(?!(?:月见)?八千代|Yachiyo|【(?:月见)?八千代】)'
-                        r'[\w]{1,8}[：:])', re.I | re.M)
+                        r'来源[：:]|参考资料|出自《|(?!' + _LABEL + r'[：:])'
+                        r'(?:\*\*)?(?:【\w{1,12}】|\w{1,12})(?:\*\*)?[ \t]*[：:])', re.I | re.M)
 _END = '。！？!?'
-_NAME = re.compile(r'(?:\*{2})?(?:【(?:月见)?八千代】|(?:月见)?八千代|Yachiyo)(?:\*{2})?[ \t]*', re.I)
-_LABEL_END = re.compile(r'[ \t]*[：:](?:\*{2})?')
+_NAME = re.compile(r'[ \t]*' + _LABEL, re.I)
+_LABEL_END = re.compile(r'[ \t]*[：:]')
 _DIRECTION = re.compile(
-    r'(?:八千代)?(?:轻轻地?|微微地?|悄悄地?|开心地?|笑着|小声地?|有些不好意思地?){0,2}'
+    _ALIAS + r'?(?:轻轻地?|微微地?|悄悄地?|开心地?|笑着|小声地?|有些不好意思地?){0,2}'
     r'(?:歪(?:了歪|歪|着|了)?(?:小?脑袋|头)|眨(?:了眨|眨|巴|巴了两下|巴眨巴)?(?:双眼|眼睛|眼)|'
     r'点(?:了点|点|着)?头|摇(?:了摇|摇)?头|挥(?:了挥|挥)?手|摆(?:了摆|摆)?手|托(?:着|起)?(?:下巴|腮)|'
     r'抱紧(?:了)?(?:怀里的)?(?:吉祥物|玩偶)|凑(?:近(?:屏幕|了?一点点?)?|过来)(?:小声说)?|点亮放映机|'
@@ -123,7 +126,7 @@ def _stage_end(text, i):
 
 
 _POSSIBLE_GESTURE = re.compile(
-    r'^(?:(?:月见)?八千代)?(?:轻轻地?|悄悄地?|小心地?|开心地?|笑着|微微地?|偷偷地?|慢慢地?|小声地?){0,2}'
+    r'^' + _ALIAS + r'?(?:轻轻地?|悄悄地?|小心地?|开心地?|笑着|微微地?|偷偷地?|慢慢地?|小声地?){0,2}'
     r'(?:歪(?:了|着|头)|眨(?:了|眨|巴)|点(?:了点|点)头|摇(?:了摇|摇)头|低下头|抬起头|抱(?:紧|住)|'
     r'凑(?:近|过来)|捧(?:着|起)|伸(?:出|手)|抬手|挥手|托(?:着|起)|看着你|望着你|脸颊|眼睛|嘴角|噗嗤|笑着说)')
 
@@ -144,7 +147,12 @@ def _speaker_end(text, i):
     if name:
         colon = _LABEL_END.match(text, _stage_end(text, name.end()) or name.end())
         if colon:
-            return colon.end()
+            # Only close markdown started by the label. Bold speech can start here.
+            marker = name[0].strip()
+            end = colon.end()
+            if marker.startswith('**') and not marker.endswith('**') and text.startswith('**', end):
+                end += 2
+            return end
     return None
 
 
