@@ -27,7 +27,7 @@ from app.ai_taste import (NAMED_SONG as _SONG, PERSONAL_TASTE, REMEMBER_KEYS, TA
                           paired_tastes, preference_works, separate_requests, taste_lookup, ungrounded_question, work_invitation)
 from app.ai_social import hurt_by_name, intimate_name, intimate_request
 from app.ai_turn import (DELIVERY_TURN, LIKES_DELIVERY, PRAISE_SUPPORT, active_request, before_example, denied_inference,
-                         NICKNAME as _NICKNAME, STOP_NICKNAME as _STOP_NAME,
+                         NICKNAME as _NICKNAME, STOP_NICKNAME as _STOP_NAME, name_options, nickname_choice,
                          described_delivery, describes_someone_remembering,
                          indirect_or_temporary, masked_wording, past_delivery_praise, requests_verbatim,
                          singing_now, titles, without_titles)
@@ -507,7 +507,8 @@ def current_nickname(records, manual='', revision='', key=''):
             or not safe_personal(row.text, key)):
         return manual, None
     match = (_NICKNAME if row.enabled else _STOP_NAME).fullmatch(row.text.strip(' 。！.!~～'))
-    if not match or (row.enabled and (intimate_request(row.text) or hurt_by_name(row.text))):
+    if (not match or (row.origin == 'chat' and nickname_choice(row.text))
+            or (row.enabled and (intimate_request(row.text) or hurt_by_name(row.text)))):
         return manual, None
     return (match['name'] if row.enabled else ''), row
 
@@ -719,6 +720,7 @@ def proposals_for(message, key='', *, records=()):
     preceding_event = None
     limited = limited_agreement(text)
     parts = [(limited, '')] if limited else list(progress_clauses(text))
+    open_names = name_options(parts)
     for index, (phrase, separator) in enumerate(parts):
         preceding, preceding_event = preceding_event, None
         if len(proposals) >= 4 or phrase in choices or '…' in phrase or (denial and phrase == denial.phrase):
@@ -745,7 +747,7 @@ def proposals_for(message, key='', *, records=()):
                                 or _STOP_NAME.fullmatch(phrase) or _PACT.fullmatch(phrase)):
             continue
         if _NICKNAME.fullmatch(phrase):
-            if intimate_request(phrase) or hurt_by_name(phrase):
+            if index in open_names or intimate_request(phrase) or hurt_by_name(phrase):
                 continue
             # “别再叫我小夏了，改叫我小雨” has one final choice.
             proposals = [p for p in proposals if p.key != 'name' or p.enabled]
@@ -1015,7 +1017,8 @@ def recall(records, question, *, previous=(), topics=(), knowledge_terms=(), exc
         recorded_titles = preference_works(r.text, r.key) if r.kind == 'preference' else titles(r.text)
         if r.kind == 'preference':
             if r.key == 'name' and (intimate_request(r.text) or hurt_by_name(r.text)
-                                    or (r.origin == 'chat' and not _NICKNAME.fullmatch(r.text.strip(' 。！.!~～')))):
+                                    or (r.origin == 'chat' and (nickname_choice(r.text)
+                                        or not _NICKNAME.fullmatch(r.text.strip(' 。！.!~～'))))):
                 continue
             if (r.origin == 'chat' and r.key.startswith('taste/')
                     and (asks_instead_of_tells(r.text) or reconsidered(r.text) or speech_objection(r.text))):

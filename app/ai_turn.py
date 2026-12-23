@@ -569,14 +569,52 @@ def singing_now(question, *, on_song=False):
 
 
 _FROM_NOW = r'(?:以后|今后|往后|从今以后|从(?:现在|今天)(?:起|开始))'
-_NAME_LEAD = r'^(?:' + _FROM_NOW + r'(?:请|麻烦)?你?|(?:我希望|请|麻烦)?你?' + _FROM_NOW + r'?)(?:请)?'
+_NAME_LEAD = r'^(?:那(?=就|以后|今后|还是))?(?:' + _FROM_NOW + r'(?:请|麻烦)?你?|(?:我希望|请|麻烦)?你?' + _FROM_NOW + r'?)(?:请)?'
 _CALL = r'(?:叫我|喊我|称呼我)(?!做|去|来|怎么|什么|干|看|帮|找|起来|一下|起床|一声|开|加入)'
 _NAME = r'(?P<name>[\w·]{1,12}?)'
+_NAME_REQUEST = _NAME_LEAD + r'(?:就|可以|还是|直接|平时|都|改){0,3}' + _CALL
 NICKNAME = re.compile(
-    _NAME_LEAD + r'(?:就|可以|还是|直接|平时|都|改){0,3}' + _CALL +
+    _NAME_REQUEST +
     r'(?![\w·]{1,12}(?:干嘛|干什么|来着|做什么|怎么回事|为什么|了吗|了吧|了啊|吗|么|呢)$)'
     + _NAME + r'(?<!了)(?:就好|好了|吧|就行|就可以了)?$')
 STOP_NICKNAME = re.compile(_NAME_LEAD + r'(?:就)?(?:别|不要|不用)(?:再)?' + _CALL + _NAME + r'(?:了|吧)?$')
+_START_NAME_REQUEST = re.compile(_NAME_REQUEST)
+_NAME_PAIR = re.compile(
+    r'^[\w·-]{1,12}?[，, ]*(?:又?或(?:者|是)?|还是|要不(?:然)?|也(?:可以|能)(?=叫|喊|称呼))'
+    r'(?P<option>[\w·-]{1,23})(?=$|[，,])')
+_CHOOSE_BOTH = re.compile(
+    r'^[\w·-]{1,12}?(?:和|跟|、|[，,])[\w·-]{1,18}?[，,]?(?:都行|都可以|也行|也可以|(?:你)?选哪一?个|你挑|随你挑)')
+_SEPARATE_PLAN = re.compile(r'(?:一起|先|想|要不|喜欢|上次|之前|看电影|看剧|听歌|等我|去看|说回|别聊|等会|算了)')
+
+
+def nickname_choice(text):
+    """An open choice cannot overwrite a name, even when a comma splits it."""
+    lead = _START_NAME_REQUEST.match(text.strip())
+    if not lead:
+        return False
+    rest = lead.string[lead.end():].strip(' 。.？?！!~～')
+    pair = _NAME_PAIR.match(rest)
+    if pair:
+        return not (re.search(r'[，,]', pair[0]) and _SEPARATE_PLAN.match(pair['option']))
+    return bool(_CHOOSE_BOTH.match(rest))
+
+
+def name_options(parts):
+    """Find candidate clauses before extracting a preference from any one of them."""
+    blocked = set()
+    for i, (phrase, sep) in enumerate(parts):
+        if not _START_NAME_REQUEST.match(phrase):
+            continue
+        joined = phrase
+        for j in range(i, min(len(parts), i + 3)):
+            if j > i:
+                if parts[j - 1][1] not in ('，', ',', '、'):
+                    break
+                joined += '，' + parts[j][0]
+            if nickname_choice(joined):
+                blocked.update(range(i, j + 1))
+                break
+    return blocked
 
 
 _ADDRESS_MISTAKE = re.compile(

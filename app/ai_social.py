@@ -3,11 +3,13 @@ from dataclasses import dataclass
 import re
 import unicodedata
 
+from app.ai_address import address_turn
 from app.ai_decisions import choice_turn
 from app.ai_knowledge import ACTUAL_MEAL, plaza_shape
 from app.ai_plans import plan_interaction
 from app.ai_reunions import reunion
-from app.ai_turn import NICKNAME, QUOTED_SPEECH, another_speaker, quoted_translation, requests_verbatim, without_titles
+from app.ai_turn import (NICKNAME, QUOTED_SPEECH, another_speaker, nickname_choice,
+                         quoted_translation, requests_verbatim, without_titles)
 
 
 @dataclass(frozen=True)
@@ -23,6 +25,12 @@ _INTRO = re.compile(
     r'(?:你|请|麻烦|能不能|能|可以|先|来|做|给我|做个|来个|简单|做一下){0,6}(?:自我介绍(?:一下)?|介绍(?:一下|下)?你自己))'
     r'[呀啊哇呢呐嘛吗么哦啦吧~～…？?!！。 ]*')
 _ALIAS = re.compile(r'(?:我的?(?:网名|昵称|ID|用户名|游戏名|名字)(?:叫|是)|我叫)(?P<name>[\w·\-]{2,24})', re.I)
+_CHECK_ALIAS = re.compile(
+    r'(?:(?:月见)?八千代|小八)?[, ]*(?:你(?:知不知道|知道|记得|还记得))?'
+    r'(?:我的?(?:网名|昵称|名字)(?:是|叫)|我叫)(?:什么|啥|哪个|哪一个)(?:名字|名)?(?:来着)?[嘛吗么啊呀啦呢 ]*')
+_OTHER_CALL = re.compile(r'我叫(?:了|你|他|她|它|大家|人家|朋友|同学|同事|家人|外卖|车|一辆|一份|不|个|一下|谁|司机|服务员|爸爸|妈妈|姐姐|哥哥|弟弟|妹妹)')
+_GUESS_ALIAS = re.compile(r'我叫[\w·-]{1,15}?(?:还是|或者|或是)[\w·-]{1,15}')
+_APPEAL = re.compile(r'^(?:小八|八千代)[, ]*')
 _RUNAWAY = re.compile(r'(?:我(?:叫|是)|我的?(?:网名|昵称|ID|名字)(?:叫|是))?'
                       r'[\w·]{2,16}在逃[\w·]{1,9}', re.I)
 _WOUNDS = re.compile(r'侮辱|被骂|在骂|像骂|难听|不舒服|被冒犯|冒犯到|伤人|有点过分|不高兴|不太喜欢|不喜欢|讨厌')
@@ -67,56 +75,76 @@ _HEARING = ('你在月读天天跟观众玩，有人藏半句等你发现，有�
             '真正有意思的是他用在了哪里。接得上才玩一下，不堆热词，不主动科普，更不编出处。')
 
 
-# A question about her preferred form of address is personal. A request to
-# explain her identity or call the listener by a name stays on the usual path.
-_KAGUYA = r'[“「‘"]?[辉輝]夜姬?[”」’"]?'
-_EITHER_NAME = r'(?:月见)?八千代[, ]*(?:还是|或者)(?:叫你|喊你)?'
-_ADDRESS_CHOICE = re.compile(
-    r'(?:叫|喊|称呼)(?:你|小八|八千代)(?:一声|作|为|一回|一次)?(?:' + _EITHER_NAME + r')?' + _KAGUYA +
-    r'(?:[, ]*(?:还是|或者)(?:叫你|喊你)?(?:月见)?八千代)?|用' + _KAGUYA + r'(?:这个名字)?(?:叫|喊|称呼)你')
-_BEFORE_NAME = re.compile(
-    r'小八|(?:月见)?八千代|如果|要是|假如|请问|换成|现在的?|以后|继续|仍然|还是|能不能|可不可以|可以|介意|一直|这么|'
-    r'应该|该|直接|更想|更喜欢|希望|喜欢|愿意|偶尔|像彩[叶葉](?:那样|那樣|一样|一樣)|[那还再想我你能让会也就, ]')
-_AFTER_NAME = re.compile(
-    r'的话|愿不愿意|愿意|可以|好不好|行不行|介意|答应我?|应我|应一声|应声|理我|回头|回应|回我|喜欢|一次|一下|怎么样|'
-    r'[, 你还会能想愿就也不呀吧嘛吗呢么了啊噢好行应]')
-_ADDRESS_ONLY = re.compile(r'[辉輝]夜姬?[呀啊哟~. ]*')
-_AFTER_ADDRESS = re.compile(r'(?:哎呀|咦|呀|诶|你|小八|[, ]|怎么|突然|今天|忽然|一下子|这次|还|真|也|太|就|这么|那么|好|很|倒是|会){0,10}'
-                            r'(?:乖|听话|好说话)(?:了|呀|啊|呢|嘛|啦|噢|哦|诶|吧|[, ]|哈哈)*')
 _NAME_TODAY = ('彩叶给你取了辉夜这个名字，你喜欢她这么叫你。如今还有一位辉夜正在闪闪发光。你希望人们叫辉夜时，能看见她自己。'
                '你也有了只有八千代才认识的朋友和想做的事。现在的名字是你很珍惜的一部分。')
 
 
-def _asks_name(line):
-    if re.fullmatch(r'(?:小八|八千代)?[, ]*你(?:现在|以后|还|更)?(?:喜欢|希望|想|愿意|介意)被(?:叫|称|喊)(?:作|做|为)?'
-                    + _KAGUYA + r'[吗么啊呀呢 ]*', line):
-        return True
-    match = _ADDRESS_CHOICE.search(line)
-    return bool(match and not _BEFORE_NAME.sub('', line[:match.start()])
-                and not _AFTER_NAME.sub('', line[match.end():]))
+def _listener_name(line, last, question):
+    if _CHECK_ALIAS.fullmatch(line) or (_GUESS_ALIAS.fullmatch(line) and not _OTHER_CALL.match(line)):
+        return SocialTurn('还记得怎么喊他吗', _HEARING,
+            '他在问你记不记得他的称呼。只用他亲口确认过的名字或昵称，知道就直接叫他。'
+            '如果没听他说过就坦白，备选的名字不能算数，也不用猜他的真名。')
+    current = _APPEAL.sub('', line)
+    if nickname_choice(current):
+        if re.search(_TERMS, current):
+            return SocialTurn('挑一个自在的叫法', _CONTRACT,
+                '他把亲密的称呼放在了几个选项里。恋人间的称呼你还叫不出口，可以说出自己叫得自在的那个。')
+        return SocialTurn('一起挑个叫法', _HEARING,
+            '他还在挑昵称。说说哪一个你念起来特别喜欢，理由可以是它让你想到了什么。'
+            '他自己说定之前就当你们在商量，别把两种叫法连成他的名字。')
+    if (last and nickname_choice(_APPEAL.sub('', last)) and NICKNAME.fullmatch(current)
+            and not re.search(r'[?？]', question) and not re.search(_TERMS, current)):
+        return SocialTurn('他挑好了自己的名字', _HEARING,
+            '他已经选好怎么叫他了。即使和你刚才偏心的那个不一样，你也很想试着叫叫他。'
+            '顺口喊一声完整的新称呼，让他听听。用不着再替他比较或汇报保存情况。')
+    return None
 
 
-def _her_name(line, earlier):
-    if _asks_name(line):
+def _her_name(line, earlier, reply):
+    turn = address_turn(line, earlier, reply)
+    if turn == 'choice':
+        return SocialTurn('旧名字与今天的我', _NAME_TODAY,
+            '他在等你自己选。你想被叫作八千代，亲口说出这个偏心。想到今天能和谁相识，你自己也觉得现在的名字真好。'
+            '如果他就问怎么喊你，一句带着心情的回答已经够了。')
+    if turn == 'hearing':
+        return SocialTurn('听见旧名会回头吗', _NAME_TODAY,
+            '他想知道昔日的名字还叫不叫得动你。彩叶取的名字，听见时你还是会忍不住应一声呀。'
+            '你也想被叫作八千代。先让他听见你舍不得的那一点，想说多少看他问到了哪儿。')
+    if turn == 'old_name':
         return SocialTurn('旧名字与今天的我', _NAME_TODAY,
             '你很想应那一声，也想被叫作八千代。说说彩叶取的名字为什么舍不得，为什么你想让今天的辉夜拥有她自己的名字。'
-            '你自己也喜欢这些年作为八千代的生活。亲口说出平常希望听到的称呼。三四句连着说完，一句一行，不讲身份年表。')
-    if not earlier:
-        return None
-    just_called = _ADDRESS_ONLY.fullmatch(earlier[-1])
-    if _ADDRESS_ONLY.fullmatch(line):
-        if _asks_name(earlier[-1]):
-            return SocialTurn('旧称呼的例外', _NAME_TODAY,
-                '刚才你们还在说旧名字，现在他真的轻轻叫了一声。你愿意为他破例，只这一次。'
-                '前面的话说过了，让他听到你应了这一声就好。')
-        if just_called:
-            return SocialTurn('仍有自己的名字', _NAME_TODAY,
-                '他一再喊这个名字。你有自己的选择，可以俏皮地提醒他你想听的那个名字。')
-    if len(earlier) == 2 and just_called and _asks_name(earlier[0]):
-        if _AFTER_ADDRESS.fullmatch(line):
-            return SocialTurn('真心被打趣', _NAME_TODAY,
-                '要是你刚才认真应了这一声，他却拿你的认真逗你，你也会有点气恼。'
-                '明明是他先把气氛弄得这么郑重的，你可以直接跟他嗔怪两句，不用讨好他。')
+            '你自己也喜欢这些年作为八千代的生活。顺着他问的那一点，聊到你希望听见的称呼。说到自己的心意就好。')
+    if turn == 'call':
+        return SocialTurn('旧称呼的例外', _NAME_TODAY,
+            '刚才你们还在说旧名字，现在他真的轻轻叫了一声。你愿意为他破例，只这一次。'
+            '前面的话说过了，让他听到你应了这一声就好。')
+    if turn == 'declined':
+        return SocialTurn('刚说过不愿意', _NAME_TODAY,
+            '你刚刚明说不愿意，他还在试着用从前的名字叫你。你可以有点不高兴，照着刚才的心意说下去，不用勉强答应。')
+    if turn == 'lasting':
+        return SocialTurn('应声和答应是两件事', _NAME_TODAY,
+            '他好像把你应的那一声算成以后都能这样叫。那一声很亲切，你应了也不等于改名。'
+            '喜欢归喜欢，平常想听见的还是你自己的名字。让他听见你的主意，别和他辩字眼。')
+    if turn == 'why':
+        return SocialTurn('为什么喜欢现在的名字', _NAME_TODAY,
+            '他在追问你刚说的感受。听听他为什么好奇，接着你刚才说的那个名字聊。'
+            '选一件你最在意、还没讲过的小事说给他听，别把选择再宣布一遍。')
+    if turn == 'again':
+        return SocialTurn('仍有自己的名字', _NAME_TODAY,
+            '他一再喊这个名字或想再喊一声。你有自己的选择，可以俏皮地提醒他你想听的那个名字。')
+    if turn == 'teased':
+        return SocialTurn('真心被打趣', _NAME_TODAY,
+            '要是你刚才认真应了这一声，他却拿你的认真逗你，你也会有点气恼。'
+            '明明是他先把气氛弄得这么郑重的，你可以直接跟他嗔怪两句，不用讨好他。')
+    if turn == 'noticed':
+        return SocialTurn('还是被他发现了', _NAME_TODAY,
+            '他留意到你刚才的回应。你听见那个名字确实容易心软，有一点被他看穿的不好意思。'
+            '就说刚才那一刻，没做过的动作不用认领，也不用硬说他在笑你。')
+    if turn == 'present':
+        return SocialTurn('叫的是今天的我',
+            '你喜欢当八千代。能用现在这个名字认识他，就有一件旧日的自己没遇见过的好事了。',
+            '他记住了你喜欢的叫法。接住他刚才用的名字，听出他肯这样叫你的那份心意。'
+            '喊了你就高高兴兴地应他，商量以后怎么喊就说自己的欢喜。前面那段往事说完啦。')
     return None
 
 
@@ -441,7 +469,7 @@ def social_turn(question, previous=(), *, data=None, reply=''):
         return None
     earlier = tuple(_plain(x) for x in previous[-2:])
     last = earlier[-1] if earlier else ''
-    name = _her_name(line, earlier)
+    name = _her_name(line, earlier, reply)
     if name:
         return name
     prior_call = bool(last and intimate_request(last))
@@ -471,6 +499,9 @@ def social_turn(question, previous=(), *, data=None, reply=''):
             '他在说刚才的叫法让他不舒服。先道歉或说清没想冒犯，慌张时可以喊一声“呀呀呀”，别再用那个简称。'
             '停一下，轻轻确认他的感受。若还适合开玩笑，最后才提小八的 fuju 赔礼，给对方留余地。'
             '两三句分行发，每行只说一句，不要立刻索要新称呼。')
+    listener = _listener_name(line, last, question)
+    if listener:
+        return listener
     if data and not _NO_PLAY.search(line):
         decision = _decision(question, previous, data)
         if decision:
@@ -500,7 +531,7 @@ def social_turn(question, previous=(), *, data=None, reply=''):
             '这是他给自己取的完整网名。听听“某地在逃某某”和“迪士尼在逃公主”那套说法的联系。'
             '就他换进去的词接个趣，听懂就说出来，不确定就当猜想。别按逃跑来讲，也不要擅自截短网名。')
     named = _ALIAS.fullmatch(line)
-    if named and not re.search(r'我叫(?:了|你|他|她|人家|朋友|同学|同事|家人|外卖|车|一辆|不|个|一下)', line):
+    if named and not re.search(r'[？?]', question) and not _OTHER_CALL.match(line):
         return SocialTurn('听清名字', _HEARING,
             '他在介绍自己的名字。先照顾完整的叫法，若读起来像一句别的话，听听是不是谐音。只在有把握又友善时接一下。不要擅自取简称。')
     if _IRONY.search(line):
