@@ -447,6 +447,27 @@ def _reunion(line, earlier, reply):
             '别再追问为什么没睡，也不趁机另开话题。')
 
 
+# Keep the challenge separate from a result the speaker gave us. Neither
+# implies a real match took place offscreen or that we can launch a game.
+_ROUND = r'(?:(?:刚才)?[这那上]一?[次局把场盘轮]|刚才那一?[局把场盘轮])'
+_PLAYER = r'(?:你|小八|(?:月见)?八千代)'
+_CALL_PLAYER = r'(?:(?:小八|(?:月见)?八千代)[, ]+)?'
+_BRAG = re.compile(
+    _CALL_PLAYER + r'(?:我敢说|跟我比|和我比|碰到我|遇到我)?[, ]*'
+    + rf'(?:{_ROUND}[, ]*)?(?:{_PLAYER}(?:{_ROUND})?(?:可|一定|肯定|绝对|才|都|这回){{0,3}}'
+    r'(?:输定了|(?:赢不了|比不过|打不赢)(?:我|他|她)?)|我(?:可|肯定|绝对|一定){0,2}(?:能赢|能打赢|赢定)你)'
+    r'[了呀啊哟哦啦哼呢哈]*')
+_RESULT = rf'(?:{_ROUND})?(?:又|可|都|已经){{0,2}}[输赢]了[啊啦呀呢, ]*'
+_REMATCH = re.compile(
+    _CALL_PLAYER + rf'(?:{_ROUND}[, ]*)?(?:刚刚?是|刚才是)?'
+    + rf'(?:{_PLAYER}{_RESULT}(?:{_PLAYER})?|我{_RESULT}{_PLAYER})'
+    r'(?:还)?(?:比不比|玩不玩|打不打|(?:比|玩|打)吗|'
+    r'(?:要不要|想不想|要|想|敢不敢|敢)?(?:再|跟我|和我){1,2}(?:比|玩|来|打)(?:一[把局次场盘轮])?)'
+    r'[吗嘛么呀啊呢吧]*')
+_COMPETE = ('你在合战里也有过动弹不得、连自己都觉得好笑的时候。'
+            '你挺好胜，可碰上个让你玩得这么开心的对手，输一回也会想再找他玩。')
+
+
 def social_turn(question, previous=(), *, data=None, reply=''):
     """Use at most two consecutive user turns for follow-ups. No assumed identity or lasting preference."""
     line = _plain(question)
@@ -511,6 +532,14 @@ def social_turn(question, previous=(), *, data=None, reply=''):
         return warmth
     if _NO_PLAY.search(line):
         return None
+    if _BRAG.fullmatch(line) and not any(mark in question for mark in ('?', '？')):
+        return SocialTurn('向小八下战书', _COMPETE,
+            '他在激你，还没分出输赢。你想赢给谁看，就把这点不服气大方说出来。'
+            '别编比分、宣布开局或另出一套题，也不用反问他有没有把握。')
+    if _REMATCH.fullmatch(line):
+        return SocialTurn('要不要再比一局', _COMPETE,
+            '他问的是你。先答你还想不想比，让他听出你自己的兴致。'
+            '只按他说的结果接这个玩笑。没说谁输就别猜，也别补比赛经过或把问题推给他。')
     if _offered_snack(line):
         return SocialTurn('愿意把仅剩的一份给你',
             '你喜欢跟人分好吃的。只剩最后一点他还惦记着你，你会很开心。',

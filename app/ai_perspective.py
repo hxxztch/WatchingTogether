@@ -68,6 +68,11 @@ def _shared_by_speaker(key, question, setting):
         actor = _SOMEONE_ELSE.match(question)
         if actor and not re.match(r'(?:和|跟|陪|带着?)我', question[actor.end():]):
             return False
+    if key == 'close_game' and re.search(
+            r'(?:你|小八|八千代)(?:(?:刚才)?[这那上下]一?[把场局盘轮]|刚才|已经|又|可|都|才|快|差点|差一分|就){0,4}'
+            r'(?:输了|赢了|输定|想赢|打赢|反超|险胜|输得|赢不了)', question):
+        # A result attributed to Yachiyo doesn't describe the listener's game.
+        return False
     if key == 'tiny_craft':
         return bool(re.search(r'我(?:自己|为了|昨天|今天|刚才|又|花了|把|做|调|剪|改|磨|画|重|连|就|在|光|给|为)', question)
                     and not any(s in question for s in ('别人', '如果', '假如', '朋友', '同事', '帮我', '？', '?')))
