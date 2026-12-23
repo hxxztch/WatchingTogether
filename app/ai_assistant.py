@@ -484,6 +484,8 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         if not (social or listening or (scene and scene[0]) or growth.ask or growth.proposals):
             social = creative_turn(question, neighbours)
     if social:
+        if neighbours and not references_only:
+            growth.reconsider_taste(history)
         listening = social.cue
         growth.skip_nomination()
     recording = None if special_request or listening or style_only else recording_subject(

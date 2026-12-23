@@ -262,6 +262,35 @@ def main():
             w.new_conversation()
             db.clear('habits')
             db.clear('memories')
+            send('我很喜欢吃芥末。', '小八还以为你会选甜的呢。')
+            original, = db.records()
+            assert w.last_references.taste_version == original.version
+            separate(kind)
+            packet = send('我刚才说的是反话。')
+            assert original.version not in str(packet)
+            if kind == 'ordinary':
+                dispute, live = db.records()
+                assert live == original and dispute.targets == original.version and dispute.origin == 'dispute'
+                assert dispute.text.encode() not in db.path.read_bytes()
+                w.new_conversation()
+                assert original.text not in str(send('我喜欢吃什么？'))
+
+                def check_joke(panel):
+                    panel.tabs.setCurrentIndex(2)
+                    assert panel.selected() == dispute and panel.editor.toPlainText() == original.text
+                    assert '我刚才说的是反话。' in panel.detail.text() and '暂停引用' in panel.detail.text()
+                    assert panel.apply_button.text() == '撤下原偏好' and panel.remove.text() == '保留原偏好'
+                    panel.remove.click()
+                    assert '已保留' in panel.info.text()
+
+                modal(w.growth_button.click, GrowthDialog, check_joke)
+                w.new_conversation()
+                assert original.text in str(send('我喜欢吃什么？'))
+            else:
+                assert db.records() == [original]
+            w.new_conversation()
+            db.clear('habits')
+            db.clear('memories')
             send('这次只说一句', '想吃松饼。')
             separate(kind)
             packet = send('以后就这样说吧')

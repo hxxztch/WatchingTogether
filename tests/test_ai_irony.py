@@ -18,10 +18,10 @@ class ToneTests(unittest.TestCase):
         self.addCleanup(space.cleanup)
         self.store = MemoryStore(Path(space.name) / 'tone.db', codec=lambda data, *, encrypt=False: data)
 
-    def packet(self, text, prior=(), *, provider='deepseek', mode='auto', gaps=()):
+    def packet(self, text, prior=(), *, provider='deepseek', mode='auto', gaps=(), **links):
         settings = dict(provider=provider, model='example', api_key='', endpoint='', learning_mode=mode,
                         author_notes=False, _turn_gaps=frozenset(gaps))
-        growth = GrowthTurn(text, settings, store=self.store)
+        growth = GrowthTurn(text, settings, store=self.store, **links)
         request = messages_for(shared_history(prior) + [dict(role='user', content=text)], dict(settings, _growth=growth))
         self.assertIn(json.dumps(text, ensure_ascii=False), request[-1]['content'])
         return growth, request
@@ -148,3 +148,101 @@ class ToneTests(unittest.TestCase):
         self.assertIn(before, self.store.records())
         self.store.change(pending, 'delete')
         self.assertEqual(self.store.records(), [before])
+
+    def stated(self, text):
+        turn, _ = self.packet(text, provider='qwen')
+        saved, = turn.commit()
+        self.assertEqual(turn.references.taste_version, saved.version)
+        return saved, ((text, '诶，小八还真没想到呢。'),)
+
+    def test_take_back_a_fresh_taste_only_after_the_reply_is_accepted(self):
+        first, pair = self.stated('我很喜欢吃芥末。')
+        check = '你还记得我喜欢吃什么吗？'
+        for msg in ('我刚才说的是反话。', '刚才我在开玩笑', '刚刚是我说反话啦', '我上一句是在开玩笑。',
+                    '刚才那句是反话。', '我上一句说的是反话。', '小八，我刚才在开玩笑啦！', '上一句，我开玩笑的啦。',
+                    '我刚才只是开个玩笑呀。', '刚才我就是开了个玩笑', '我刚刚那句话是逗你玩的。'):
+            with self.subTest(msg=msg):
+                turn, request = self.packet(msg, pair, previous_taste=first.version)
+                self.assertEqual(turn.references.outlook, '刚才是玩笑')
+                self.assertFalse(turn.ask or turn.references.memories)
+                self.assertNotIn(first.version, str(request))
+                self.assertNotIn(first.text, str(request[:-3]))
+                pending, = turn.proposals
+                self.assertEqual((pending.origin, pending.targets, pending.state, pending.enabled),
+                                 ('dispute', first.version, 'pending', False))
+                self.assertIn('相反', request[-1]['content'])
+                self.assertIn(first.text, str(self.packet(check)[1]))
+        pending, = turn.commit()
+        self.assertFalse(recall(self.store.records(), check))
+        self.assertNotIn(first.text, str(self.packet(check, provider='qwen')[1]))
+        self.store.change(pending, 'delete')
+        self.assertEqual(self.store.records(), [first])
+        self.assertIn(first.text, str(self.packet(check)[1]))
+
+    def test_calling_her_first_preserves_the_original_claim(self):
+        first, pair = self.stated('小八，我喜欢喝柠檬茶。')
+        turn, _ = self.packet('八千代，我刚才开玩笑的。', pair, previous_taste=first.version)
+        dispute, = turn.commit()
+        self.assertEqual(dispute.targets, first.version)
+        self.assertTrue(dispute.text.startswith(first.text + '\n'))
+
+    def test_only_the_named_work_pauses_and_can_be_retired(self):
+        drink, _ = self.stated('我喜欢喝咖啡。')
+        work, pair = self.stated('我喜欢听《咖啡》。')
+        msg = '我刚才那句是反话。'
+        turn, _ = self.packet(msg, pair, previous_taste=work.version)
+        pending, = turn.commit()
+        self.assertEqual(pending.subject, work.subject)
+        self.assertNotEqual(drink.subject, work.subject)
+        self.assertIn(msg, pending.text)
+        self.store.change(pending, 'retire')
+        self.assertIn(drink, self.store.records())
+        old, = [r for r in self.store.records() if r.state == 'replaced']
+        self.assertEqual(old.text, work.text)
+
+    def test_no_automatic_change_for_a_guess_or_a_different_speaker(self):
+        first, pair = self.stated('我最喜欢加班了。')
+        for message in ('才怪', '哈哈', '呵呵', '你信吗？', '我开玩笑的啦', '你刚才说的是反话？', '我刚才说的是反话吗？',
+                        '他刚才说的是反话。', '我上一句没有说反话。', '我刚才说的可不是反话。', '我刚才说的是反话？',
+                        '请翻译「我刚才说的是反话」', '《我刚才说的是反话》', '我刚才说的“反话”两个字。',
+                        '刚才那句是歌词。', '别记，我刚才说的是反话。', '我刚才那句是反话，不过这件事得记下来。'):
+            with self.subTest(message=message):
+                turn, _ = self.packet(message, pair, previous_taste=first.version)
+                self.assertNotEqual(turn.references.outlook, '刚才是玩笑')
+                self.assertFalse(any(p.origin == 'dispute' for p in turn.proposals))
+
+    def test_a_conversation_can_understand_a_joke_without_a_notebook(self):
+        first, pair = self.stated('我不喜欢吃芥末。')
+        for extra in ({}, dict(mode='off'), dict(previous_taste='different')):
+            turn, _ = self.packet('刚才那句是反话。', pair, **extra)
+            self.assertEqual(turn.references.outlook, '刚才是玩笑')
+            self.assertFalse(turn.commit())
+        self.assertEqual(self.store.records(), [first])
+
+    def test_link_does_not_cross_gaps_an_old_message_or_a_changed_row(self):
+        first, pair = self.stated('我很喜欢吃芥末。')
+        msg = '我刚才说的是反话。'
+        for extra in (dict(gaps=(1,)), dict(previous_adjacent=False)):
+            turn, _ = self.packet(msg, pair, previous_taste=first.version, **extra)
+            self.assertNotEqual(turn.references.outlook, '刚才是玩笑')
+            self.assertFalse(turn.commit())
+        for previous in ('我喜欢吃西瓜。', '我喜欢松饼，我喜欢吃芥末。', '我很喜欢吃芥末。要去散步吗？',
+                         '我很喜欢吃芥末，你呢？', '我朋友说他很喜欢吃芥末。'):
+            turn, _ = self.packet(msg, ((previous, '嗯。'),), previous_taste=first.version)
+            self.assertFalse(turn.commit())
+        late, _ = self.packet(msg, pair, previous_taste=first.version)
+        self.store.change(first, 'delete')
+        self.assertFalse(late.commit())
+        self.assertFalse(self.packet(msg, pair, previous_taste=first.version)[0].commit())
+        self.assertFalse(self.store.records())
+
+    def test_repeated_or_multiple_claims_do_not_mint_a_link(self):
+        self.stated('我喜欢吃松饼。')
+        for text in ('我喜欢吃松饼。', '我不喜欢吃松饼。', '我喜欢看电影，我不喜欢吃辣。', '我喜欢吃香菜，你呢？',
+                     '我最喜欢加班了，你信吗？', '我喜欢吃芥末我喜欢喝咖啡。', '别记，我喜欢喝茶。'):
+            turn, _ = self.packet(text)
+            turn.commit()
+            self.assertFalse(turn.references.taste_version, text)
+        turn, _ = self.packet('我喜欢看推理小说。', mode='review')
+        self.assertEqual(turn.commit()[0].state, 'pending')
+        self.assertFalse(turn.references.taste_version)

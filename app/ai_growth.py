@@ -14,10 +14,11 @@ from app.ai_learning import (adjacent_preference, answer_suggestion, character_p
                              recall, reported_or_temporary, safe_personal, scope_suggestion, sharing_tastes)
 from app.ai_memory import local_memory_request
 from app.ai_memory_requests import temporary_scope
-from app.ai_memory_store import MemoryStore, StoreConflict, StoreError
+from app.ai_memory_store import MemoryStore, Record, StoreConflict, StoreError
 from app.ai_personal_context import private_field
 from app.ai_social import intimate_name
-from app.ai_taste import PERSONAL_TASTE, asks_instead_of_tells, reconsidered, taste_reservation, work_invitation
+from app.ai_taste import (PERSONAL_TASTE, asks_instead_of_tells, reconsidered, takes_back_taste, taste_reservation,
+                          taste_statement, work_invitation)
 from app.ai_turn import active_request, denied_inference, describes_omission, mistaken_listener
 from app.ai_voice import (HABIT_LABELS, HABIT_NAMES, LISTEN_FIRST, consecutive_questions, current_habits, describe_turn,
                           for_this_turn, keep_style,
@@ -147,6 +148,7 @@ class References:
     earlier_search: bool = False
     omit: str = ''
     feedback_version: str = ''
+    taste_version: str = ''
 
     def omission_note(self):
         if self.omit == 'taste':
@@ -166,12 +168,13 @@ class References:
 
 class GrowthTurn:
     def __init__(self, message, prefs, *, store=None, check_habits=None, base_once=False, previous_adjacent=True,
-                 previous_feedback=''):
+                 previous_feedback='', previous_taste=''):
         preview = prefs.get('_preview')
         self.preview = preview
         self.base_once = bool(preview and base_once)
         self.previous_adjacent = previous_adjacent
         self.previous_feedback = previous_feedback if previous_adjacent and not preview else ''
+        self.previous_taste = previous_taste if previous_adjacent and not preview else ''
         self.base = preview.habits if preview else baseline()
         if check_habits is not None:
             if preview or store is None:
@@ -312,6 +315,32 @@ class GrowthTurn:
         self.skip_nomination()
         return True
 
+    def reconsider_taste(self, history):
+        """Pause one new taste for review. An ambiguous follow-up never inverts a preference."""
+        if not self.previous_taste or self.proposals or not eligible(self.message, self.key):
+            return
+        previous = self._previous_user(history)
+        if not takes_back_taste(self.message, previous):
+            return
+        source = next((r for r in self.records if r.version == self.previous_taste), None)
+        if (not self._fresh_taste(source, previous)
+                or any(r != source and r.subject == source.subject for r in self.records)):
+            return
+        # Both user lines preserve the distinction between a title and a food
+        # with the same name. No assistant words enter the review or the store.
+        pair = source.text + '\n' + self.message
+        if safe_personal(pair, self.key, limit=180):
+            self.proposals.append(Record('preference', source.key, pair, enabled=False, state='pending',
+                                         origin='dispute', targets=source.version))
+            self.skip_nomination()
+
+    @staticmethod
+    def _fresh_taste(row, message):
+        return (row and row.kind == 'preference' and row.key.startswith('taste/') and row.enabled
+                and row.state == 'active' and row.origin == 'chat' and row.count == 1
+                and not (row.evidence or row.targets or row.reference or row.family)
+                and row.text == taste_statement(message))
+
     def link_previous_turn(self, history, *, taste=None):
         previous = self._previous_user(history)
         if not previous:
@@ -403,6 +432,10 @@ class GrowthTurn:
                 if (len(self.proposals) == len(saved) == 1 and saved[0].kind == 'habit'
                         and saved[0].origin in ('feedback', 'approval') and saved[0].evidence):
                     self.references.feedback_version = saved[0].version
+                if (len(self.proposals) == len(saved) == 1 and self._fresh_taste(saved[0], self.message)
+                        and self.proposals[0].uid == saved[0].uid
+                        and not any(r.subject == saved[0].subject for r in self.records)):
+                    self.references.taste_version = saved[0].version
                 if skipped:
                     self.conflicted = True
                     self.warning = f'相关记录已变更，跳过 {len(skipped)} 条旧建议。'

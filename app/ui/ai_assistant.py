@@ -361,13 +361,14 @@ class ChatWorker(Thread):
     """Own one network request, with no references or callbacks to Qt objects."""
 
     def __init__(self, history, prefs, *, query=None, base_once=False, history_stamp=None, previous_adjacent=True,
-                 previous_feedback=''):
+                 previous_feedback='', previous_taste=''):
         super().__init__(daemon=True, name='YachiyoRequest')
         self.control = RequestControl()
         self.query = query
         self.base_once = base_once
         self.previous_adjacent = previous_adjacent
         self.previous_feedback = previous_feedback if query is None and not base_once else ''
+        self.previous_taste = previous_taste if query is None and not base_once else ''
         self.base_version = ''
         self.history_stamp = history_stamp
         self.history_notice = ''
@@ -409,7 +410,8 @@ class ChatWorker(Thread):
                 self.result = search(self.query, self.prefs, control=self.control)
             else:
                 self.growth = GrowthTurn(self.history[-1]['content'], self.prefs, base_once=self.base_once,
-                                         previous_adjacent=self.previous_adjacent, previous_feedback=self.previous_feedback)
+                                         previous_adjacent=self.previous_adjacent, previous_feedback=self.previous_feedback,
+                                         previous_taste=self.previous_taste)
                 self._check_history()
                 self.prefs['_growth'] = self.growth
                 self.control.check()
@@ -1393,13 +1395,15 @@ class AIAssistantDialog(QDialog):
         if self.transcript.question_position and query is None and not base_once:
             prefs['_question_position'] = self.transcript.question_position
         feedback = self.last_references.feedback_version if self.last_references else ''
-        if feedback:
+        taste = self.last_references.taste_version if self.last_references else ''
+        if self.last_references:
             # Consume once, even if the new request is cancelled or fails.
             self.last_references.feedback_version = ''
+            self.last_references.taste_version = ''
         self.worker = ChatWorker(self.history, prefs, query=query, base_once=base_once,
                                  history_stamp=self._history_stamp if query is None and not base_once else None,
                                  previous_adjacent=previous not in self.transcript.turn_gaps,
-                                 previous_feedback=feedback)
+                                 previous_feedback=feedback, previous_taste=taste)
         self.worker.base_version = version
         try:
             self.worker.start()

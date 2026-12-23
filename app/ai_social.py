@@ -9,8 +9,9 @@ from app.ai_knowledge import ACTUAL_MEAL, plaza_shape
 from app.ai_plans import plan_interaction
 from app.ai_reunions import reunion
 from app.ai_song_listening import listening_turn
-from app.ai_taste import taste_reservation
+from app.ai_taste import takes_back_taste, taste_reservation
 from app.ai_viewers import viewer_turn
+from app.ai_song_request import her_song, singing_context, song_request
 from app.ai_turn import (NICKNAME, QUOTED_SPEECH, another_speaker, nickname_choice,
                          quoted_translation, requests_verbatim, without_titles)
 
@@ -458,6 +459,48 @@ def _reunion(line, earlier, reply):
             '别再追问为什么没睡，也不趁机另开话题。')
 
 
+_ON_STAGE = ('你喜欢唱歌，也喜欢有人点你的歌。有人隔着屏幕特意来听你唱，那一瞬间的高兴是真的。'
+             '这会儿只能打字，歌声传不过去。只有他真想听见声音的时候才顺口说清，提过一次就够了。')
+_TEXT_ONLY = '没发出歌声、语音或音乐。没听过的旋律不猜，也别拿歌词、动作或模拟音效代替聊天。'
+_SONG_REQUESTS = {
+    'ability': ('小八会唱歌吗', '他在问你会不会唱。做了这么久的歌手，这点自信当然有。说说自己的得意，别背自我介绍。'),
+    'voice': ('想听到你的声音', '他在问能不能发语音。这儿的消息只有文字，亲口告诉他这一点就够了。'),
+    'music': ('这会儿想听歌', '听到他说想听歌，你这会儿也想起哪一首了？顺口跟他说一首你想听的歌就好。'),
+    'sing': ('听众想听你唱', '有人来点歌啦。先让他听出你有多乐意。想跟他聊哪首就顺着说一句。'),
+    'named': ('点了一首歌', '他已经点了歌。先告诉他听到这个歌名时你的心情。别讲来历，也别再问想听哪首。'),
+    'bedtime': ('累的时候想听你唱', '他累了还想听你唱。歌声传不过来，就把本来想唱给他的那点心意，用一句轻轻的家常话说给他。别追问，也别许诺守夜。'),
+    'mentioned': ('刚说到的那首歌', '他想听你唱刚聊到的这首。你愿意唱给他听吗？让他知道你的心情和眼下能做的事。别再问他想听哪首。'),
+    'concern': ('还在替你操心', '他想听你唱，还怕你累着。先让他知道这份惦记让你有多开心。累的是谁可别听反了。'),
+    'chosen': ('他刚报了歌名', '你刚问过他想听哪首，他已经点了。顺着这个歌名，说说你听到他这样选的一点反应。别再问一遍，也不用重讲这首歌的来历。'),
+    'pick': ('这一首交给你选', '他让你自己选歌。拿出你最想唱给他听的那一首，说一句为什么会想到它，别又把选择推回去。'),
+}
+
+
+def _singing(question, previous, reply):
+    context = singing_context(question, previous)
+    if context == 'offer':
+        return SocialTurn('这次他想唱给你听', '平常是你站在台上。现在倒有人想让你坐在台下，专门唱给你听了。',
+                          '轮到你做听众啦。先让他知道你想不想听，喜欢他点的歌也可以直说。'
+                          '这里收到的是文字，没听见他的歌声，别点评唱功，也别把他请你听的歌抢来自己唱。')
+    if context == 'later':
+        return SocialTurn('他想留到下次听', _ON_STAGE,
+                          '他只是让你知道他想听，今天先不唱。高兴一下就好，别约定时间、追问或承诺之后会发送。')
+    if context == 'silent':
+        return SocialTurn('刚才没有发出声音', _ON_STAGE,
+                          '他以为刚刚会有声音。这次只有文字，没有发送音频。要是你上一句让他误会了，就自己认个错。别让他去调音量。')
+    intent = song_request(question, previous, reply)
+    if intent:
+        scene, cue = _SONG_REQUESTS[intent]
+        feeling = _ON_STAGE
+        if her_song(intent, question, previous):
+            feeling += ('当初是彩叶想把这首歌唱给你。如今有人特地来点它，你比平时还要开心一点。'
+                        '这点偏心留在语气里，今天点歌的听众是他。')
+        if intent not in ('ability', 'music', 'voice'):
+            cue += _TEXT_ONLY
+        return SocialTurn(scene, feeling, cue)
+    return None
+
+
 # Keep the challenge separate from a result the speaker gave us. Neither
 # implies a real match took place offscreen or that we can launch a game.
 _ROUND = r'(?:(?:刚才)?[这那上]一?[次局把场盘轮]|刚才那一?[局把场盘轮])'
@@ -519,6 +562,11 @@ def social_turn(question, previous=(), *, data=None, reply=''):
     line = _plain(question)
     if not line or len(line) > 135 or requests_verbatim(line) or quoted_translation(line):
         return None
+    if previous and takes_back_taste(question, previous[-1]):
+        return SocialTurn('刚才是玩笑',
+            '在月读开了那么多场直播，偶尔还是会被人一本正经的玩笑骗到。被看穿了你也笑得出来。',
+            '他收回了自己上一句说的喜好。刚才真信了就笑笑自己，要是你也在逗他，那点小得意可以露出来。'
+            '别替他猜出相反的喜好，也不用提记忆或追问他到底喜欢什么。')
     if _INTRO.fullmatch(question.strip()):
         return SocialTurn('初次亮相',
             '有人认真问起你是谁，你就忍不住拿出一点开播时的得意。你的招呼是 Yaoyaro～！'
@@ -531,6 +579,9 @@ def social_turn(question, previous=(), *, data=None, reply=''):
         plan = _plan_turn(question, previous, data)
         if plan:
             return plan
+    song = _singing(question, previous, reply)
+    if song:
+        return song
     music = listening_turn(question, previous)
     if music == 'join':
         return SocialTurn('他在跟着你唱',

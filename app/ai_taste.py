@@ -3,7 +3,7 @@ from dataclasses import dataclass, replace
 import re
 
 from app.ai_experiences import clauses, prose
-from app.ai_turn import titles, without_titles
+from app.ai_turn import addressed_question, titles, without_titles
 
 
 REMEMBER_NAMES = frozenset(('remember', 'リメンバー'))
@@ -219,6 +219,34 @@ def qualify_taste(parts, index):
             and (index < 2 or not TASTE.fullmatch(parts[index-2][0]))):
         return raw, 'uncertain'
     return raw, ''
+
+
+# Only a clear reference to one's own immediately preceding words. A laugh,
+# a bare "just kidding" or a question may be about the other speaker's reply.
+_LAST_JOKE = re.compile(
+    r'(?:我?(?:刚才|刚刚|刚)(?:说的)?(?:那一?句(?:话)?)?|我?上一?句(?:话)?)'
+    r'[，, ]*(?:是?我)?(?:说的)?(?:只是|就是|是)?在?(?:说的?反话|反话|开了?个?玩笑的?|个玩笑|逗你玩的?)'
+    r'[啦啊呀哦哟呢哈~～！!。.… ]*')
+
+
+def taste_statement(line):
+    """Leave the full claim intact, apart from an opening call and final stops."""
+    text = line.strip()
+    if text.startswith(('小八', '八千代', '月见八千代')):
+        text = addressed_question(text)
+    return text.rstrip(' 。.！!~～…')
+
+
+def takes_back_taste(message, previous):
+    """A conversational cue. Changing recall also needs a matching freshly saved version."""
+    if not previous or len(message) > 72 or not _LAST_JOKE.fullmatch(addressed_question(message)):
+        return False
+    claim = taste_statement(previous)
+    if len(claim) > 96 or not TASTE.fullmatch(claim) or asks_instead_of_tells(claim):
+        return False
+    words = without_titles(claim)
+    return (not any(mark in words for mark in '“”‘’「」『』"') and not _SECOND_TASTE.search(words, 1)
+            and separate_requests(claim) == claim and reported_taste(claim) is None)
 
 
 def taste_reservation(text):
