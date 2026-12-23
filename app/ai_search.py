@@ -8,6 +8,7 @@ import re
 from urllib import error, request
 from urllib.parse import urlsplit
 
+from app.ai_calls import COMMAND_START
 from app.ai_persona import STYLE_OPTIONS, YACHIYO_PERSONA
 from app.ai_http import open_api_request
 from app.ai_personal_context import sensitive_text
@@ -17,7 +18,7 @@ from app.ai_providers import DEEPSEEK as _DEEPSEEK, QWEN as _QWEN, NoRedirect as
 _SEARCH_URL = 'https://api.deepseek.com/v1/tools/search'
 _DASHSCOPE_URL = 'https://dashscope.aliyuncs.com/api/v1/services/aigc/text-generation/generation'
 _PREFIX = re.compile(
-    r'^(?:八千代[，,、\s]*)?(?:(?:现在|这次|这回)[，,\s]*)?'
+    COMMAND_START + r'(?:(?:现在|这次|这回)[，,\s]*)?'
     r'(?:麻烦你?|请你?|你?(?:能不能|可不可以|可以|能)(?=帮我|替我|给我))?(?:现在)?(?:帮我|替我|给我)?\s*'
     r'(?:(?:联网|上网|网上)(?:帮我|替我|给我)?(?:搜索|搜搜|搜一搜|搜|查一查|查查|查找|查询|查证|查)(?:一下|下)?'
     r'|(?:网络搜索|网页搜索|搜一下|搜一搜|搜索)(?:一下)?|/search\b)[：:，,、\s]*', re.I)

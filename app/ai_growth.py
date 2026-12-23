@@ -12,7 +12,8 @@ from app.ai_learning import (adjacent_preference, answer_suggestion, character_p
                              eligible, explicit_habits, nickname_changes,
                              feedback_clause, habit_record, other_company, personal_record, praise_only, proposals_for,
                              recall, reported_or_temporary, safe_personal, scope_suggestion, sharing_tastes)
-from app.ai_memory_requests import memory_request, temporary_scope
+from app.ai_memory import local_memory_request
+from app.ai_memory_requests import temporary_scope
 from app.ai_memory_store import MemoryStore, StoreConflict, StoreError
 from app.ai_personal_context import private_field
 from app.ai_social import intimate_name
@@ -176,7 +177,7 @@ class GrowthTurn:
             if preview or store is None:
                 raise ValueError('试查习惯只能使用独立的本机记录。')
             self.base = validated_baseline(check_habits)
-        self.omit = 'local' if memory_request(message) else temporary_scope(message)
+        self.omit = 'local' if local_memory_request(message) else temporary_scope(message)
         self.mode = 'off' if preview or self.omit in ('local', 'fresh') else prefs.get('learning_mode', 'off')
         self.records, self.proposals = [], []
         self.applied = {}

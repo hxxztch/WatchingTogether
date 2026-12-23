@@ -1,6 +1,7 @@
 """Local, user-confirmed notes. No inference from the assistant's replies."""
 import re
 
+from app.ai_calls import LOCAL_START
 from app.ai_experiences import prose
 from app.ai_knowledge import plaza_shape
 from app.ai_story import origin_memory
@@ -126,7 +127,7 @@ def memory_topics(question, previous=()):
 
 def memory_for_chat(notes, question, previous=(), *, key='', skipped=None):
     """Use this user's topic only, with two short follow-ups at most."""
-    if not notes or memory_request(question) or temporary_scope(question):
+    if not notes or local_memory_request(question) or temporary_scope(question):
         return ''
     notes = private_field('memory', notes[:MEMORY_LIMIT], key=key, skipped=skipped)
     if '【' not in notes:
@@ -151,7 +152,8 @@ def memory_for_chat(notes, question, previous=(), *, key='', skipped=None):
 # Only a standalone request at the start of the user's own input opens the
 # editor. An ordinary question about remembering something stays in chat.
 _NOTE_REQUEST = re.compile(
-    r'^(?:八千代[，,、\s]*)?(?:请(?:你)?|麻烦你)?(?P<help>帮我)?记住'
+    LOCAL_START + r'(?:请你?|麻烦你?|你?(?:能不能|可不可以|能|可以)(?=(?:帮我|替我|给我)?记住\s*[:：]))?'
+    r'(?P<help>帮我|替我|给我)?记住'
     r'(?P<delimiter>\s*[:：]|[，,、\s]+)?(?P<note>.*)$', re.DOTALL)
 
 
@@ -169,6 +171,11 @@ def requested_note(message):
     if not (match['help'] or delimiter or note.startswith(('我', '下次', '以后', '我们'))):
         return None
     return note
+
+
+def local_memory_request(text):
+    """A note, even an empty one, or a request to review removal is never a chat question."""
+    return bool(text and (requested_note(text) is not None or memory_request(text)))
 
 
 def with_note(current, note):

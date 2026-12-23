@@ -492,7 +492,8 @@ def main():
         w.base_once.click()
         assert not w.search_once.isChecked() and w.send_button.text() == '试聊'
         with patch('app.ui.ai_assistant.complete') as local:
-            for cmd in ('记住：我喜欢喝冰茶', '把我们看过《雨夜》的记忆删掉', '播放视频', '联网查一下红茶'):
+            for cmd in ('记住：我喜欢喝冰茶', '把我们看过《雨夜》的记忆删掉', '播放视频', '联网查一下红茶',
+                        '小八，帮我记住我喜欢喝冰茶', '月见八千代，清空全部记忆', '小八，播放视频', '小八，联网查一下红茶'):
                 w.message.setPlainText(cmd)
                 w.send_button.click()
                 assert not w.worker and w.base_once.isChecked() and w.history == history
@@ -999,8 +1000,15 @@ def main():
 
         # A paused notebook cannot be activated by an explicit local note.
         assert w.growth_mode == 'off'
-        modal(w.send_button.click, MemoryDialog, manual)
-        assert w.message.toPlainText() == message and not db.records()
+        for prefix in ('小八，', '月见八千代，', ''):
+            w.message.setPlainText(prefix + message)
+            w.search_once.setChecked(True)
+            modal(w.send_button.click, MemoryDialog, manual)
+            assert w.message.toPlainText() == prefix + message and not db.records()
+            assert not w.history and not w.worker and not w.search_once.isChecked()
+            assert w.memory.toPlainText() == '已有的手写内容'
+            request.assert_not_called()
+            web.assert_not_called()
         mode('review')
 
         def check_sections(dialog):
@@ -1076,9 +1084,14 @@ def main():
             assert not dialog.selected()
             dialog.back.click()
 
-        modal(w.send_button.click, MemoryRemovalDialog, cancel_match)
-        assert w.message.toPlainText() == cmd and not w.search_once.isChecked()
-        assert db.records() == original and len(w.history) == 2 and w.transcript.session is previous_session
+        for prefix in ('小八，', '月见八千代，', ''):
+            w.message.setPlainText(prefix + cmd)
+            w.search_once.setChecked(True)
+            modal(w.send_button.click, MemoryRemovalDialog, cancel_match)
+            assert w.message.toPlainText() == prefix + cmd and not w.search_once.isChecked()
+            assert db.records() == original and len(w.history) == 2 and w.transcript.session is previous_session
+            request.assert_not_called()
+            web.assert_not_called()
 
         def withdraw(dialog):
             review_match(dialog)

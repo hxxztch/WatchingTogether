@@ -197,9 +197,11 @@ def run():
         w.collect()
         assert w.input.toPlainText() == '今天有些困。'
         assert not w.worker and len(w.pane.history) == 4
-        w.input.setPlainText('帮我创建房间')
-        w.send()
-        assert not w.worker
+        for local in ('帮我创建房间', '小八，帮我创建房间', '小八，记住：我喜欢紫薯。', '月见八千代，清空全部记忆'):
+            w.input.setPlainText(local)
+            w.send()
+            assert not w.worker and '未发送' in w.status.text()
+            assert len(w.pane.history) == 4 and w.input.toPlainText() == local
         w.input.setPlainText('test-transport')
         w.send()
         assert not w.worker

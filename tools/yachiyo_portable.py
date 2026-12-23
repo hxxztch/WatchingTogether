@@ -234,6 +234,12 @@ def self_check(app, window):
     window.setup()
     if not window.input.toPlainText() or window.worker:
         return 11
+    for prefix in ('小八，', '八千代，', '月见八千代，'):
+        for command in ('记住：我喜欢紫薯', '清空全部记忆', '请帮我创建房间'):
+            if trial_route(prefix + command, [], False, '').kind != 'blocked':
+                return 21
+        if trial_route(prefix + '帮我联网查一下月球的直径', [], False, '').kind != 'search':
+            return 22
     window.pane.clear()  # The selected topic may include a sample conversation.
     window.input.clear()
     window.demo.click()

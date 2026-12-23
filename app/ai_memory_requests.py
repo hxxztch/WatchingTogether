@@ -2,6 +2,7 @@
 from dataclasses import dataclass
 import re
 
+from app.ai_calls import LOCAL_ADDRESS, LOCAL_START
 from app.ai_turn import QUOTED_SPEECH, active_request, another_speaker, without_titles
 
 
@@ -12,7 +13,7 @@ class MemoryRequest:
     withdraw: bool = False
 
 
-_ADDRESS = re.compile(r'^(?:八千代[，,、\s]*)?(?:(?:请你?|麻烦你?|能不能|可不可以|可以|你能不能|你能|'
+_ADDRESS = re.compile(LOCAL_START + r'(?:(?:请你?|麻烦你?|能不能|可不可以|可以|你能不能|你能|'
                       r'你可以|我想让你|帮我|替我|给我|你)[，,\s]*){0,3}')
 _END = re.compile(r'(?:了|一下|掉|好吗|好不好|可以吗|行吗|吧|吗|啦|啊|呀|哦|呢|[。？！!?，,、\s])+$')
 _DELETE = r'(?:忘掉|忘记|删除|删掉|删去|清除|清空|移除|抹掉|擦掉|去掉|删了|删|忘了)'
@@ -59,7 +60,7 @@ def memory_request(text):
     if not text or len(text) > 512:
         return None
     if (re.search(r'忘(?:记|掉|了).{0,160}(?:了吗|了么|了吧|了没|没有|了[？?])(?:[？?。！! ]*)$', text)
-            or re.match(r'^(?:八千代[，,\s]*)?你忘(?:记|掉|了).*(?:吗|么|了|没)[？?。！! ]*$', text)):
+            or re.match(LOCAL_START + r'你忘(?:记|掉|了).*(?:吗|么|了|没)[？?。！! ]*$', text)):
         return None
     text = _ADDRESS.sub('', text.strip(), count=1).strip()
     if not text or _SPOKEN.search(text):
@@ -105,7 +106,7 @@ def memory_request(text):
 
 
 # “Don't use my notes for this reply” is neither a correction nor an erasure.
-_TEMPORARY = re.compile(r'(?:^|[，,。！？!?；;\s])(?:八千代[，,\s]*)?(?:这次|这回|这轮|这一次|这句话|这条|今天|现在)?'
+_TEMPORARY = re.compile(r'(?:^|[，,。！？!?；;\s])(?:' + LOCAL_ADDRESS + r')?(?:这次|这回|这轮|这一次|这句话|这条|今天|现在)?'
                         r'(?:你|请|麻烦|先|暂时|就|也|能不能|可以){0,4}'
                         r'(?:别|不要|不用|无需|不必|不需要|不|先不)(?:再|去|拿)?'
                         r'(?:参考|考虑|按照?|根据|用|使用|带上?|读(?:取)?|调(?:用|取)|看|提起?|回忆|翻)'

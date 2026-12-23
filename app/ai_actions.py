@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 import re
 
+from app.ai_calls import COMMAND_START
+
 
 @dataclass(frozen=True)
 class Action:
@@ -9,7 +11,7 @@ class Action:
     value: str = ''
 
 
-_PREFIX = re.compile(r'^(?:八千代[，,、\s]*)?(?:麻烦你?|请你?)?(?:帮我|给我|替我)?\s*')
+_PREFIX = re.compile(COMMAND_START + r'(?:麻烦你?|请你?)?(?:帮我|给我|替我)?\s*')
 _CREATE = re.compile(r'(?:创建|新建|开|建)(?:一?个|一间)?(局域网|公共通道|异地|原服务器)?(?:房间|房)')
 _JOIN = re.compile(r'(?:加入|进入|进)(?:房间号?|房号)?[：:#\s]*([0-9]+)(?:号房间|房间|号房)?')
 _INVITE = re.compile(r'(?:wss?|watchingtogether)://', re.I)

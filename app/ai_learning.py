@@ -15,8 +15,8 @@ from app.ai_experiences import (SPEAKER_PAIR, activities, agreed_plan, attribute
                                 shared_progress)
 from app.ai_habit_context import UNASSIGNED, feedback_sentences, scope_clarification, scoped_clauses
 from app.ai_knowledge import CHAT_BASE_IDS, select_knowledge_entries, wants_sources
-from app.ai_memory import meal_kinds, memory_subject, memory_topics, taste_context_ignored
-from app.ai_memory_requests import memory_request, temporary_scope
+from app.ai_memory import local_memory_request, meal_kinds, memory_subject, memory_topics, taste_context_ignored
+from app.ai_memory_requests import temporary_scope
 from app.ai_memory_store import Record, usable_records
 from app.ai_personal_context import check_personal, personal_issue
 from app.ai_search import search_query, sensitive_text
@@ -185,7 +185,7 @@ def habit_record(name, enabled=True, *, pending=False, origin='feedback', eviden
 
 
 def eligible(message, key=''):
-    if not safe_personal(message, key) or memory_request(message) or temporary_scope(message):
+    if not safe_personal(message, key) or local_memory_request(message) or temporary_scope(message):
         return False
     return (search_query(message) is None
             and not original_dialogue_requested(message) and not wants_sources(message)

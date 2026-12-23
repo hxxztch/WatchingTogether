@@ -15,8 +15,8 @@ from app.ai_social import hurt_by_name, quiet_aside, social_turn
 from app.ai_experiences import choice_followup, experience_question, past_actions, progress_question
 from app.ai_growth import GrowthTurn, References
 from app.ai_learning import habit_note, other_company, personal_taste_question, safe_to_keep
-from app.ai_memory import memory_for_chat
-from app.ai_memory_requests import memory_request, temporary_scope
+from app.ai_memory import local_memory_request, memory_for_chat
+from app.ai_memory_requests import temporary_scope
 from app.ai_memory_store import StoreError
 from app.ai_personal_context import assumption_hint, personal_issue, private_field
 from app.ai_perspective import conversation_perspective
@@ -176,7 +176,7 @@ def _chat_turns(history, question, *, allow_references):
         # unrelated API calls. Only an immediate follow-up can need its wording.
         if turns and turns[-1]['role'] == 'user':
             turns.pop()
-        if (allow_references and index == len(recent) - 2 and author_workspace()
+        if (allow_references and turn['content'] and index == len(recent) - 2 and author_workspace()
                 and explains_last_quote(question, turn['content'])):
             turns.append({'role': 'user', 'content': '上次查到的小说资料（仅作参考，不是聊天台词）：\n' + turn['content']})
     return turns
@@ -229,7 +229,7 @@ def _neighbours(history, recent, prefs, growth, retry):
         if (user.get('role') != 'user' or answer.get('role') != 'assistant' or not answer.get('content')
                 or separate_turn_habit(original)[1] != text or answer.get('web_search') or answer.get('local_reference')
                 or not safe_to_keep(original, growth.key) or personal_issue(original) or wants_sources(original)
-                or memory_request(original) or temporary_scope(original)):
+                or local_memory_request(original) or temporary_scope(original)):
             break
         linked.append(text)
         end -= 2
@@ -270,6 +270,22 @@ def recall_references(history, snapshot, *, notes=None, habits=None):
     return _prepare_turn(history, prefs, references_only=True, check_notes=notes)
 
 
+def _without_local_requests(history):
+    """Keep transcript positions, never reuse the content of a local request or its answer."""
+    result = history
+    for i, item in enumerate(history):
+        if i == len(history) - 1 or item.get('role') != 'user' or not local_memory_request(item.get('content', '')):
+            continue
+        if result is history:
+            result = list(history)
+        # Older clients could have treated an addressed command as chat.
+        # An empty local pair also breaks adjacency for follow-ups and recall.
+        result[i] = {'role': 'user', 'content': ''}
+        if history[i + 1].get('role') == 'assistant':
+            result[i + 1] = {'role': 'assistant', 'content': '', 'local_reference': True}
+    return result
+
+
 def _separate_feedback(history, prefs):
     """One-off trials and actions have no ordinary turn for a clipped reaction to correct."""
     if len(history) < 3:
@@ -302,7 +318,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         if getattr(active_turn, 'preview', None) is preview:
             prefs['_growth'] = active_turn
     message = next((m.get('content', '') for m in reversed(history) if m.get('role') == 'user'), '')
-    if memory_request(message):
+    if local_memory_request(message):
         if references_only:
             return References()
         raise ValueError('请在对话页核对需要更改的本机记录。')
@@ -315,7 +331,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         if omit == 'fresh':
             prefs.update(user_name='', style='balanced')
     else:
-        history = _separate_feedback(history, prefs)
+        history = _separate_feedback(_without_local_requests(history), prefs)
     session = history
     history = current_topic(session)
     previous_questions, recent_chat, query = _prior_questions(history)
@@ -651,14 +667,15 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
 
 def complete(history, prefs, timeout=45, *, control=None):
     if history and history[-1]['role'] == 'user':
-        if memory_request(history[-1]['content']):
+        if local_memory_request(history[-1]['content']):
             raise ValueError('请在对话页核对需要更改的本机记录。')
         query = search_query(history[-1]['content'])
         if query is not None:
             result = search(query, prefs, timeout=timeout, control=control)
             return result.text + '\n' + '\n'.join(f'[{s.number}] {s.title} {s.url}' for s in result.sources)
         omit = temporary_scope(history[-1]['content'])
-        excerpt = local_quote_reply(history[-1]['content'], () if omit else history[-RECENT_MESSAGES:-1],
+        prior = () if omit else _without_local_requests(history[-RECENT_MESSAGES:])[:-1]
+        excerpt = local_quote_reply(history[-1]['content'], prior,
                                     public_only=bool(omit or prefs.get('_preview')))
         if excerpt is not None:
             return excerpt

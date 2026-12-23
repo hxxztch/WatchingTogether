@@ -10,8 +10,7 @@ from app.ai_edition import NoteTrial, Preview, validate_notes
 from app.ai_growth import GrowthTurn
 from app.ai_knowledge import missing_story_subject
 from app.ai_learning import personal_record, proposals_for, retention_issue, safe_to_keep, scope_suggestion
-from app.ai_memory import requested_note
-from app.ai_memory_requests import memory_request
+from app.ai_memory import local_memory_request
 from app.ai_memory_store import NotebookSnapshot, StoreError, move_habit, usable_records
 from app.ai_persona import rephrase_only, restatement_request
 from app.ai_reply import continue_reply, finish_reply, reply_interruption
@@ -34,8 +33,7 @@ def trial_route(question, history, pending, key):
         return TrialRoute('finish')
     if pending and reply_interruption(question) == 'stop':
         return TrialRoute('stop')
-    if (memory_request(question) or parse_action(question) or requested_note(question) is not None
-            or sensitive_text(question, key)):
+    if local_memory_request(question) or parse_action(question) or sensitive_text(question, key):
         return TrialRoute('blocked')
     query = search_query(question)
     if query is not None:
