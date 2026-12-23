@@ -36,6 +36,53 @@ class Reading:
     current: str
 
 
+@dataclass(frozen=True)
+class ReviewRun:
+    """Only consecutive kept or rewritten replies. No question or answer text."""
+    codes: tuple
+    preceding: tuple
+
+
+def review_runs(rows):
+    """A skipped question, missing decision or deliberately silent answer breaks a run."""
+    runs = []
+    before, codes = [], []
+    for row in rows:
+        if row.state in ('edited', 'kept'):
+            codes.append(row.code)
+            continue
+        if codes:
+            runs.append(ReviewRun(tuple(codes), tuple(before)))
+            before, codes = [], []
+        before.append((row.code, row.state))
+    if codes:
+        runs.append(ReviewRun(tuple(codes), tuple(before)))
+    return tuple(runs)
+
+
+def review_gap(run):
+    if not run.preceding:
+        return ''
+    names = {'unsuitable': '换题', 'removed': '删答', 'pending': '待评，暂用原答'}
+    why = '、'.join(f'{code} {names[state]}' for code, state in run.preceding)
+    segment = '、'.join(run.codes)
+    action = '单独看这句' if len(run.codes) == 1 else '只连读这几句'
+    return f'{why}。第 {segment} 轮{action}。'
+
+
+def message_changes(rows):
+    """Compare timed messages, not raw line counts, and do not score the change."""
+    from app.ai_reply import delivery_batches
+
+    changes = []
+    for row in rows:
+        if row.state == 'edited':
+            counts = [sum(len(batch) for batch in delivery_batches(text, row.question))
+                      for text in (row.original, row.current)]
+            changes.append((row.code, *counts))
+    return tuple(changes)
+
+
 def read_book(source=SOURCE):
     blocks = source.read_text('utf8').strip().split('\n## ')[1:]
     scenes = []

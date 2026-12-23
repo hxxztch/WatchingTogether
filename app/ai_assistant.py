@@ -524,7 +524,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     memory = memory_for_chat(prefs.get('memory', ''), '' if general_only else lookup, () if general_only else recent_chat,
                              key=key, skipped=skipped)
     refs.skipped_private = tuple(skipped)
-    avoid_name = bool(social and hurt_by_name(question))
+    avoid_name = bool(social and (social.hide_address or hurt_by_name(question)))
     personal = {
         '用户希望的称呼': '' if avoid_name else growth.address(name, prefs.get('_name_revision')),
         '相处偏好': preference,

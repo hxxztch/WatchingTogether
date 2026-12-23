@@ -191,6 +191,60 @@ class DraftTests(TestCase):
         self.assertEqual(pending[2].question, scene.turns[2].question)
         self.assertFalse(b.path.exists())
 
+    def test_readable_runs_are_bounded_by_reviews_within_one_scene(self):
+        from itertools import product
+        from tools.yachiyo_drafts import Reading, review_gap, review_runs
+
+        valid = ('kept', 'edited')
+        for labels in product((*valid, 'pending', 'removed', 'unsuitable'), repeat=3):
+            rows = [Reading(str(i), state, '问题不进报告', '原答不进报告', '改稿不进报告')
+                    for i, state in enumerate(labels)]
+            runs = review_runs(rows)
+            with self.subTest(labels=labels):
+                self.assertEqual([int(c) for run in runs for c in run.codes],
+                                 [i for i, state in enumerate(labels) if state in valid])
+                for run in runs:
+                    start, end = int(run.codes[0]), int(run.codes[-1])
+                    self.assertEqual(list(map(int, run.codes)), list(range(start, end + 1)))
+                    self.assertTrue(end == 2 or labels[end + 1] not in valid)
+                    self.assertTrue(start == 0 or labels[start - 1] not in valid)
+                    self.assertEqual(bool(review_gap(run)), start > 0)
+                    gaps = []
+                    while start > 0 and labels[start - 1] not in valid:
+                        start -= 1
+                        gaps.insert(0, (str(start), labels[start]))
+                    self.assertEqual(list(run.preceding), gaps)
+                    self.assertNotIn('不进报告', repr(run) + review_gap(run))
+
+    def test_feedback_reports_counts_and_missing_context_without_draft_text(self):
+        from tools.yachiyo_checkpoints import draft_notes
+        from tools.yachiyo_drafts import Reading, message_changes
+
+        b = RewriteBook()
+        self.assertEqual(list(draft_notes(b)), [])
+        b.mark_unsuitable('01')
+        b.lines['02'] = '这段临时改稿只留在本机。'
+        b.lines['03'] = b.original['03']
+        b.lines['04'] = ''
+        b.lines['05'] = b.original['05']
+        b.lines['08'] = '这是另一份临时改稿。'
+        notes = '\n'.join(draft_notes(b))
+        self.assertIn('改写轮次 02、08', notes)
+        self.assertIn('删答轮次 04', notes)
+        self.assertIn('问题不合适 01', notes)
+        self.assertIn('01 换题。第 02、03 轮', notes)
+        self.assertIn('04 删答。第 05 轮', notes)
+        self.assertIn('07 待评', notes)
+        self.assertIn('含改写的连续对白 02、03', notes)
+        self.assertNotIn('03、04', notes)
+        self.assertNotIn('临时改稿', notes)
+        self.assertNotIn(b.original['03'], notes)
+        self.assertFalse(b.path.exists())
+        rows = (Reading('01', 'edited', '猜猜看。', '小八\n想听听。', '猜到了！是扇子吧？'),
+                Reading('02', 'edited', '然后呢？', '我听到了。接着呢？', '后来呢？'),
+                Reading('03', 'removed', '不给评分', '原答。', ''))
+        self.assertEqual(message_changes(rows), (('01', 1, 2), ('02', 2, 1)))
+
     def test_book_review_status_and_atomic_subset(self):
         for source in BOOKS.values():
             b = RewriteBook(source)

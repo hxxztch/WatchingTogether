@@ -28,6 +28,7 @@ from app.ai_taste import (NAMED_SONG as _SONG, PERSONAL_TASTE, REMEMBER_KEYS, TA
 from app.ai_social import hurt_by_name, intimate_name, intimate_request
 from app.ai_turn import (DELIVERY_TURN, LIKES_DELIVERY, PRAISE_SUPPORT, active_request, before_example, denied_inference,
                          NICKNAME as _NICKNAME, STOP_NICKNAME as _STOP_NAME, name_options, nickname_choice,
+                         without_reported_comments,
                          described_delivery, describes_someone_remembering,
                          indirect_or_temporary, masked_wording, past_delivery_praise, requests_verbatim,
                          singing_now, titles, without_titles)
@@ -646,8 +647,8 @@ def proposals_for(message, key='', *, records=()):
     """Strong evidence can be saved. A guess or indirect preference needs review."""
     if not eligible(message, key):
         return []
-    text = active_request(message).strip()
-    if disowned(text) or work_invitation(text):
+    text = active_request(without_reported_comments(message)).strip()
+    if not text or disowned(text) or work_invitation(text):
         return []
     usual, _ = separate_turn_habit(text)
     if usual:
@@ -752,7 +753,7 @@ def proposals_for(message, key='', *, records=()):
             # “别再叫我小夏了，改叫我小雨” has one final choice.
             proposals = [p for p in proposals if p.key != 'name' or p.enabled]
             proposals.append(personal_record('preference', phrase, pending=uncertain))
-        elif _STOP_NAME.fullmatch(phrase) and not any(r.key == 'name' for r in proposals):
+        elif _STOP_NAME.fullmatch(phrase) and index not in open_names and not any(r.key == 'name' for r in proposals):
             proposals.append(personal_record('preference', phrase, pending=uncertain))
         elif _ROUTINE.fullmatch(phrase) and not any(w in phrase for w in ('你', '他', '她', '怎么', '为什么', '什么')):
             proposals.append(personal_record('preference', phrase, pending=uncertain))

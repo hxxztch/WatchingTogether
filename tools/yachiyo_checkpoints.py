@@ -30,6 +30,9 @@ FIXED = {
 EXTRA_FILES = {'evaluations/yachiyo/dialogue_02.md', 'tools/yachiyo_comparisons.py',
                'tools/yachiyo_draft_previews.py'}
 LIVE_TOPICS = {
+    'X411': '当年发过一条弹幕', 'X412': '认得出是哪一条吗', 'X413': '现在能喊一声吗', 'X414': '明晚我也会来',
+    'X415': '发弹幕的是朋友', 'X416': '中途换了件事', 'X417': '只是想听一次', 'X418': '今天试试另一个名字',
+    'X419': '当时用的是哪个网名', 'X420': '现在的称呼', 'X421': '也有不能破例的称呼', 'X422': '念一遍比分',
     'X399': '小八能赢我吗', 'X400': '赢了还比不比', 'X401': '我给她投一票', 'X402': '我赢了然后呢',
     'X403': '收工就不比了', 'X404': '战书写在台词里', 'X405': '半秒钟的工夫', 'X406': '展览开在哪儿',
     'X407': '收到一份特别的奖', 'X408': '书签藏了个机关', 'X409': '现在轮到你问我', 'X410': '说起上台前',
@@ -400,6 +403,33 @@ def comparison_summary():
               '有评语' if vote.note else '', '、'.join(related))
 
 
+def draft_notes(book):
+    """Review only saved choices. Keep the author's words out of the report."""
+    from tools.yachiyo_drafts import message_changes, review_gap, review_runs
+
+    for status, label in (('edited', '改写轮次'), ('removed', '删答轮次'), ('unsuitable', '问题不合适')):
+        codes = sorted(code for code in book.reviewed if book.status(code) == status)
+        if codes:
+            yield label + ' ' + '、'.join(codes)
+    counts = Counter()
+    related = []
+    for scene in book.scenes:
+        rows = book.reading(scene)
+        changed = set()
+        for code, old, new in message_changes(rows):
+            changed.add(code)
+            counts['增加' if new > old else '减少' if new < old else '相同'] += 1
+        for run in review_runs(rows):
+            if run.preceding:
+                yield '前文提醒 ' + review_gap(run)
+            if changed.intersection(run.codes) and len(run.codes) > 1:
+                related.append('、'.join(run.codes))
+    if related:
+        yield '含改写的连续对白 ' + ' / '.join(related)
+    if counts:
+        yield '改写后的消息数按轮比较 ' + '，'.join(f'{name} {counts[name]} 轮' for name in ('增加', '减少', '相同'))
+
+
 def summary(report=None):
     from app.ai_author import SAMPLE_FOCUS, SAMPLE_KINDS
     from app.ai_baseline import author_workspace
@@ -419,9 +449,8 @@ def summary(report=None):
             counts = book.counts()
             print('对白试写', edition, '保留', counts['kept'], '改写', counts['edited'], '删答', counts['removed'],
                   '换题', counts['unsuitable'], '待评', counts['pending'])
-            for label, ids in (('回答有改动', book.revised()), ('问题不合适', book.unsuitable)):
-                if ids:
-                    print(' ', label, '、'.join(sorted(ids)))
+            for note in draft_notes(book):
+                print(' ', note)
         except (OSError, ValueError, sqlite3.Error):
             print('对白试写', edition, '暂时无法读取，其他组单独统计。')
     comparison_summary()

@@ -4,7 +4,7 @@ from PySide6.QtWidgets import QDialog, QGridLayout, QHBoxLayout, QPushButton, QV
 
 from app.ai_edition import Preview
 from app.ui.ai_trial import TrialPane, label
-from tools.yachiyo_drafts import Reading
+from tools.yachiyo_drafts import Reading, message_changes, review_gap, review_runs
 
 
 def button(title, action):
@@ -82,8 +82,13 @@ class ScenePreview(QDialog):
                 pane.transcript.setPlaceholderText('本段从第一轮开始。')
             self.panes.append(pane)
         grid.setRowStretch(2, 1)
-        layout.addWidget(label('按日常试聊的分句和停顿重放这两段文字。仅在本机预览。' if single else
-                               '离线逐句试读，等两边说完再读下一轮。待评不计作保留，换题不显示原问和回答。'))
+        if single:
+            note = '按日常试聊的分句和停顿重放这两段文字。仅在本机预览。'
+        else:
+            note = ' '.join(review_gap(run) for run in review_runs(rows) if run.preceding)
+            note = note or '离线逐句试读，等两边说完再读下一轮。待评不计作保留，换题不显示原问和回答。'
+        self.note = label(note)
+        layout.addWidget(self.note)
         controls = QHBoxLayout()
         layout.addLayout(controls)
         self.pause = button('暂停', self.pause_reading)
@@ -167,7 +172,8 @@ class ScenePreview(QDialog):
         self.pause.setEnabled(False)
         self.full.setEnabled(False)
         if self.single:
-            self.info.setText('两边都读完了。')
+            _, old, new = message_changes(self.rows)[0]
+            self.info.setText(f'原答 {old} 条消息    ·    我的改写 {new} 条消息')
             return
         self.panes[1].heading.setText('当前稿')
         summary = '     '.join(f'{row.code}  {self.STATES[row.state]}' for row in self.rows)

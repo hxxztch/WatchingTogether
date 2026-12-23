@@ -69,6 +69,18 @@ def check_sequence(w, app):
     assert not any(p.reply_timer.isActive() or p.speech or p.pending or p.history for p in view.panes)
     assert not view.gap.isActive() and not view.stopped
 
+    # Removing a question cannot turn two separated answers into one observed exchange.
+    w.reset(2)
+    w.keeps[2].click()
+    separated = ScenePreview(w, w.scene.title, w.book.reading(w.scene))
+    assert '02 换题' in separated.note.text() and '03 轮单独' in separated.note.text()
+    separated.full.click()
+    assert '03 轮单独' in separated.note.text()
+    separated.reject()
+    w.keeps[2].click()
+    w.fields[2].clear()
+    assert (w.book.lines, w.book.unsuitable) == before
+
     def jump(dialog):
         dialog.jumps[2].click()
         return dialog.result()

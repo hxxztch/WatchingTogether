@@ -153,10 +153,49 @@ def assigned_pair(text):
     return bool(_PAIR_EXAMPLE.search(QUOTED_SPEECH.sub('', without_titles(text))))
 
 
+# Messages quoted from a previous stream are often written after a comma
+# without quotation marks. Keep their words out of the preference extractor.
+_REPORT_LEAD = re.compile(
+    r'(?:我(?:刚才|当时|以前|那时|那时候)?|刚才|当时|那时|那时候|当年|之前)?'
+    r'(?:写的|发的|留言说的|留的言)(?:那一?条)?(?:原话|弹幕|留言|内容)?(?:就)?是'
+    r'|(?:留言|弹幕)(?:里|上|的内容)?(?:我)?(?:写的|说的|发的)?(?:就)?是'
+    r'|(?:我|以前|当时|之前|当年|那年|那次)[^，,。！？!?；;\n]{0,24}'
+    r'(?:发过|发了|写过|写了|留过|留了)(?:一?条)?(?:弹幕|留言)'
+    r'|(?:我|以前|当时|之前|当年|那年|那次)[^，,。！？!?；;\n]{0,20}留[过了]言'
+    r'|(?:我说的[是指]|我指的是)?(?:以前|当年|当时|那时|之前)?[发写]的(?:那一?条)?(?:弹幕|留言)'
+    r'|(?:留言|弹幕)里[，, ]*我(?:当时)?[写说](?:了|过)?'
+    r'|我(?:记得)?(?:当年|当时|以前|从前|之前)(?:给你)?(?:写过|说过|发过|留言过)'
+    r'|我(?:以前|当时|从前)?(?:给你)?[写发]的(?:那条)?(?:留言|弹幕)是')
+_REPORT_WORDS = re.compile(r'(?:[，,:：][ \t]*|(?=[“「『"‘]))\S')
+_SENTENCE = re.compile(r'[^。！!？?；;\n]+')
+
+
+def reported_comment(text):
+    """The following words are attributed to an earlier message."""
+    if not any(w in text for w in ('弹幕', '留言', '留过言', '留了言', '写', '发的', '说过', '发过')):
+        return False
+    return any(_REPORT_WORDS.match(text, lead.end()) for lead in _REPORT_LEAD.finditer(text))
+
+
+def without_reported_comments(text):
+    """Preserve independent later sentences, including a fresh explicit preference."""
+    if not reported_comment(text):
+        return text
+    # Don't split at punctuation in titles. Quotes are handled as a whole by
+    # the ordinary dialogue safeguards before accepting any personal record.
+    plain = _TITLE.sub(lambda m: '·' * len(m[0]), text)
+    if any(mark in plain for mark in PAIRS):
+        return text
+    spans = [m.span() for m in _SENTENCE.finditer(plain) if reported_comment(m[0])]
+    for start, end in reversed(spans):
+        text = text[:start] + text[end:]
+    return text.strip(' 。！!？?；;\n')
+
+
 def indirect_or_temporary(text):
     """Use the same exclusions for carry-over within a chat and between chats."""
     return bool(_LIMITED_TIME.search(text)) or (any(w in text for w in _TEMPORARY) and not past_delivery_praise(text)) or bool(
-        _REPORTED.search(text) or _ABOUT_SPEECH.search(text) or _EXAMPLE_START.search(text))
+        _REPORTED.search(text) or _ABOUT_SPEECH.search(text) or _EXAMPLE_START.search(text) or reported_comment(text))
 
 
 _TIME_LEAD = re.compile(
@@ -570,11 +609,12 @@ def singing_now(question, *, on_song=False):
 
 _FROM_NOW = r'(?:以后|今后|往后|从今以后|从(?:现在|今天)(?:起|开始))'
 _NAME_LEAD = r'^(?:那(?=就|以后|今后|还是))?(?:' + _FROM_NOW + r'(?:请|麻烦)?你?|(?:我希望|请|麻烦)?你?' + _FROM_NOW + r'?)(?:请)?'
-_CALL = r'(?:叫我|喊我|称呼我)(?!做|去|来|怎么|什么|干|看|帮|找|起来|一下|起床|一声|开|加入)'
+_CALL = r'(?:叫我|喊我|称呼我)(?!做|去|来|怎么|什么|干|看|帮|找|起来|[一1][次声遍回下]|起床|开|加入)'
 _NAME = r'(?P<name>[\w·]{1,12}?)'
 _NAME_REQUEST = _NAME_LEAD + r'(?:就|可以|还是|直接|平时|都|改){0,3}' + _CALL
 NICKNAME = re.compile(
     _NAME_REQUEST +
+    r'(?![\w·]{1,12}[一1][次声遍回下](?:就好|就行|就够了?|吧|呀|啦|啊)?$)'
     r'(?![\w·]{1,12}(?:干嘛|干什么|来着|做什么|怎么回事|为什么|了吗|了吧|了啊|吗|么|呢)$)'
     + _NAME + r'(?<!了)(?:就好|好了|吧|就行|就可以了)?$')
 STOP_NICKNAME = re.compile(_NAME_LEAD + r'(?:就)?(?:别|不要|不用)(?:再)?' + _CALL + _NAME + r'(?:了|吧)?$')
@@ -599,10 +639,16 @@ def nickname_choice(text):
     return bool(_CHOOSE_BOTH.match(rest))
 
 
+_ONLY_ONCE = re.compile(r'(?:只要|就|只|只用|只喊|只叫)?[一1][次声遍回下](?:就好|就行|就够了?|就可以了)?[呀啊啦嘛吧]*')
+
+
 def name_options(parts):
     """Find candidate clauses before extracting a preference from any one of them."""
     blocked = set()
     for i, (phrase, sep) in enumerate(parts):
+        if ((i and parts[i - 1][1] in ('，', ',') and _ONLY_ONCE.fullmatch(parts[i - 1][0]))
+                or (sep in ('，', ',') and i + 1 < len(parts) and _ONLY_ONCE.fullmatch(parts[i + 1][0]))):
+            blocked.add(i)
         if not _START_NAME_REQUEST.match(phrase):
             continue
         joined = phrase
