@@ -198,6 +198,39 @@ def main():
         from app.ai_reply import pause_ms
         dots = dialog.transcript.dots
 
+        # The same wrapped message must feel the same in an ordinary turn
+        # and in a one-off baseline trial. Only the ordinary turn retains raw text.
+        broken = '我还当真了.那我\r\n  就再唱一首吧。'
+        shown = ('我还当真了.', '那我就再唱一首吧。')
+        for once in (False, True):
+            dialog.new_conversation()
+            if once:
+                dialog._answer(broken, standalone='你还想唱吗？')
+            else:
+                dialog.message.setPlainText('你还想唱吗？')
+                with patch('app.ui.ai_assistant.complete', return_value=broken) as api:
+                    dialog.send_button.click()
+                    wait_for_reply(dialog, first=False)
+                    api.assert_called_once()
+            for speech in shown:
+                assert not dialog.send_button.isEnabled() and dots.isVisible() and dots.timer.isActive()
+                assert dialog.reply_timer.interval() == pause_ms(speech)
+                with patch.object(dialog.pet, 'set_state', wraps=dialog.pet.set_state) as state:
+                    dialog._show_part()
+                    state.assert_called_with('speaking', speech)
+                assert speech in dialog.transcript.toPlainText()
+            assert not dialog.pending_parts and not dialog.later_batches and not dots.isVisible()
+            assert dialog.send_button.isEnabled()
+            if once:
+                assert not dialog.history
+            else:
+                assert dialog.history[-1]['content'] == broken
+        dialog.new_conversation()
+        dialog._answer(broken, standalone='请逐字复述')
+        assert dialog.pending_parts == [broken]
+        dialog._show_part()
+        assert not dialog.history
+
         def begin_reply(*, show_first=True):
             dialog.new_conversation()
             dialog.message.setPlainText('今晚想看什么？')

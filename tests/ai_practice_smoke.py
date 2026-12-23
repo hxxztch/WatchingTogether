@@ -45,7 +45,13 @@ def run():
             assert not picker.selected and picker.width() == 600
             for (code, title, ask, prior), field in zip(options, picker.fields):
                 content = field.toPlainText()
-                assert content.endswith(ask) and all(q in content and a in content for q, a in prior)
+                assert content.endswith('这次问　' + ask) and all(q in content and a in content for q, a in prior)
+                expected = f'带 {len(prior)} 轮公开前文' if prior else '直接提问，不带前文'
+                assert field.accessibleDescription() == expected
+                assert picker.buttons[code].accessibleName().endswith(expected)
+                assert field.textCursor().atEnd()
+                assert field.viewport().rect().intersects(field.cursorRect())
+                assert picker.width() == 600 and picker.height() == 338
                 assert field.isReadOnly() and deck[code]['read'] not in content
                 assert code in picker.buttons and title == TOPICS[code]
             picker.reject()

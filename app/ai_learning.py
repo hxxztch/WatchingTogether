@@ -24,7 +24,8 @@ from app.ai_story import story_moments
 from app.ai_taste import (NAMED_SONG as _SONG, PERSONAL_TASTE, REMEMBER_KEYS, TASTE as _TASTE, asks_for_work_name,
                           asks_instead_of_tells, confirms_previous, qualify_taste,
                           corrected_taste, direct_question, disputed_taste, focus_object, her_food_question, reconsidered, reported_taste,
-                          paired_tastes, preference_works, separate_requests, taste_lookup, ungrounded_question, work_invitation)
+                          paired_tastes, past_taste_claim, preference_works, separate_requests, taste_lookup,
+                          ungrounded_question, work_invitation)
 from app.ai_social import hurt_by_name, intimate_name, intimate_request
 from app.ai_turn import (DELIVERY_TURN, LIKES_DELIVERY, PRAISE_SUPPORT, active_request, before_example, denied_inference,
                          NICKNAME as _NICKNAME, STOP_NICKNAME as _STOP_NAME, name_options, nickname_choice,
@@ -733,7 +734,8 @@ def proposals_for(message, key='', *, records=()):
             continue
         if phrase.endswith(('吗', '么', '嘛', '对吧', '是不是')):
             continue
-        if separator in ('，', ',') and confirms_previous(parts[index + 1][0]):
+        if (separator and confirms_previous(parts[index + 1][0])
+                and (separator in ('，', ',') or _TASTE.fullmatch(phrase))):
             continue
         if check_dispute:
             dispute = _taste_dispute(phrase, records, key)
@@ -868,6 +870,9 @@ def _dislikes(row):
 
 def _closed_taste(subject):
     """A yes/no question asks about the named item, even if no such record exists."""
+    claim = past_taste_claim(subject)
+    if claim:
+        subject = claim + '吗'
     subject = re.sub(r'[，, ]*(?:对不对|是不是|是吗|对吗|对吧|是吧|没错吧)[?？。 ]*$', '吗', subject)
     if '是不是' in prose(subject):
         subject = re.sub('的?是不是', '', subject, count=1).rstrip('？? ') + '吗'

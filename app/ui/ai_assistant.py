@@ -1485,7 +1485,12 @@ class AIAssistantDialog(QDialog):
     def _answer(self, answer, *, one_sentence=False, more_room=False, standalone=''):
         self.standalone_reply = bool(standalone)
         question = standalone or (self.history[-1]['content'] if self.history else '')
-        self.later_batches = deque(delivery_batches(answer, question, one_sentence=one_sentence, more_room=more_room))
+        batches = delivery_batches(answer, question, one_sentence=one_sentence, more_room=more_room)
+        if standalone:
+            # This turn stays out of chat history. Apply the same display rules
+            # while its own question is still available, including verbatim requests.
+            batches = [[display_part(part, question) for part in batch] for batch in batches]
+        self.later_batches = deque(batches)
         self.long_reply = len(self.later_batches) > 1
         # Keep one history item. In a paused reply only the part actually
         # delivered belongs to the conversation, even between button clicks.

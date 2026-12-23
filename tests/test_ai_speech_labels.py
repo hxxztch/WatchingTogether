@@ -1,7 +1,7 @@
 """Only the assistant's own chat label may be dropped. Keep dialogue the listener asked to read."""
 import unittest
 
-from app.ai_reply import delivery_batches, display_part, gesture_note, spoken_text
+from app.ai_reply import delivery_batches, display_part, gesture_note, pause_ms, spoken_text
 
 
 class SpokenLabelTests(unittest.TestCase):
@@ -40,3 +40,52 @@ class SpokenLabelTests(unittest.TestCase):
         for item in examples:
             with self.subTest(item=item):
                 self.assertEqual(spoken_text(item), item)
+
+    def test_chinese_chat_keeps_a_delay_at_typed_stops(self):
+        for lines in (['我还当真了.', '小八哪知道你在逗我呢.', '好险呀.'],
+                      ['还想唱一首.', '《雪.夜》怎么样？'],
+                      ['已经听了两遍啦.', ' 小八也会唱了.'],
+                      ['我也试了一下.', '这块松饼居然是方的。']):
+            line = ''.join(lines)
+            self.assertEqual(delivery_batches(line), [lines])
+            self.assertEqual(delivery_batches(line, one_sentence=True), [[part] for part in lines])
+        self.assertEqual(delivery_batches('Hello. Good night.', one_sentence=True), [['Hello.'], [' Good night.']])
+
+    def test_a_name_number_or_copyable_answer_keeps_its_periods(self):
+        for text in ('第 3.5 集的歌我还记得。', '还不到 2.0 呢。', '小八......本来还想瞒着你呢。',
+                     '小八...... 其实不太行。', '小八听了《月亮.海风》呀。', '他说“我来.你等着”就跑了。',
+                     '小八也看过 Dr. Stone 呀。', '小八知道Dr. Stone。', '她把歌存在 duet.v2.wav 里了。', '看这张 夕阳.照片.jpg 呀。',
+                     '去 月读.中国 看看。', r'图片在 C:\画集\月亮.星星', '我把它存在 /画集/月亮.星星 了。', '你看 https://example.org/小八.生日',
+                     '是「你要.这个」里面的那一个点吗？', '第一句呢.第二句 `abc.efg` 和后面的。'):
+            with self.subTest(text=text):
+                self.assertEqual(delivery_batches(text, one_sentence=True), [[text]])
+        source = '小八也在听.那我\n就再陪你一会儿.'
+        for question in ('请逐字复述', '一次发完就好', '查一下出处'):
+            self.assertEqual(delivery_batches(source, question), [[source]])
+            self.assertEqual(display_part(source, question), source)
+
+    def test_a_wrapped_subject_gets_one_pause_for_the_whole_thought(self):
+        for start in ('那我', '那小八', '那我们', '不过我', '可是人家', '所以我', '其实我', '这次我', '原来小八',
+                      '下次我们', '明天我', '现在人家'):
+            for sep in ('\n', '\r\n', '\n    '):
+                raw = start + sep + '就留下来再唱一首。'
+                with self.subTest(start=start, sep=sep):
+                    for single in (False, True):
+                        self.assertEqual(delivery_batches(raw, one_sentence=single), [[raw]])
+                    shown = start + '就留下来再唱一首。'
+                    self.assertEqual(display_part(raw), shown)
+                    self.assertEqual(pause_ms(raw), pause_ms(shown))
+                    self.assertGreater(pause_ms(raw), 1000)
+
+    def test_consecutive_wraps_do_not_tear_the_last_sentence_in_half(self):
+        for nl in ('\n', '\r\n'):
+            first = '好呀！' + nl
+            middle = nl.join(['不过，', '那我', '其实', '还想听一遍。']) + nl
+            last = '刚才那句唱得可真好听。'
+            text = first + middle + last
+            speech = delivery_batches(text)
+            self.assertEqual(speech, [[first, middle, last]])
+            self.assertEqual(''.join(speech[0]), text)
+            self.assertEqual(display_part(middle), '不过，那我其实还想听一遍。')
+        for text in ('那我呢？\n我也想去呀！', '其实我先到的\n你没看见吧？', '我也去\n明天见啦。'):
+            self.assertEqual([display_part(s) for group in delivery_batches(text) for s in group], text.splitlines())

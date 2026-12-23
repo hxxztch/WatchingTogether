@@ -2,7 +2,7 @@
 import sqlite3
 
 from PySide6.QtCore import QSignalBlocker, Qt
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QKeySequence, QShortcut, QTextCursor
 from PySide6.QtWidgets import (QApplication, QDialog, QFrame, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit, QTabBar, QVBoxLayout)
 
@@ -37,17 +37,28 @@ class PracticeDialog(QDialog):
             head.setObjectName('cardTitle')
             stack.addWidget(head)
             turns = [f'你　{q}\n八千代　{a}' for q, a in history]
-            field = QPlainTextEdit('\n\n'.join(turns + ['你　' + question]))
+            context = f'带 {len(turns)} 轮公开前文' if turns else '直接提问，不带前文'
+            stack.addWidget(label(context))
+            field = QPlainTextEdit('\n\n'.join(turns + ['这次问　' + question]))
+            field.setAccessibleDescription(context)
+            # The question is the actionable part. Long histories can scroll up.
+            field.moveCursor(QTextCursor.MoveOperation.End)
             field.setAccessibleName(name + '的公开前文和问题')
             field.setTabChangesFocus(True)
             field.setReadOnly(True)
             self.fields.append(field)
             stack.addWidget(field, 1)
             choose = button('填入 ' + code, lambda checked=False, key=code: self.use(key))
-            choose.setAccessibleName('把「' + name + '」填入试聊')
+            choose.setAccessibleName('把「' + name + '」填入试聊，' + context)
             self.buttons[code] = choose
             stack.addWidget(choose)
         layout.addWidget(button('回去改稿', self.reject))
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        # Wrapping isn't final until the fields have a viewport.
+        for field in self.fields:
+            field.ensureCursorVisible()
 
     def use(self, code):
         self.selected = code

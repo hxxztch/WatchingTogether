@@ -169,7 +169,8 @@ _WALK_BACK = re.compile(r'才怪|并不|(?:其实)?(?:连)?我(?:自己)?(?:都|
                         r'(?:其实)?我(?:一点儿?(?:也|都)|根本|压根|完全)不(?:想|喜欢|愿意)|'
                         r'我(?:在)?说反话|骗你的|开玩笑的?')
 _DOUBT = re.compile(r'你(?:真|真的|不)?信(?:不信|吗)|你说是吧|谁(?:会)?信|呵{2,6}|狗头(?:保命)?|手动狗头|加个狗头|🙃')
-_ASIDE_END = re.compile(r'(?:(?<=了)|(?<=啦)|(?<=》)|(?=[（(【\[\s])|(?=你(?:真|真的|不)?信|你说是吧|谁信))'
+_ASIDE_END = re.compile(r'(?:(?<=了)|(?<=啦)|(?<=》)|(?=[（(【\[\s])|(?=你(?:真|真的|不)?信|你说是吧|谁信)|'
+                        r'(?<![吃喝听看玩])(?=呵{2}|才怪))'
                         r'[\s（(【\[]*(?P<word>[^（）()【】\[\]\s]{1,15})[\s）)】\]]*$')
 _RHETORICAL = re.compile(r'谁(?:会)?不(?:喜欢|爱|想)(?:吃|喝|看|听|玩)?(.{1,24})')
 
@@ -249,6 +250,73 @@ def takes_back_taste(message, previous):
             and separate_requests(claim) == claim and reported_taste(claim) is None)
 
 
+_RECALL_TASTE = r'(?:你|八千代)?还?(?:记得|记不记得)'
+_PAST_TASTE = re.compile(r'(' + _RECALL_TASTE + r')[，, ]*(我.+)')
+_PAST_TASTE_LAST = re.compile(r'(我.+?)[，,。 ]*' + _RECALL_TASTE + r'[吗嘛么]?[呀啊呢哦？? ]*')
+_NAMED_ITEM = re.compile(r'([吃喝听看玩]?)(《[^《》\r\n]{1,64}》|[\w·]{1,24})')
+
+
+def _named_item(claim):
+    match = TASTE.fullmatch(claim)
+    if not match or asks_instead_of_tells(claim) or reported_taste(claim) is not None:
+        return None
+    name = focus_object(match['object']).rstrip('了啦啊呀哦呢吧')
+    item = _NAMED_ITEM.fullmatch(name)
+    if not item:
+        return None
+    verb, label = item.groups()
+    if not label.startswith('《') and re.search(r'你|我|她|他|哪个|什么|那种|这种|那个|这个|的话|才怪|吗|嘛|谁', label):
+        return None
+    # In 爱吃 or 不喝 the verb belongs to the predicate. In 喜欢吃 it is part of the object.
+    before = claim[match.start('object') - 1]
+    if not verb and before in '吃喝听看玩':
+        verb = before
+    return verb, label.casefold()
+
+
+def past_taste_claim(question):
+    """Strip only the framing of a recall question, never a ‘记住…’ instruction."""
+    line = taste_statement(question)
+    if '记' not in line or len(line) > 240:
+        return ''
+    match = _PAST_TASTE.fullmatch(line)
+    if match:
+        if match[1] == '记得' and not re.search(r'[吗嘛么？?][啊呀呢哦？? ]*$', line):
+            return ''
+        claim = re.sub(r'(?<!什)[吗嘛么][啊呀呢哦]*$', '', match[2].rstrip('？? '))
+        return re.sub(r'^我(?:说过|提过)我?', '我', claim)
+    tail = _PAST_TASTE_LAST.fullmatch(line)
+    return tail[1] if tail else ''
+
+
+def taste_target(question):
+    """Only an explicit question about a particular first-person preference."""
+    return _named_item(past_taste_claim(question))
+
+
+def stance_for_taste(text, target):
+    """None for no match, an empty string for an unqualified statement about this item."""
+    claim = taste_statement(text)
+    if '我' not in claim or len(claim) > 240:
+        return None
+    parts = list(clauses(separate_requests(claim)))
+    result = None
+    for i, (part, stop) in enumerate(parts):
+        line, stance = qualify_taste(parts, i)
+        if stop and confirms_previous(parts[i + 1][0]):
+            break  # A suggested answer in an earlier question isn't evidence.
+        if stop in ('?', '？') and not (stance and line != part):
+            break
+        item = _named_item(line)
+        if not item:
+            if i and _stance(part, ''):
+                continue
+            break
+        if target[1] == item[1] and (not target[0] or not item[0] or target[0] == item[0]):
+            result = stance
+    return result
+
+
 def taste_reservation(text):
     """Check a possible joke without deciding what the person actually likes."""
     if '我' not in text:
@@ -279,7 +347,7 @@ _ASK = re.compile(r'什么|哪|啥|怎么|为何|谁|几种|来着|对不对|是
                   r'喜不喜欢|爱不爱|讨不讨厌|吃不吃|喝不喝|看不看|听不听|玩不玩|'
                   r'(?:喜欢|爱[吃喝听看玩]|讨厌).+还是|'
                   r'(?:吗|么|嘛|对吧|对吗|是吧|是吗|没错吧|的呢|[吃喝听看玩]呢)[啊呀哦。！!~～ ]*$')
-_CHECK = re.compile(r'^(?:对吧|对吗|是吧|是吗|没错吧|对不对|是不是|还记得吗|你还记得吗)[啊呀哦 ]*$')
+_CHECK = re.compile(r'^(?:对吧|对吗|是吧|不是吗|是吗|没错吧|对不对|是不是|' + _RECALL_TASTE + r'[吗嘛么]?)[啊呀呢哦 ]*$')
 _RETRACT = re.compile(r'(?:[说记写打弄搞]错了?|口误|记反了|说反了|说岔了|不是我喜欢|我.{0,10}(?:喜欢|偏爱|爱|讨厌).{0,6}(?<!是)不是)')
 _VALUE = r'(?:《[^《》\r\n]{1,64}》|[\w·]{1,20}?)'
 _DISPUTE = re.compile(

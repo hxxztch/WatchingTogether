@@ -28,7 +28,7 @@ from app.ai_taste import paired_tastes, returning_taste, short_taste_answer, ung
 from app.ai_turn import (RECENT_MESSAGES, active_request, addressed_question, correction_subject, current_topic, length_request, mistaken_listener,
                          repeated_opening, requests_verbatim, topic_transition)
 from app.ai_voice import current_habits, describe_turn, keep_style, separate_turn_habit, vague_manner
-from app.ai_conversation import recall_exchange, rejected_reply, revisit_search
+from app.ai_conversation import recall_exchange, rejected_reply, revisit_search, taste_recall_hint
 from app.ai_providers import PROVIDERS, profile, profile_changes, service_for, valid_endpoint
 from app.ai_http import open_api_request as _open_chat
 from app.ai_search import search, search_query
@@ -655,6 +655,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         if taste_check:
             hint = ('他在问自己的喜好。只认他亲口说过的或主动保存的内容。一起听过、看过，不代表喜欢。'
                     '问句里提到的答案和你以前的猜测都不算。喜欢也不一定是最喜欢。没印象就直说。')
+            hint += taste_recall_hint(session, len(history), refs.earlier_turns, key=key, gaps=prefs.get('_turn_gaps', ()))
             if both:
                 hint += '他也问到了你。顺着他问的次序聊两个人的口味。你的那份凭自己的喜好说，别把两个人说成同一个人。'
         elif plan:

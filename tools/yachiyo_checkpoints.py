@@ -30,6 +30,8 @@ FIXED = {
 EXTRA_FILES = {'evaluations/yachiyo/dialogue_02.md', 'tools/yachiyo_comparisons.py',
                'tools/yachiyo_draft_previews.py', 'tools/yachiyo_draft_practice.py'}
 LIVE_TOPICS = {
+    'X487': '饭团里要加芥末吗', 'X488': '我是真的敢吃', 'X489': '篮子刚系上丝带', 'X490': '我刚刚逗你的',
+    'X491': '真的喜欢加班吗', 'X492': '歌里唱的那句', 'X493': '杯底的小兔子', 'X494': '再坐一首歌',
     'X481': '原来小八当真了', 'X482': '小八也在逗你', 'X483': '咖啡是首歌',
     'X484': '酸的也能开玩笑', 'X485': '这回真喜欢加班', 'X486': '是谁在说反话',
     'X469': '坏心情都没了', 'X470': '心里更委屈了', 'X471': '她把结局藏好了',

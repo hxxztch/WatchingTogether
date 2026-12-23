@@ -45,6 +45,38 @@ class DraftPracticeTests(TestCase):
                 matched.add((book.key, first))
         self.assertEqual(matched, {(k, first) for k, index in PAIRS.items() for first in index})
 
+    def test_comparisons_follow_the_tension_in_the_scene(self):
+        expected = {
+            '01': {'46': ('L44', 'X402', 'X403'), '61': ('L34', 'X327', 'X333')},
+            '02': {'04': ('L44', 'X401', 'X399'), '13': ('L45', 'X405', 'X408'),
+                   '19': ('L48', 'X424', 'X425'), '22': ('L49', 'X430', 'X432'),
+                   '43': ('L46', 'X412', 'X413')},
+        }
+        for number, rows in expected.items():
+            book = RewriteBook(BOOKS[number])
+            for code, pair in rows.items():
+                with self.subTest(book=number, first=code):
+                    self.assertEqual(practice_pair(book.key, code, self.cases), pair)
+                    _, left, right = pair
+                    self.assertFalse(practice_pair(book.key, code, {left: self.cases[left]}))
+                    self.assertFalse(practice_pair(book.key, code, {right: self.cases[right]}))
+
+    def test_public_practice_history_is_independent_of_the_authors_choices(self):
+        book = RewriteBook(BOOKS['02'])
+        ask = lambda: practice_pair(book.key, '43', self.cases)
+        before = ask()
+        self.assertEqual([len(self.cases[c]['prior']) for c in before[1:]], [1, 2])
+        for key in ('43', '44', '45'):
+            book.lines[key] = '写给本机试读的替代句子。'
+        self.assertEqual(ask(), before)
+        self.assertEqual(list(practice_notes(book, self.cases, self.lessons)),
+                         ['复查 43 至 45 轮  L46  X412 / X413'])
+        del book.lines['44']
+        book.mark_unsuitable('44')
+        self.assertEqual(ask(), before)
+        self.assertFalse(list(practice_notes(book, self.cases, self.lessons)))
+        self.assertFalse(book.path.exists())
+
     def test_prompt_or_previous_line_changes_disable_the_old_pair(self):
         b = RewriteBook(BOOKS['01'])
         args = b.key, '22'

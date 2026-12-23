@@ -16,8 +16,16 @@ AUTO_DELIVERY_LIMIT = 120
 CHAT_LENGTH = 60
 _UNFINISHED = ('，', ',', '、', '：', ':', '—')
 # A line wrap after a bare subject or connector is not a new sentence.
-_OPEN_PHRASE = re.compile(r'(?:我|我们|小八|八千代|人家|其实|可是|但是|不过|所以|因为|要是|然后|后来|'
-                          r'我觉得|我想说|我倒是觉得|小八觉得|倒是|而且|只是)[呢呀啊嘛]?')
+_LEAD = r'(?:其实|可是|但是|不过|所以|因为|要是|然后|后来|倒是|而且|只是)'
+_OPEN_PHRASE = re.compile(
+    r'(?:(?:' + _LEAD + r'|那么?|这次|这回|下次|今天|明天|刚才|现在|原来)?(?:我(?:们)?|小八|八千代|人家)|'
+    + _LEAD + r'|我觉得|我想说|我倒是觉得|小八觉得)[呢呀啊嘛]?')
+# Only the period between two runs of Chinese prose. Dot runs, decimals,
+# file extensions and Latin abbreviations are not Chinese stops.
+_TYPED_PERIOD = re.compile(r'(?<=[\u3400-\u9fff》」』”）])\.(?=[\u3400-\u9fff《「『“])')
+_LITERAL_DOT = re.compile(
+    r'\.(?:中国|中國|公司|网络|網絡|香港|台湾|台灣|网址)(?=$|[\s/:，。？！、])|'
+    r'\.[\w.-]{1,96}\.[a-zA-Z][a-zA-Z0-9]{0,9}(?![a-zA-Z0-9])')
 _DEPENDS = ('但是', '但我', '可我', '可是', '不过', '只是', '因为', '所以', '其实', '尤其', '比如', '也就是说')
 _MULTIPLE = re.compile(r'[？?]+[^？?]+[？?]|分别(?:是|说|讲|介绍|写|选|在|做|喜欢|怎么|什么)|'
                        r'各自(?:是|说|讲|介绍|写|选|在|做|喜欢|怎么|什么)|'
@@ -247,6 +255,20 @@ def recording_reply(text):
     return kept
 
 
+def _soft_wrap(text, start, end):
+    """Check the most recent physical line, even after several wrapped clauses."""
+    before = text[start:end].rstrip()
+    return before.endswith(_UNFINISHED) or bool(_OPEN_PHRASE.fullmatch(before.rpartition('\n')[2].strip()))
+
+
+def _period_ends_sentence(text, i, spoken):
+    if _TYPED_PERIOD.match(text, i):
+        prefix = text[max(0, i - 128):i]
+        return not (_LITERAL_DOT.match(text, i) or re.search(r'[/\\@][^\\/，。！？\s]*$', prefix))
+    return (spoken and i > 0 and text[i + 1] in ' \t' and text[i - 1] != '.'
+            and not re.search(r'(?<![A-Za-z])(?:[A-Z]|Dr|Ms|Mr|Mrs|Prof|e\.g|i\.e)$', text[max(0, i - 6):i]))
+
+
 def _sentences(answer, *, minimum=4, spoken=False):
     """Keep separators and whitespace intact so any unread suffix is exact."""
     stack = []
@@ -260,11 +282,9 @@ def _sentences(answer, *, minimum=4, spoken=False):
             stack.append(_PAIRS[char])
         elif (not stack and i + 1 < end
               and ((char in _END and answer[i + 1] not in _END + '…\r\n')
-                   or (spoken and char == '.' and answer[i + 1] in ' \t' and i > 0
-                       and answer[i - 1] != '.' and not re.search(r'\b(?:[A-Z]|Dr|Ms|Mr|Mrs|Prof|e\.g|i\.e)$', answer[max(0, i - 6):i]))
+                   or (char == '.' and _period_ends_sentence(answer, i, spoken))
                    or (char == '\n' and answer[i + 1] not in '\r\n'
-                       and not answer[start:i].rstrip().endswith(_UNFINISHED)
-                       and not _OPEN_PHRASE.fullmatch(answer[start:i].strip())))
+                       and not _soft_wrap(answer, start, i)))
               and len(answer[start:i+1].strip()) >= minimum):
             # A sign-on and the name in the same breath are one introduction.
             if (char in '！!' and _SALUTATION.fullmatch(answer[start:i+1].strip())
@@ -364,7 +384,7 @@ def reply_batches(answer, question='', *, one_sentence=False, retry=False, more_
         return [[answer]]
     if one_sentence:
         # Keep every original character. A new turn can discard the unseen tail.
-        return [[part] for part in _sentences(answer, minimum=1)]
+        return [[part] for part in _sentences(answer, minimum=1, spoken=True)]
     more_room = more_room or multipart_question(question)
     groups = question_groups(answer, question)
     if groups:
@@ -375,7 +395,7 @@ def reply_batches(answer, question='', *, one_sentence=False, retry=False, more_
         last = _sentences(answer, minimum=1)[-1]
         before = answer[:-len(last)]
         paragraph = before.replace('\r\n', '\n').endswith('\n\n') and not before.rstrip().endswith(_UNFINISHED)
-        if paragraph or before.rstrip().endswith(tuple(_END)):
+        if paragraph or before.rstrip().endswith(tuple(_END + '.')):
             if asks_for_approval(question, last, retry=retry) and len(before.strip()) >= 4:
                 return _ordinary_batches(before, question, more_room) + [[last]]
             if (len(before.strip()) >= 6 and story_handoff(question, last)
@@ -475,13 +495,13 @@ def display_part(raw, question=''):
     """Soft wraps mid-clause are not new chat lines. Leave copyable text untouched."""
     text = raw.strip()
     if '\n' in text and not _whole_reply(text, question):
-        text = re.sub(r'(?<=[，,、：:—])[^\S\n]*\n\s*', '', text)
-        first, sep, rest = text.partition('\n')
-        if sep and _OPEN_PHRASE.fullmatch(first.strip()):
-            return first.strip() + rest.lstrip()
+        def visible(match):
+            return '' if _soft_wrap(text, 0, match.start()) else match[0]
+        return re.sub(r'[ \t\r]*\n\s*', visible, text)
     return text
 
 
 def pause_ms(sentence):
     """Delay before the upcoming sentence, including the first one."""
-    return min(5000, max(1000, 700 + 85 * len(sentence.strip())))
+    shown = display_part(sentence) if '\n' in sentence else sentence.strip()
+    return min(5000, max(1000, 700 + 85 * len(shown)))

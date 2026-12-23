@@ -10,6 +10,7 @@ from app.ai_personal_context import personal_issue
 from app.ai_persona import CHOICE_KEPT, correction_at
 from app.ai_search import search_query, sensitive_text
 from app.ai_story import story_moments
+from app.ai_taste import stance_for_taste, takes_back_taste, taste_reservation, taste_target
 from app.ai_turn import RECENT_MESSAGES, active_request, another_speaker, describes_someone_remembering, titles
 
 # Only short, completed exchanges are eligible. No summarizer or second API call.
@@ -77,6 +78,37 @@ def _usable(text, reply, key):
             and not memory_request(text) and not temporary_scope(text) and not personal_issue(text)
             and not original_dialogue_requested(text) and search_query(text) is None
             and all('://' not in s and not sensitive_text(s, key) for s in (text, answer)))
+
+
+def _takes_back(history, index, gaps):
+    """Only two consecutive, completed chat turns can form one retraction."""
+    if index + 4 >= len(history) or index // 2 + 1 in gaps:
+        return False
+    follow = history[index + 2]
+    return (follow['role'] == 'user' and active_request(follow['content']) == follow['content']
+            and takes_back_taste(follow['content'], history[index]['content']))
+
+
+def taste_recall_hint(history, visible, selected, *, key='', gaps=()):
+    """Only qualify words already present in recent chat or in the selected exchange."""
+    cutoff = len(history) - min(visible, RECENT_MESSAGES)
+    indices = set(range(len(history) - 3, cutoff - 1, -2))
+    indices.update((n - 1) * 2 for n, _ in selected)
+    target = taste_target(history[-1]['content']) if indices else None
+    unsure = False
+    for i in sorted(indices, reverse=True):
+        user, reply = history[i:i + 2]
+        if user['role'] != 'user' or not _usable(user['content'], reply, key):
+            continue
+        stance = stance_for_taste(user['content'], target) if target else taste_reservation(user['content'])
+        if stance is None:
+            continue
+        if (stance == 'withdrawn' or (i + 2 in indices and _takes_back(history, i, gaps)
+                                     and _usable(history[i + 2]['content'], history[i + 3], key))):
+            return '他说是玩笑、后来收回的那句，只当玩笑。别拿它认定喜恶，也别倒过来猜。其他认真说过的照常算。'
+        if stance == 'uncertain':
+            unsure = True
+    return '听着像玩笑、拿不准的那句，别替他认定。另有认真说过的就说那一件。' if unsure else ''
 
 
 def rejected_reply(history, index):
@@ -203,7 +235,8 @@ def recall_exchange(history, question, *, key='', visible=RECENT_MESSAGES, plan=
     pick = _choice_question(q)
     returning = any(w in q for w in _RETURN) or (pick and any(w in q for w in ('来着', '刚才', '那两部')))
     quoted = _QUOTE.findall(q)
-    if not returning and not quoted:
+    target = taste_target(q)
+    if not returning and not quoted and not target:
         return None
     fragments = _fragments(q) if returning else set()
     requested = titles(q) if returning and pick else set()
@@ -222,7 +255,10 @@ def recall_exchange(history, question, *, key='', visible=RECENT_MESSAGES, plan=
         if any(word in q for word in _PACT + _NICKNAME) and story_moments(earlier):
             # Her old nickname or signal with Iroha isn't a pact with this user.
             continue
-        if requested:
+        if target:
+            # Shared wording like 我最喜欢 is not evidence that two objects match.
+            matched = stance_for_taste(earlier, target) is not None
+        elif requested:
             # Shared wording such as "你选哪部" is weaker than an explicit title.
             matched = _movie_choice(earlier) and requested.issubset(titles(earlier))
         else:
@@ -235,13 +271,21 @@ def recall_exchange(history, question, *, key='', visible=RECENT_MESSAGES, plan=
                 or rejected_reply(history, i + 1)):
             return None
         exchange = {'对方当时说': text, '你当时回': answer}
-        if returning and pick and _movie_choice(earlier):
+        if _takes_back(history, i, gaps):
+            # Do not revive a claim alone if its immediate correction cannot
+            # safely accompany it. The newer pair may still be on screen.
+            follow = history[i + 2]['content']
+            if not _usable(follow, history[i + 3], key):
+                return None
+            if i + 2 < len(history) - visible:
+                exchange['对方随后说'] = follow
+        elif returning and pick and _movie_choice(earlier):
             other = _following_pick(history, i + 2, titles(earlier), key, len(history) - visible)
             if other:
                 exchange.update(other)
         if selected is not None:
             selected.append((i // 2 + 1, True))
             if '对方随后说' in exchange:
-                selected.append((i // 2 + 2, True))
+                selected.append((i // 2 + 2, '你随后回' in exchange))
         return exchange
     return None

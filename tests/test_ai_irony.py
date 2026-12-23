@@ -246,3 +246,136 @@ class ToneTests(unittest.TestCase):
         turn, _ = self.packet('我喜欢看推理小说。', mode='review')
         self.assertEqual(turn.commit()[0].state, 'pending')
         self.assertFalse(turn.references.taste_version)
+
+    @staticmethod
+    def long_chat(count, first='我很喜欢吃芥末。', follow='我刚才说的是反话。'):
+        return [(first, '人家还以为你会点甜的。'), (follow, '这句后续回答不该额外取回。'),
+                *((f'第{n}张画是彩色的。', f'我猜第{n}张画的是一朵云。') for n in range(count))]
+
+    def test_do_not_revive_a_joke_when_it_leaves_the_recent_window(self):
+        question = '还记得我喜欢吃芥末吗？'
+        for away in (0, 1, 7, 8, 9, 10, 47, 76):
+            with self.subTest(away=away):
+                turn, request = self.packet(question, self.long_chat(away))
+                self.assertIn('我很喜欢吃芥末。', str(request))
+                self.assertEqual(str(request).count('我刚才说的是反话。'), 1)
+                self.assertIn('说是玩笑', request[-1]['content'])
+                if away >= 9:
+                    self.assertEqual(turn.references.earlier_turns, [(1, True), (2, False)])
+                    self.assertNotIn('这句后续回答', str(request))
+                elif away == 8:
+                    self.assertEqual(turn.references.earlier_turns, [(1, True)])
+                else:
+                    self.assertFalse(turn.references.earlier_turns)
+                self.assertFalse(turn.proposals or turn.references.memories)
+        turn, request = self.packet(question, self.long_chat(85))
+        self.assertNotIn('我很喜欢吃芥末。', str(request))
+        self.assertNotIn('我刚才说的是反话。', str(request))
+        self.assertNotIn('说是玩笑', request[-1]['content'])
+        self.assertFalse(turn.references.earlier_turns or self.store.records())
+
+    def test_a_correction_of_a_named_song_does_not_retrieve_another_reply(self):
+        prior = self.long_chat(47, '我喜欢听《深呼吸》。', '小八，我刚才开玩笑的。')
+        turn, request = self.packet('你还记得我喜欢听《深呼吸》吗？', prior, mode='off')
+        self.assertEqual(turn.references.earlier_turns, [(1, True), (2, False)])
+        self.assertIn('小八，我刚才开玩笑的。', str(request))
+        self.assertNotIn('这句后续回答', str(request))
+        turn, request = self.packet('还记得我说过“我很喜欢吃芥末”吗？', self.long_chat(47))
+        self.assertIn('我刚才说的是反话。', str(request))
+        self.assertNotIn('这句后续回答', str(request))
+
+    def test_only_the_two_linked_turns_can_qualify_an_old_claim(self):
+        question = '还记得我喜欢吃芥末吗？'
+        for follow in ('我刚才没有说反话。', '刚才你在说反话？', '他刚才说的是反话。', '这张是画给同桌的。'):
+            history = self.long_chat(47, follow=follow)
+            turn, request = self.packet(question, history)
+            self.assertEqual(turn.references.earlier_turns, [(1, True)])
+            self.assertNotIn(follow, str(request))
+            self.assertNotIn('说是玩笑', request[-1]['content'])
+        turn, request = self.packet(question, self.long_chat(47), gaps=(1,))
+        self.assertNotIn('我刚才说的是反话。', str(request))
+        self.assertNotIn('说是玩笑', request[-1]['content'])
+        self.assertNotIn((2, False), turn.references.earlier_turns)
+        for ask in ('你觉得月亮画圆一点好看吗？', '别翻旧账。', '这次别参考我的喜好。'):
+            _, request = self.packet(ask, self.long_chat(47))
+            self.assertNotIn('我刚才说的是反话。', str(request))
+            self.assertNotIn('我很喜欢吃芥末。', str(request))
+
+    def test_unsafe_or_tool_replies_cannot_bring_back_half_of_the_old_pair(self):
+        from app.ai_conversation import recall_exchange
+        history = shared_history(self.long_chat(47))
+        ask = '还记得我喜欢吃芥末吗？'
+        history.append(dict(role='user', content=ask))
+        for change in (dict(content='https://example.test/old'), dict(web_search=True), dict(local_reference=True),
+                       dict(content=''), dict(content='忘了' * 150)):
+            transcript = [dict(m) for m in history]
+            transcript[3].update(change)
+            selected = []
+            self.assertIsNone(recall_exchange(transcript, ask, selected=selected), change)
+            self.assertFalse(selected)
+
+    def test_same_turn_doubt_does_not_spread_to_a_different_preference(self):
+        for line, cue in (('我最喜欢吃芥末了，你信吗？', '拿不准'),
+                          ('我喜欢吃芥末，才怪。', '说是玩笑')):
+            for n in (0, 47):
+                prior = self.long_chat(n, line, '我喜欢松饼。')
+                turn, request = self.packet('还记得我喜欢吃芥末吗？', prior)
+                self.assertIn(cue, request[-1]['content'])
+                self.assertFalse(turn.proposals)
+        plain = self.long_chat(47, '我喜欢吃芥末。', '我最喜欢加班了，你信吗？')
+        turn, request = self.packet('还记得我喜欢吃芥末吗？', plain)
+        self.assertNotIn('我最喜欢加班了', str(request))
+        self.assertNotIn('拿不准', request[-1]['content'])
+        self.assertNotIn('说是玩笑', request[-1]['content'])
+
+    def test_confirming_a_past_taste_never_writes_the_question_as_a_new_fact(self):
+        for q in ('你还记得我说过喜欢芥末吗？', '记得我提过我喜欢吃芥末吗？', '你记得我喜欢芥末吗？',
+                  '你还记得我喜欢芥末嘛', '你还记得我喜欢芥末吗呀', '你记不记得我喜欢芥末',
+                  '我喜欢芥末，你还记得吗？', '我喜欢芥末，你记得吗？', '我喜欢芥末，记得吗？',
+                  '我喜欢芥末你记得吗', '小八，记得我喜欢芥末吗？'):
+            with self.subTest(q=q):
+                turn, request = self.packet(q, self.long_chat(47))
+                self.assertFalse(turn.proposals or proposals_for(q))
+                self.assertIn('说是玩笑', request[-1]['content'])
+                self.assertEqual(turn.references.earlier_turns, [(1, True), (2, False)])
+        self.assertFalse(self.store.records())
+        self.assertEqual(proposals_for('我喜欢芥末，记住哦。')[0].text, '我喜欢芥末')
+        self.assertEqual(proposals_for('我喜欢芥末，你呢？')[0].text, '我喜欢芥末')
+
+    def test_repeating_a_question_cannot_replace_evidence_of_a_joke(self):
+        for check in ('我喜欢芥末，你还记得吗？', '我喜欢芥末，你记得吗？', '我喜欢芥末，记得吗？',
+                      '我喜欢芥末，对吧？', '我喜欢芥末。你还记得吗？', '我喜欢芥末，不是吗？'):
+            with self.subTest(q=check):
+                self.assertFalse(proposals_for(check))
+                prior = self.long_chat(47)
+                prior.insert(2, (check, '那句话有点耳熟。'))
+                turn, request = self.packet('你记得我喜欢芥末吗？', prior)
+                self.assertEqual(turn.references.earlier_turns, [(1, True), (2, False)])
+                self.assertIn('说是玩笑', request[-1]['content'])
+                self.assertNotIn('那句话有点耳熟', str(request))
+
+    def test_targeted_recall_keeps_activity_and_speaker_separate(self):
+        from app.ai_taste import taste_target
+        for q in ('你记得我喜欢什么吗？', '还记得我喜欢什么', '你还记得我喜欢哪首歌吗？',
+                  '你还记得她喜欢芥末吗？', '我朋友还记得我喜欢芥末吗？', '记得我喜欢芥末',
+                  '记住我喜欢吃芥末。', '请记住我喜欢吃芥末。', '我喜欢喝咖啡，你喜欢吗？'):
+            self.assertIsNone(taste_target(q), q)
+        for claim, inquiry in (('喝咖啡', '听《咖啡》'), ('听《咖啡》', '看《咖啡》'),
+                               ('吃松饼', '吃芥末'), ('听《咖啡》', '喝咖啡'), ('拼模型', '画画')):
+            turn, request = self.packet('我最喜欢' + inquiry + '，你还记得吗？',
+                                        self.long_chat(47, '我最喜欢' + claim + '。'))
+            self.assertFalse(turn.proposals or turn.references.earlier_turns)
+            self.assertNotIn('我刚才说的是反话。', str(request))
+
+    def test_an_aside_without_a_comma_is_not_part_of_the_food_name(self):
+        maybe, = proposals_for('我喜欢吃芥末呵呵。')
+        self.assertEqual((maybe.text, maybe.state), ('我喜欢吃芥末', 'pending'))
+        self.assertFalse(proposals_for('我喜欢吃芥末才怪。'))
+        serious, = proposals_for('我喜欢听《呵呵》。')
+        self.assertEqual(serious.text, '我喜欢听《呵呵》')
+        for name, doubtful in (('吃芥末', False), ('加班', True)):
+            turn, request = self.packet('还记得我喜欢' + name + '吗？',
+                                        self.long_chat(47, '我喜欢吃芥末，我最喜欢加班了，呵呵。', '我喜欢松饼。'))
+            self.assertIn('我喜欢吃芥末，我最喜欢加班了，呵呵。', str(request))
+            self.assertEqual('拿不准' in request[-1]['content'], doubtful)
+            self.assertFalse(turn.proposals)
