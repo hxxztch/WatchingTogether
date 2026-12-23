@@ -1,4 +1,5 @@
 """An old live message belongs to its author, not to the assistant's memory."""
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -49,7 +50,7 @@ class ViewerTests(unittest.TestCase):
             chat[-1].update(flags)
         result = messages_for(chat + [dict(role='user', content=text)],
                               dict(prefs, _growth=self.turn, _turn_gaps=gaps))
-        self.assertIn(text, result[-1]['content'])
+        self.assertIn(json.dumps(text, ensure_ascii=False), result[-1]['content'].split('\n', 1)[0])
         self.packet = result
         self.cue = result[-1]['content'].partition('\n')[2]
         self.scene = self.turn.references.outlook
@@ -138,6 +139,42 @@ class ViewerTests(unittest.TestCase):
         after, = self.build('以后就叫我青果吧。', HISTORY).commit()
         self.assertEqual(current_nickname(self.store.records())[0], '青果')
         self.assertEqual(after.key, 'name')
+
+    def test_a_one_time_name_can_come_before_or_after_the_limit(self):
+        saved, = self.build('以后叫我夜航。').commit()
+        for separator in ('', ' ', '　', '，', ',', '。', '.', '！', '；', '\n'):
+            for before, after in (('只要一次', '叫我小柚吧'), ('小八只叫一次就好', '喊我紫苏'),
+                                  ('叫我小枫', '只能叫一次'), ('叫我小芽吧', '只要一声'),
+                                  ('我只要一次', '叫我小苗')):
+                q = before + separator + after
+                with self.subTest(q=q):
+                    self.assertFalse([p for p in proposals_for(q) if p.key == 'name'])
+                    self.build(q)
+                    self.assertEqual(self.scene, ONCE)
+                    self.assertNotIn('夜航', str(self.packet))
+                    self.assertFalse(self.turn.commit())
+                    self.assertEqual(self.store.records(), [saved])
+        self.build('你还记得我的名字吗？')
+        self.assertIn('夜航', str(self.packet))
+
+    def test_an_inline_limit_is_not_part_of_the_new_name(self):
+        for limit in ('仅此一次', '只要这一次', '只需要一次', '只要一次噢', '只叫一声就好了',
+                      '就只喊一声', '今天就一次', '只喊这一次', '只限这一次', '叫一次就行'):
+            for phrase in ('小八' + limit + '，叫我小七', '叫我小七。' + limit, '喊我小七' + limit):
+                with self.subTest(q=phrase):
+                    self.assertFalse([p for p in proposals_for(phrase) if p.key == 'name'])
+                    self.build(phrase)
+                    self.assertEqual(self.scene, ONCE)
+        for phrase in ('叫我小七，不用一直这么叫', '别每次都这么叫。叫我小七。'):
+            self.assertFalse([p for p in proposals_for(phrase) if p.key == 'name'])
+
+    def test_doing_something_once_is_not_a_nickname(self):
+        for q in ('就这次叫我写作业。', '这次叫我给她帮忙。', '只要一次叫我帮她写作文。', '这次叫我看电影。',
+                  '这次叫我去开会。', '这次别叫我青果。', '喊我起床一次就好。', '朋友喊我去见他一次。'):
+            self.build(q)
+            self.assertNotEqual(self.scene, ONCE, q)
+        self.build('歌只听一次。以后叫我小七吧。')
+        self.assertEqual([p.key for p in self.turn.proposals], ['name'])
 
     def test_unquoted_old_remarks_are_not_fresh_instructions(self):
         for text in ('我写的是，请叫我小芽。', '那年我在你直播间发过一条弹幕，叫我西米。',

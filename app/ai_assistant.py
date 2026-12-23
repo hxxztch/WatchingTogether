@@ -25,7 +25,7 @@ from app.ai_reply import continue_reply, recording_reply, spoken_text
 from app.ai_song_exchange import song_link
 from app.ai_story import STORY_SCENES, song_followup
 from app.ai_taste import paired_tastes, returning_taste, short_taste_answer, ungrounded_question, work_invitation
-from app.ai_turn import (RECENT_MESSAGES, active_request, correction_subject, current_topic, length_request, mistaken_listener,
+from app.ai_turn import (RECENT_MESSAGES, active_request, addressed_question, correction_subject, current_topic, length_request, mistaken_listener,
                          repeated_opening, requests_verbatim, topic_transition)
 from app.ai_voice import current_habits, describe_turn, keep_style, separate_turn_habit, vague_manner
 from app.ai_conversation import recall_exchange, rejected_reply, revisit_search
@@ -200,7 +200,8 @@ def _prior_questions(history):
             plain_chat = False
         if item.get('role') != 'user':
             continue
-        request = active_request(item['content'])
+        spoken = addressed_question(item['content'])
+        request = active_request(spoken)
         if topic_transition(request) in ('stop', 'work'):
             break
         _, current = separate_turn_habit(request)
@@ -210,7 +211,7 @@ def _prior_questions(history):
             questions.append(prior)
         if plain_chat and len(recent) < 3 and not retry:
             recent.append(prior)
-        if prior != current or request != item['content']:
+        if prior != current or request != spoken:
             break
     return questions[::-1], recent[::-1], query
 
@@ -227,10 +228,13 @@ def _neighbours(history, recent, prefs, growth, retry, *, limit=2):
             break
         user, answer = history[end - 2:end]
         original = user.get('content', '').strip()
+        spoken = addressed_question(original)
         if (user.get('role') != 'user' or answer.get('role') != 'assistant' or not answer.get('content')
-                or separate_turn_habit(original)[1] != text or answer.get('web_search') or answer.get('local_reference')
+                or separate_turn_habit(spoken)[1] != text or answer.get('web_search') or answer.get('local_reference')
                 or not safe_to_keep(original, growth.key) or personal_issue(original) or wants_sources(original)
-                or local_memory_request(original) or temporary_scope(original)):
+                or local_memory_request(original) or temporary_scope(original)
+                or (spoken != original and (personal_issue(spoken) or wants_sources(spoken)
+                                            or local_memory_request(spoken) or temporary_scope(spoken)))):
             break
         linked.append(text)
         end -= 2
@@ -285,7 +289,7 @@ def _taste_in_chat(history, neighbours, replies, question, position):
         return answer
     # “那你呢” may follow a reaction. The original answer must still be the
     # immediately preceding user message, not a rewritten or skipped turn.
-    if history[-3]['content'] == neighbours[-1] and history[-4]['content'] == replies[-2]:
+    if addressed_question(history[-3]['content']) == neighbours[-1] and history[-4]['content'] == replies[-2]:
         return returning_taste(asked(1), neighbours[-1], replies[-1], question)
 
 
@@ -367,7 +371,8 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     previous_questions, recent_chat, query = _prior_questions(history)
     check_archive = not preview and not references_only and not omit
     direct_quote = original_dialogue_requested(message, previous=previous_questions, check_archive=check_archive)
-    request = message if direct_quote or quiet_aside(message) else active_request(message)
+    addressed = message if direct_quote else addressed_question(message)
+    request = addressed if direct_quote or quiet_aside(addressed) else active_request(addressed)
     usual, current = ('', request) if direct_quote else separate_turn_habit(request)
     preface, question = ('', current) if direct_quote else split_voice_feedback(current)
     # The title in “别讲《…》了” is a stop signal, never a retrieval term.
@@ -375,7 +380,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     moving_on = bool(topic_transition(question)) and not direct_quote
     # “以后聊歌可以多说几句” names a habit, not the topic of “这次说说电影”.
     # A temporary exception can still refer to the last topic with “它”.
-    redirected = request != message or question != current
+    redirected = request != addressed or question != current
     # Previous user topics support pronoun-only follow-ups. They do not opt in
     # production credits, which require an explicit current question.
     if redirected:
@@ -408,7 +413,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     can_correct = not adjusting and (had_reply or address or (references_only and recent_chat and not redirected))
     correction = ''
     if can_correct and not (sourced or direct_quote):
-        correction = correction_at(history, len(history) - 1) if question == message else reply_correction(question)
+        correction = correction_at(history, len(history) - 1) if question == addressed else reply_correction(question)
     restate = restatement_request(question) if can_correct and not (address or correction or sourced or direct_quote) else ''
     # Use the same ordinary subject for topic-scoped habits, author notes and
     # private memories. Never replay the original turn as a new command or fact.
@@ -640,7 +645,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
             set_aside = tuple(m['content'] for m in reversed(session[max(0, end - 8):end])
                               if not (m.get('web_search') or m.get('local_reference')))
         hint = listening or reaction or turn_guidance(
-            question, full_message=current if usual else message, continuing=len(turns) > 1 and not redirected, focus=focus,
+            question, full_message=current if usual else addressed, continuing=len(turns) > 1 and not redirected, focus=focus,
             comparing=bool(preview and not growth.base_once), set_aside=set_aside,
             previous=previous_questions, recent_chat=recent_chat, replies=replies, outlook=outlook, adjacent=neighbours,
             topics=topics, recalled=bool(earlier), correction=correction, style_only=style_only, sourced=sourced,

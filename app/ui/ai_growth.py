@@ -20,7 +20,7 @@ from app.ui.ai_forget import MemoryRemovalDialog
 _KINDS = {'preference': '偏好', 'event': '共同经历', 'habit': '交流习惯'}
 _ORIGINS = {'chat': '对话中明确提到', 'feedback': '对话中的直接反馈', 'model': '模型建议', 'approval': '你喜欢的说法',
             'reschedule': '改期待核对', 'rescheduled': '已确认改期',
-            'reference': '作品名待核对', 'answer': '根据上一问补全的偏好',
+            'reference': '作品名待核对', 'answer': '根据上一问补全的偏好', 'tone': '语气拿不准',
             'confirmed': '手动确认', 'manual': '手动调整', 'reset': '恢复默认', 'correction': '对话中更正'}
 _TABS = ('偏好与经历', '交流习惯', '待确认', '已替换')
 _BOOKS = ('memories', 'habits')
@@ -412,6 +412,8 @@ class GrowthDialog(QDialog):
             evidence = '\n这条' + record_label(r, short=True) + '已暂停引用。请到“待确认”核对，也可以在这里修改。'
         if r.origin == 'approval' and r.state == 'pending' and keep_style(r.evidence):
             evidence += '\n根据上一轮的临时要求提出，确认后才会长期使用。'
+        if r.origin == 'tone' and r.state == 'pending':
+            evidence += '\n这句也可能是在开玩笑。确认后才会作为偏好使用，随口说的可以忽略。'
         if r.origin == 'answer' and r.state == 'pending':
             evidence += '\n你的回答　' + r.evidence + '\n请核对下方的完整说法，确认后才会用于回忆。'
         if r.origin == 'reference' and r.state == 'pending':

@@ -2,7 +2,7 @@
 from dataclasses import dataclass, replace
 import re
 
-from app.ai_experiences import prose
+from app.ai_experiences import clauses, prose
 from app.ai_turn import titles, without_titles
 
 
@@ -162,6 +162,76 @@ TASTE = re.compile(
     r'(?:喜欢|偏爱|爱吃|爱喝|爱看|爱听|爱玩|讨厌|不爱|不吃|不喝|不看|受不了|最怕|害怕|怕)'
     r'(?P<object>(?:《[^《》\r\n]{1,64}》|[^《》，。！？?!；;\n]){1,58})$')
 NAMED_SONG = re.compile(r'^听?你(?:唱|演唱|翻唱|写)?的[ \t]*(?=《|(?:remember|リメンバー)[了啦啊呀哦呢吧]*$)', re.I)
+
+# The speaker can qualify one preference without putting the other clauses
+# in doubt. Keep the words of the possible preference exactly as typed.
+_WALK_BACK = re.compile(r'才怪|并不|(?:其实)?(?:连)?我(?:自己)?(?:都|也|才)?不信|'
+                        r'(?:其实)?我(?:一点儿?(?:也|都)|根本|压根|完全)不(?:想|喜欢|愿意)|'
+                        r'我(?:在)?说反话|骗你的|开玩笑的?')
+_DOUBT = re.compile(r'你(?:真|真的|不)?信(?:不信|吗)|你说是吧|谁(?:会)?信|呵{2,6}|狗头(?:保命)?|手动狗头|加个狗头|🙃')
+_ASIDE_END = re.compile(r'(?:(?<=了)|(?<=啦)|(?<=》)|(?=[（(【\[\s])|(?=你(?:真|真的|不)?信|你说是吧|谁信))'
+                        r'[\s（(【\[]*(?P<word>[^（）()【】\[\]\s]{1,15})[\s）)】\]]*$')
+_RHETORICAL = re.compile(r'谁(?:会)?不(?:喜欢|爱|想)(?:吃|喝|看|听|玩)?(.{1,24})')
+
+
+def _stance(word, obj):
+    word = word.strip(' ！!？?~～啊呀哇啦呢哦嘛呗（）()【】[]')
+    if word in ('我是认真的', '我认真的', '认真的'):
+        return 'confirmed'
+    if _WALK_BACK.fullmatch(word):
+        return 'withdrawn'
+    if _DOUBT.fullmatch(word):
+        return 'uncertain'
+    question = _RHETORICAL.fullmatch(word)
+    if question and '《' not in word and question[1] == obj.lstrip('吃喝看听玩').rstrip('了啦啊呀哦呢'):
+        return 'uncertain'
+    return ''
+
+
+def qualify_taste(parts, index):
+    """Return the literal clause and an optional reservation. Titles are opaque."""
+    raw = parts[index][0]
+    plain = prose(raw)
+    match = TASTE.fullmatch(plain)
+    if not match:
+        return raw, ''
+    suffix = _ASIDE_END.search(plain)
+    if suffix:
+        lead = raw[:suffix.start()].rstrip()
+        clean = TASTE.fullmatch(prose(lead))
+        if clean:
+            mode = _stance(suffix['word'], clean['object'])
+            if mode:
+                return lead, mode
+    # A speaker can go straight on to a different remark, leaving no
+    # punctuation at all. Never turn the whole run-on line into a taste.
+    aside = re.search(r'(?<=了)(?:呵{2,6}|[（(【\[]狗头[）)】\]])(?=我|但|不过|其实)', plain)
+    if aside and TASTE.fullmatch(raw[:aside.start()]):
+        return raw[:aside.start()], 'uncertain'
+    following = [prose(s) for s, _ in parts[index + 1:index + 4] if s]
+    if following and following[0] in ('真的', '真的啊', '真的啦'):
+        following.pop(0)
+    if following:
+        mode = _stance(following[0], match['object'])
+        if mode:
+            return raw, mode
+    if (index and parts[index-1][1] in ('，', ',') and re.fullmatch(r'呵{2,6}|🙃', parts[index-1][0])
+            and (index < 2 or not TASTE.fullmatch(parts[index-2][0]))):
+        return raw, 'uncertain'
+    return raw, ''
+
+
+def taste_reservation(text):
+    """Check a possible joke without deciding what the person actually likes."""
+    if '我' not in text:
+        return ''
+    parts = list(clauses(separate_requests(text)))
+    for i in range(len(parts)):
+        _, stance = qualify_taste(parts, i)
+        if stance in ('withdrawn', 'uncertain'):
+            return stance
+    return ''
+
 
 # Keep the original clause boundaries in the evidence. Only insert a separator
 # for parsing, never in the message shown to the user or sent to the model.
@@ -471,12 +541,32 @@ def taste_lookup(question, previous=()):
     return _single_lookup(direct_question(question), previous)
 
 
+_SECOND_TASTE = re.compile(r'我(?:最|也|很|更|特别|非常|真的|不太|不){0,3}(?:喜欢|讨厌|偏爱)(?!的)')
+
+
+def _taste_restarts(text, part):
+    """Split two self-contained first-person statements, never a title or a reported line."""
+    start, end = part.span()
+    for point in _SECOND_TASTE.finditer(text, start + 1, end):
+        left = TASTE.fullmatch(text[start:point.start()].strip())
+        right = TASTE.fullmatch(text[point.start():end].strip())
+        if not left or not right:
+            continue
+        obj = left['object']
+        if (obj[0] in '的把让' or obj.endswith(('说', '问', '叫', '写', '唱', '里', '是', '把', '那句', '这句', '句话'))
+                or re.search(r'我|你|他|她|朋友|同事|台词|歌词|对话|怎么|什么|谁|哪|(?:告诉|听说|说过|以为)', obj)):
+            continue
+        yield point.start()
+        start = point.start()
+
+
 def separate_requests(message):
     if '我' not in message or any(c in message for c in '“「『"‘'):
         return message
     masked = prose(message)
     points = []
     for part in _BOUND.finditer(masked):
+        points.extend(_taste_restarts(masked, part))
         start = part.start()
         for match in _FOLLOWING.finditer(masked, start, part.end()):
             taste = TASTE.fullmatch(message[start:match.start()].strip())
@@ -489,4 +579,5 @@ def separate_requests(message):
             start = match.start()
     if not points:
         return message
+    points = sorted(set(points))
     return '，'.join(message[left:right] for left, right in zip([0] + points, points + [len(message)]))

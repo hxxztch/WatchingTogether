@@ -22,7 +22,7 @@ from app.ai_personal_context import check_personal, personal_issue
 from app.ai_search import search_query, sensitive_text
 from app.ai_story import story_moments
 from app.ai_taste import (NAMED_SONG as _SONG, PERSONAL_TASTE, REMEMBER_KEYS, TASTE as _TASTE, asks_for_work_name,
-                          asks_instead_of_tells, confirms_previous,
+                          asks_instead_of_tells, confirms_previous, qualify_taste,
                           corrected_taste, direct_question, disputed_taste, focus_object, her_food_question, reconsidered, reported_taste,
                           paired_tastes, preference_works, separate_requests, taste_lookup, ungrounded_question, work_invitation)
 from app.ai_social import hurt_by_name, intimate_name, intimate_request
@@ -726,7 +726,12 @@ def proposals_for(message, key='', *, records=()):
         preceding, preceding_event = preceding_event, None
         if len(proposals) >= 4 or phrase in choices or '…' in phrase or (denial and phrase == denial.phrase):
             continue
-        if not safe_personal(phrase, key, limit=96) or phrase.endswith(('吗', '么', '嘛', '对吧', '是不是')):
+        if not safe_personal(phrase, key, limit=96):
+            continue
+        phrase, stance = qualify_taste(parts, index)
+        if stance == 'withdrawn' or (stance and not safe_personal(phrase, key, limit=96)):
+            continue
+        if phrase.endswith(('吗', '么', '嘛', '对吧', '是不是')):
             continue
         if separator in ('，', ',') and confirms_previous(parts[index + 1][0]):
             continue
@@ -735,7 +740,7 @@ def proposals_for(message, key='', *, records=()):
             if dispute:
                 proposals.append(dispute)
                 continue
-        if separator in ('?', '？'):
+        if separator in ('?', '？') and not (stance == 'uncertain' and phrase != parts[index][0]):
             continue
         taste = _TASTE.fullmatch(phrase)
         if taste and (speech_objection(phrase) or vague_manner(phrase)):
@@ -759,13 +764,17 @@ def proposals_for(message, key='', *, records=()):
             proposals.append(personal_record('preference', phrase, pending=uncertain))
         elif taste:
             obj = re.sub('《[^》]+》', '作品', _SONG.sub('', focus_object(taste['object'])))
-            if character_praise(phrase):
+            if character_praise(phrase) or re.search(PERSONAL_TASTE + r'(?:喜欢|偏爱|讨厌)', obj):
                 continue
             if not obj.startswith(('的', '过', '上了你')) and not any(w in obj for w in (
                     '你', '他', '她', '别人', '这么说', '这么做', '哪', '什么', '怎么', '还是', '的话', '的人', '的事', '对吗')):
                 mixed = re.search(r'(?:但(?:是)?|不过|可是|却)(?:又|也)?(?:不|没|想|更|爱|喜欢|讨厌)|'
                                   r'也(?:很|挺|更|不太|不)?(?:喜欢|爱[吃喝看听玩]|讨厌)', obj)
-                proposals.append(_taste_proposal(taste, preceding, uncertain or bool(mixed), key))
+                pending = uncertain or bool(mixed) or stance == 'uncertain'
+                item = _taste_proposal(taste, preceding, pending, key)
+                if stance == 'uncertain' and item.origin == 'chat':
+                    item = replace(item, origin='tone')
+                proposals.append(item)
         elif (_PACT.fullmatch(phrase) or _already_shared(phrase)) and not other_company(text) and not asks_instead_of_tells(phrase):
             pact = activities(phrase) == {'pact'} and not _PACT.fullmatch(phrase)
             if pact and (changed_plan or unsupported_plan(text)):

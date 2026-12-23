@@ -1,6 +1,8 @@
 """Find the active part of an ordinary chat turn, without rewriting the message."""
 import re
 
+from app.ai_calls import NAME
+
 
 RECENT_MESSAGES = 20
 PAIRS = {'“': '”', '‘': '’', '「': '」', '『': '』', '《': '》',
@@ -167,9 +169,23 @@ def direct_request(text):
                 or _ABOUT_SPEECH.search(text))
 
 
+_TYPED_STOP = re.compile(r'(?:[\u3400-\u9fff》」”』）]|(?<![A-Za-z])(?:hi|hello|hey))\.$', re.I)
+
+
+def _chat_form(text):
+    """A final ASCII period is common in Chinese chat. Keep literal input intact."""
+    if '\n' in text or '\r' in text:
+        return text
+    plain = text.strip()
+    if (plain.endswith('.') and _TYPED_STOP.search(plain)
+            and not any(s in plain for s in ('/', '\\', ':', '@', '#', '`', *VERBATIM))):
+        return plain[:-1] + '。'
+    return plain
+
+
 def ends_talk(text):
     """Only an entire message can stop a pending reply without sending a new turn."""
-    clean = re.sub(r'^(?:小八|八千代)[，,、 ]+', '', text.strip())
+    clean = re.sub(r'^' + NAME + r'[，,、 \t\u3000]+', '', _chat_form(text).strip())
     return bool(_END_TALK.fullmatch(clean.rstrip(_BOUNDARY + ' ')))
 
 
@@ -367,7 +383,7 @@ def repeated_opening(replies):
 _TRANSLATE_QUOTE = re.compile(
     r'(?:请|能不能|麻烦|可以|帮我|你|给我|把|将|这句(?:话)?|一下| ){0,7}'
     r'(?:翻译(?:一下)?[：: ]*…|…(?:这句(?:话)?)?[，, ]*(?:(?:怎么)?(?:翻译?|译)[成为]\w{1,8}|'
-    r'怎么翻译|翻译一下|用\w{1,6}怎么说))[啊呀吗呢吧。！？!? ]*')
+    r'怎么翻译|翻译一下|用\w{1,6}怎么说))[啊呀吗呢吧。.！？!? ]*')
 
 
 def quoted_translation(text):
@@ -664,18 +680,28 @@ def nickname_choice(text):
     return bool(_CHOOSE_BOTH.match(rest))
 
 
-_ONLY_ONCE = re.compile(r'(?:只要|就|只|只用|只喊|只叫)?[一1][次声遍回下](?:就好|就行|就够了?|就可以了)?[呀啊啦嘛吧]*')
+# Keep local learning and the conversational cue in agreement even when
+# a full stop or a newline separates the limit from the name.
+NAME_LIMIT = (r'(?:今天)?(?:就|也)?(?:只(?:要|用|需要?|能|限)?|仅)?[喊叫念读]?'
+              r'(?:这[一1]?[次回]|此[一1]次|[一1][次声遍回下])'
+              r'(?:就好|就行|就够|就可以)?[了呀啊啦嘛吧哦噢呢]*')
+_LIMIT_NAME_USE = (rf'(?:{NAME_LIMIT}|(?:不用|别|不要)(?:一直|总是?|每次都?)这[么样][喊叫])')
+_ONLY_ONCE = re.compile(rf'(?:{NAME}\s*)?(?:但(?:是)?|不过)?我?{_LIMIT_NAME_USE}')
+_LIMIT_AT_END = re.compile(_LIMIT_NAME_USE + '$')
 
 
 def name_options(parts):
     """Find candidate clauses before extracting a preference from any one of them."""
     blocked = set()
-    for i, (phrase, sep) in enumerate(parts):
-        if ((i and parts[i - 1][1] in ('，', ',') and _ONLY_ONCE.fullmatch(parts[i - 1][0]))
-                or (sep in ('，', ',') and i + 1 < len(parts) and _ONLY_ONCE.fullmatch(parts[i + 1][0]))):
+    for i, (phrase, _) in enumerate(parts):
+        if ((i and _ONLY_ONCE.fullmatch(parts[i - 1][0]))
+                or (i + 1 < len(parts) and _ONLY_ONCE.fullmatch(parts[i + 1][0]))):
             blocked.add(i)
-        if not _START_NAME_REQUEST.match(phrase):
+        lead = _START_NAME_REQUEST.match(phrase)
+        if not lead:
             continue
+        if _LIMIT_AT_END.search(phrase, lead.end()):
+            blocked.add(i)
         joined = phrase
         for j in range(i, min(len(parts), i + 3)):
             if j > i:
@@ -788,6 +814,56 @@ def _redirect(text):
     return text, transition
 
 
+# An initial name separated by a comma is often just a call for attention.
+# Never remove an option the listener might be comparing or describing.
+_CALLING = re.compile(r'^' + NAME + r'[ \t]*[，,][ \t]*([^\s，,。！？!?、：:][^\r\n]*)$')
+_SPACED_CALL = re.compile(r'^' + NAME + r'[ \t\u3000]+([^\s，,。！？!?、：:][^\r\n]*)$')
+# With no separator, require a direct speaker or listener. This is for
+# chat cues only. Room controls and web searches still see the original.
+_JOINED_CALL = re.compile(
+    r'^' + NAME + r'((?:你|我(?!的?(?:名字|昵称|称呼)|说的是)|(?:今[天晚]|明[天晚]|这[次回把]|现在)(?=你|我|想听你)).+)$')
+_NAME_ITSELF = re.compile(
+    r'(?:(?:和|跟|与|或是?|还是)?(?:' + NAME + r'|辉夜|彩叶|かぐや)(?=[，,、。！？!?]|$|这[两三几]|比起来|相比)|'
+    r'(?:这|那)?[两三四五]个字|这个(?:名字|称呼|词|说法|昵称|外号)|'
+    r'[\u3400-\u9fffA-Za-z]{1,8}[，,、](?:这俩|这两个|哪个|选谁|二选一)|'
+    r'(?:听|叫|喊|读|念)起来|这(?:两|三|几)个|哪个(?:好听|名字|称呼)|你(?:更|最)?喜欢哪个(?:名字|称呼)|'
+    r'那是(?:我|你)的(?:名字|称呼)|是(?:我|你)的(?:名字|称呼)|你觉得这个名字|你说这个名字|'
+    r'[“「『《"][^”」』》"]{1,12}[”」』》"][、，,])')
+
+
+_CLARIFY = re.compile(
+    r'^(?:我(?:并|也|又|可)?没(?:有)?(?:拿|用|把|说)|不是(?:在)?(?:说|问))'
+    r'[^，,。！？!?；;\s]{1,54}?(?=我(?:只是)?想(?:知道|问))')
+
+
+def _after_clarification(text):
+    """For topic matching keep a denied use separate from the actual question."""
+    if not (text.startswith(('我', '不是')) and '想' in text):
+        return text
+    if QUOTED_SPEECH.search(text) or any(w in text for w in (*VERBATIM, '台词', '这句话', '什么意思', '`')):
+        return text
+    hidden = _TITLE.sub(lambda m: '…' * len(m[0]), text)
+    split = _CLARIFY.match(hidden)
+    if not split or not direct_request(text):
+        return text
+    return text[:split.end()] + '，' + text[split.end():]
+
+
+def addressed_question(text):
+    """Omit a direct address for conversational hints, keeping user content intact."""
+    plain = _chat_form(text)
+    match = _CALLING.fullmatch(plain)
+    if not match:
+        match = _SPACED_CALL.fullmatch(plain) or _JOINED_CALL.fullmatch(plain)
+        if not match:
+            return _after_clarification(plain)
+        if re.match(r'的|是|和|与|跟|还是|或者|以及|叫做|(?:' + NAME + r'|辉夜|彩叶)\s', match[1]):
+            return plain
+    if _NAME_ITSELF.match(match[1]):
+        return plain
+    return _after_clarification(match[1])
+
+
 def active_request(text):
     """Use the last explicit redirect for hints only, never for command routing."""
     return _redirect(text)[0]
@@ -795,7 +871,7 @@ def active_request(text):
 
 def topic_transition(text):
     """A direct request to move on, not a change of opinion or a quoted line."""
-    return _redirect(text)[1]
+    return _redirect(addressed_question(text))[1]
 
 
 def current_topic(history):
@@ -808,11 +884,10 @@ def current_topic(history):
             reply = history[index + 1]
             if reply.get('web_search') or reply.get('local_reference'):
                 continue
-        text = item['content']
-        transition = topic_transition(text)
+        text = addressed_question(item['content'])
+        tail, transition = _redirect(text)
         if transition == 'work':
             # A named opt-out applies to that work, not an unrelated exchange.
-            tail = active_request(text)
             declined = titles(text if tail == text else text[:-len(tail)])
             if not any(declined.intersection(titles(m['content'])) or any(
                     name in without_titles(m['content']).casefold() for name in declined)

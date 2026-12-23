@@ -124,11 +124,19 @@ _LINK = re.compile(r'^(?:可是?|但(?:是)?|不过|其实|反而|偏偏|明明|
 
 def _contrast(line):
     # A question about a different subject, or “最后我还是决定留下了”, changes the task.
-    parts = re.split(r'[,。!\n]+|(?<=下)(?=可是?我|但是?我)|(?<=走)(?=可是?|但是?)', line)
-    if len(parts) != 2:
-        return False
-    left, right = (_LINK.sub('', part.strip()) for part in parts)
-    return _opposite(left, right)
+    parts = re.split(r'[,。!\n]+', line)
+    if len(parts) == 2:
+        left, right = (_LINK.sub('', part.strip()) for part in parts)
+        return _opposite(left, right)
+    if len(parts) == 1:
+        # A conjunction can separate two complete wishes in either order.
+        # _opposite still requires both speakers and both directions.
+        for link in re.finditer(r'可是?|但(?:是)?|不过|反而|然而|却', line):
+            left = _LINK.sub('', line[:link.start()].strip())
+            right = _LINK.sub('', line[link.end():].strip())
+            if _opposite(left, right):
+                return True
+    return False
 
 
 def divided(text):

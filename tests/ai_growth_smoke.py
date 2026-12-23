@@ -319,6 +319,21 @@ def main():
         assert '我喜欢听《海边月台》' in recall and '海边车站' not in recall
         assert not db.records()[0].evidence
         db.clear('memories')
+
+        def check_tone(panel):
+            panel.tabs.setCurrentIndex(2)
+            assert len(panel.rows) == 1 and panel.selected().origin == 'tone'
+            assert '开玩笑' in panel.detail.text() and '确认后' in panel.detail.text()
+            assert panel.editor.toPlainText() == '我最喜欢吃芥末了'
+            panel.remove.click()
+            assert not panel.rows
+
+        w.new_conversation()
+        send('我最喜欢吃芥末了，你信吗？')
+        assert '待确认' in w.growth_button.text()
+        modal(w.growth_button.click, GrowthDialog, check_tone)
+        assert not db.records()
+        w.new_conversation()
         for advance in ('button', 'text', 'all'):
             w.new_conversation()
             assert not w.transcript.question_position

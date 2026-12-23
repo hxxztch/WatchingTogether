@@ -59,8 +59,12 @@ _REFUSE = re.compile(r'别(?:再)?提.{0,8}(?:邀|约|看片|看电影)|不要(?
 
 def _schedule(text):
     # “只看一集，不然明天起不来” is about a limit, not a meeting tomorrow.
-    return '\n'.join(re.split(r'[，,。](?:不然|要不然|否则|因为|毕竟|免得)', segment, 1)[0]
-                     for segment in without_titles(text).splitlines())
+    def timing(segment):
+        separator = r'[，,。]\s*'
+        if _LIMIT.search(segment):
+            separator = r'(?:[，,。]\s*|\s+|(?<=[集话首局钟呀哦啊吧呢]))'
+        return re.split(separator + r'(?:不然|要不然|否则|因为|毕竟|免得)', segment, 1)[0]
+    return '\n'.join(timing(segment) for segment in without_titles(text).splitlines())
 
 
 def _days(text):

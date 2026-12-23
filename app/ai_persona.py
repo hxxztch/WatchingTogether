@@ -12,7 +12,7 @@ from app.ai_song_listening import pause_account
 from app.ai_story import (REGRET_SCENES, STORY_SCENES, before_departure, names_remember, return_song, reunion_reaction,
                           song_followup)
 from app.ai_taste import REMEMBER_NAMES
-from app.ai_turn import (QUOTED_SPEECH, another_speaker, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
+from app.ai_turn import (QUOTED_SPEECH, addressed_question, another_speaker, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
                          denied_inference, describes_someone_remembering, direct_request,
                          expand_previous, invites_guess, length_complaint, length_request, mistaken_listener,
                          quoted_translation, reference_scope, singing_now, titles, topic_transition, without_declined_detail,
@@ -647,7 +647,7 @@ _AS_LISTENER = re.compile(
     r'(?:我)?(?:只是|就是|只不过是|不过是)(?:个|一个|个普通的?|一个普通的?)?'
     r'(?:喜欢(?:听)?(?:你唱(?:的歌|歌)?|你的歌|这首歌|那首歌|…)(?:的)?(?:普通的?)?)?'
     r'(?:听众|歌迷|粉丝)?[啦了啊呀嘛哦]*'
-    r'(?:[，,。！! ]+我(?:又|可|才|明明)?不是彩[叶葉])?[啦了啊呀嘛哦。！!~～ ]*')
+    r'(?:[，,。！!\s]*我(?:又|可|才|明明)?不是彩[叶葉])?[啦了啊呀嘛哦。！!~～ ]*')
 _REJECT_WORDING = re.compile(r'(?:别|不要|不用)(?:老|总|再|老是|总是|一直)?(?:说|用|回|写)…(?:这种|那种|这样|了|$)')
 _TONE_ONLY = re.compile(r'^(?:好重的|一股|有点|太|还是|又是)?(?:ai\s*味儿?|客服腔|像客服)'
                         r'(?:太重|很重|好重|有点重|好浓|太浓)?[了啊呀吧！!。. ]*$')
@@ -711,13 +711,13 @@ def correction_at(history, index):
     """Allow implicit feedback only immediately after an ordinary chat exchange."""
     if history[index].get('_after_gap'):
         return ''
-    preface, subject = split_voice_feedback(history[index]['content'])
+    preface, subject = split_voice_feedback(addressed_question(history[index]['content']))
     question = preface or subject
     if index >= 2:
         before, answer = history[index - 2:index]
         if (before['role'] == 'user' and answer['role'] == 'assistant'
                 and not (answer.get('local_reference') or answer.get('web_search'))):
-            return reply_correction(question, previous=(before['content'], answer['content']))
+            return reply_correction(question, previous=(addressed_question(before['content']), answer['content']))
     return reply_correction(question)
 
 
@@ -922,7 +922,7 @@ _ALREADY_ASKED = re.compile(r'(?:(?:这|那)个?(?:问题|题)?[，, ]*)?你(?:�
 _ASK_FIRST = re.compile(r'(?:那|这次|还是|要不)?你(?:自己)?先(?:来)?(?:说说?|答|回答|讲讲?|选)')
 _MY_QUESTION = re.compile(r'(?:好|那|现在|这次|接下来|这回|换|轮到){0,3}我来?(?:问你|提问)')
 _INTERRUPTED_ANSWER = re.compile(r'^(?:啊|哎|咦|诶)?[，,！! ]*(?:等一下|等一等|等等|等会儿?)'
-                                 r'(?:[，,。！!… ]+|(?=刚发现|原来|刚才|有人))\w{2}')
+                                 r'(?:[，,。！!… ]+|(?=刚发现|原来|刚才|有人|只有|我(?:爸|妈|哥|姐|弟|妹|同学|室友|朋友)))\w{2}')
 
 
 def _after_question(question, replies):

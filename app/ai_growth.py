@@ -17,7 +17,7 @@ from app.ai_memory_requests import temporary_scope
 from app.ai_memory_store import MemoryStore, StoreConflict, StoreError
 from app.ai_personal_context import private_field
 from app.ai_social import intimate_name
-from app.ai_taste import PERSONAL_TASTE, asks_instead_of_tells, reconsidered, work_invitation
+from app.ai_taste import PERSONAL_TASTE, asks_instead_of_tells, reconsidered, taste_reservation, work_invitation
 from app.ai_turn import active_request, denied_inference, describes_omission, mistaken_listener
 from app.ai_voice import (HABIT_LABELS, HABIT_NAMES, LISTEN_FIRST, consecutive_questions, current_habits, describe_turn,
                           for_this_turn, keep_style,
@@ -82,7 +82,7 @@ def _nomination_kind(part, evidence):
 def _possible_kinds(text):
     if not (4 <= len(text) <= 160 and not work_invitation(text)
             and not reported_or_temporary(text) and not other_company(text) and not praise_only(text) and not revised_plan(text)
-            and not disowned(text) and not reported_event(text) and not denied_inference(text)
+            and not disowned(text) and not taste_reservation(text) and not reported_event(text) and not denied_inference(text)
             and not event_correction(text) and not negated_claim(text)
             and not experience_question(text) and not keep_style(text) and not vague_manner(text)
             and bool(_CANDIDATE.search(text)) and not asks_instead_of_tells(text) and not reconsidered(text)

@@ -9,6 +9,7 @@ from app.ai_knowledge import ACTUAL_MEAL, plaza_shape
 from app.ai_plans import plan_interaction
 from app.ai_reunions import reunion
 from app.ai_song_listening import listening_turn
+from app.ai_taste import taste_reservation
 from app.ai_viewers import viewer_turn
 from app.ai_turn import (NICKNAME, QUOTED_SPEECH, another_speaker, nickname_choice,
                          quoted_translation, requests_verbatim, without_titles)
@@ -56,8 +57,14 @@ _NO_PLAY = re.compile(r'别(?:再)?(?:开玩笑|玩梗|笑|闹|逗)|说正经的
 _ASIDE = re.compile(r'我还以为你会|还以为你能|以为你还记得|你倒是挺忙|也没指望你|说了你也不|'
                     r'(?:算了|没事)[，,。 ]*(?:当我没说|你忙(?:你的)?|你玩得开心就好|你开心就好|反正|就这样吧)|'
                     r'你(?:就|都|居然|竟然)不(?:想|会|打算)?问我|我(?:可|又)?没说不想|这还用我明说')
-_IRONY = re.compile(r'(?:真|可真|太|还真|好)(?:有本事|会说话|会安慰|会聊天|棒|厉害|是.*?天才|贴心|谢谢你|谢谢您)'
-                    r'.{0,30}(?:没了|删了|气死|聊死|白干|全错|更难过|更生气|更烦|弄丢|忘了|坏了|倒了|迟到|等了)')
+_PRAISE = re.compile(r'(?:可真|还真|真(?:的?是)?|太|好)(?:有本事|会说话|会安慰|会聊天|棒|厉害|(?:是)?(?:个)?大?天才|贴心|谢谢[你您])')
+_RELIEF = re.compile(r'(?:坏心情|烦恼|负担|压力|不开心|难过|紧张|委屈|担心|烦心事|火气|怨气|不安)'
+                     r'(?:一下子?|都|全|已经|就|也|都快|给|完全){0,4}(?:没了|忘了|散了|消了|好多了|不见了)|'
+                     r'不(?:再|那么|怎么)?(?:生气|难过|委屈|紧张|担心|难受|烦)了')
+_WORSE = re.compile(r'没了|删了|气死|聊死|白干|全错|更(?:加)?(?:难过|难受|生气|烦|委屈|糟|想哭|伤心|紧张|焦虑)|'
+                    r'弄丢|忘了|坏了|倒了|迟到|等了|剧透了')
+_NEAR_MISS = re.compile(r'差一?点|险些|好在|还好|幸亏|多亏|要不是|如果|没有|没再|没把|不会|不至于|并没')
+_THANKS = re.compile(r'(?:那|哎呀)?(?:我)?(?:可真|真(?:的?是)|可太|还真(?:是)?)(?:要)?谢谢[你您](?:了|啊|呀|哦|呢|啦|哈|咯|哎)*')
 _WORDPLAY = (
     (re.compile(r'尊嘟假嘟|尊嘟吗|尊嘟嘛'), '把读音还原成“真的假的”。他多半是在惊讶或求确认，接上他在确认的事。'),
     (re.compile(r'栓[Qq]|芭比[Qq]|我真服了|谢邀[，, ]'), '表面像道谢也可能是在吐槽。看刚发生的事，倒霉时可别回不客气。'),
@@ -618,9 +625,37 @@ def social_turn(question, previous=(), *, data=None, reply=''):
     if named and not re.search(r'[？?]', question) and not _OTHER_CALL.match(line):
         return SocialTurn('听清名字', _HEARING,
             '他在介绍自己的名字。先照顾完整的叫法，若读起来像一句别的话，听听是不是谐音。只在有把握又友善时接一下。不要擅自取简称。')
-    if _IRONY.search(line):
-        return SocialTurn('话里的反差', _HEARING,
-            '前面像在夸，后面却说事情变糟了。听听他是不是在说反话。先接那件没办好的事，别急着领夸或自夸。')
+    praise = _PRAISE.search(line)
+    if praise:
+        after = line[praise.end():]
+        if (after and not _NEAR_MISS.search(after) and not re.search(r'你以为|难道|才怪|并不|[?？]', question)
+                and not after.endswith(('吗', '么', '嘛'))):
+            relief = _RELIEF.search(after)
+            if relief and not _WORSE.search(after[relief.end():]):
+                return SocialTurn('心情轻了一点',
+                    '听见人家好些了，你也会松一口气，有时还有一点小得意。',
+                    '听清他说消失的是哪种心情。他已经好些了，跟他一起高兴就好，别又劝他一遍。')
+            result = _WORSE.search(after)
+            if result:
+                if re.search(r'我(?:可|还|也)?真(?:的?是)?个?大?天才', line):
+                    return SocialTurn('拿自己开个玩笑', _HEARING,
+                        '他可能在自嘲。听听他懊恼的是哪件事，别跟着数落他，也别把那句夸奖收下。')
+                if result[0] in ('没了', '忘了'):
+                    return SocialTurn('少了什么', _HEARING,
+                        '想想他忘掉或失去的是烦心事，还是他珍惜的东西。看清那一点，才知道这声夸奖该不该收下。')
+                return SocialTurn('话里的反差', _HEARING,
+                    '听听他是不是在说反话。若你刚才说的话反而让他更难受，就认这一点，别忙着解释或又教他怎么办。')
+    if _THANKS.fullmatch(line):
+        cue = ('他接的也许是你刚才那句话。想想你是给他解了围，还是添了乱。顺着具体的事接，拿不准就别替他定心情。'
+               if last and reply else '这一声有点像在打趣，也可能是真心道谢。来由还不知道，别替他编一件事。')
+        return SocialTurn('这一声谢谢', _HEARING, cue)
+    stance = taste_reservation(line)
+    if stance == 'withdrawn':
+        return SocialTurn('自己先收回了', _HEARING,
+            '听到后半句，他自己把前面的喜欢或讨厌收回去了。可以陪他笑笑，不用替他认定相反的喜好。')
+    if stance == 'uncertain':
+        return SocialTurn('听完后半句', _HEARING,
+            '后半句让你有点拿不准他有多认真。接他在说的那件事，可以开个小玩笑，先别替他认定喜好，也不用盘问。')
     if _ASIDE.search(line) and not any(w in line for w in ('不想说', '别问', '别再问', '不聊了', '别聊', '别提', '换个话题')):
         return SocialTurn('没有说完的意思', _HEARING,
             '这句话可能还有半句没说。回看他刚才在等什么，回应你听得出来的那一点。'

@@ -1,7 +1,7 @@
 """Read a viewer's message without claiming access to an old live chat."""
 import re
 
-from app.ai_turn import QUOTED_SPEECH, another_speaker, reported_comment, without_titles
+from app.ai_turn import NAME_LIMIT, QUOTED_SPEECH, another_speaker, reported_comment, without_titles
 
 
 _CALLER = re.compile(r'^(?:(?:月见)?八千代|小八)[,， ]*')
@@ -23,16 +23,18 @@ _WRITTEN = re.compile(
 _ONE = r'[一1][声次回遍下]'
 _HANDLE = r'[\w·\-]{1,12}'
 _END = r'(?:就可以了|就好|就行|就够了?|好不好|行吗|可以吗|好吗|吗|嘛|吧|呀|呢|啦|啊|哦|呗|[,， ]){0,4}'
+_NAME_GAP = r'[,，。.!！;；\s]*'
 _REQUEST = re.compile(
     r'(?:请|小八|八千代|你|可不可以|可以|能不能|能|只要|只想|要不|希望|让|就|再|直接|我|[,， ]){0,7}'
     r'(?:(?:喊|叫|念|读)我?' + _ONE + _HANDLE +
-    r'|(?:喊|叫|念|读)我' + _HANDLE + r'[,， ]*' + _ONE +
-    r'|' + _ONE + r'(?:就好|就行|就够了?)?[,， ]+(?:喊|叫|念|读)我' + _HANDLE + r')' + _END)
+    r'|(?:喊|叫|念|读)我' + _HANDLE + _NAME_GAP + NAME_LIMIT +
+    r'|' + NAME_LIMIT + r'就?' + _NAME_GAP + r'(?:喊|叫|念|读)我' + _HANDLE + r')' + _END)
 _WISH = re.compile(
     r'(?:叫|喊|念|读)(?:我)?(?:[一1]?[声次回遍下]|我的?(?:名字|昵称|网名))|'
     r'(?:希望|想让|想听|能不能)(?:你|小八|八千代)(?:喊|叫|念|读)我')
 _NOT_NAME = re.compile(
     r'起床|起来|吃饭|开会|去看|接电话|叫醒|叫我去|叫我来|怎么叫|不要|别叫|别喊|别念|别读|别再|不想|'
+    r'(?:叫|喊)我(?:去|来|帮|给|写作业|写作文|看电影|做饭|买菜)|'
     r'这个字|这句话|台词|歌词|绕口令|课文|名字的由来|发音|日语|英文|英语|以后|今后|从现在|平时|还是|或者')
 _READING = re.compile(r'名字|网名|昵称|称呼|绰号|叫我|喊我|你叫一声|你喊一声|你念一声|小八喊一声')
 
@@ -72,10 +74,12 @@ def _named_wish(text):
 def viewer_turn(text, previous):
     """A one-time name can be spoken now. It doesn't identify an earlier account."""
     line = _line(text)
-    if not line or len(line) > 135 or '\n' in line:
+    if not line or len(line) > 135:
         return ''
     once = (not _NOT_NAME.search(line) and _REQUEST.fullmatch(line)
             and re.search(r'喊我|叫我|(?:念|读)我|我的?(?:昵称|名字|称呼|绰号|网名)', line))
+    if '\n' in line:
+        return 'once' if once else ''
     familiar = _KNOWN_NAME.fullmatch(line)
     if _posted(line):
         if _RECALL.search(line) and not line.startswith('我记得') and not QUOTED_SPEECH.search(line):

@@ -16,6 +16,7 @@ if __package__ in ('', None):
 from app.ai_assistant import messages_for
 from app.ai_author import AuthorLibrary, SAMPLE_FOCUS
 from app.ai_baseline import author_workspace
+from app.ai_calls import NAME
 from app.ai_edition import Preview, base_signature
 from app.ai_growth import GrowthTurn
 from app.ai_knowledge import load_knowledge
@@ -25,6 +26,7 @@ from app.ai_prompt_suite import DATA, GROUPS, STATUS, read_suite
 from app.ai_release import validate_release_data
 from app.ai_review_patterns import FEATURES, review_features
 from app.ai_trial import inspect_memory, trial_route
+from app.ai_turn import PAIRS, addressed_question, requests_verbatim
 from tools.yachiyo_prompt_scores import blank_review, evaluate, follow_up
 
 # One scripted conversation, not fifty independent demonstrations of the model's voice.
@@ -223,6 +225,135 @@ def print_review(report, sheet):
     return int(bool(todo))
 
 
+_ADDRESSES = ('小八，', '八千代, ', '月见八千代 ，')
+_ALREADY_CALLED = re.compile(r'^(?:' + NAME + r'|辉夜|/)')
+
+
+def _chat_case(row):
+    check = row['check']
+    return row.get('rounds', 1) == 1 and check.get('route', 'chat') == 'chat' and 'memory' not in check
+
+
+def address_variants(row, prefix):
+    """Change one utterance at a time, leaving commands, memory and tool fixtures out."""
+    if not _chat_case(row):
+        return
+    if not _ALREADY_CALLED.match(row['ask']):
+        yield '本轮', dict(row, ask=prefix + row['ask'])
+    prior = row.get('prior', ())
+    if prior and all(len(pair) == 2 for pair in prior) and not _ALREADY_CALLED.match(prior[-1][0]):
+        source, answer = prior[-1]
+        yield '上轮', dict(row, prior=[*prior[:-1], [prefix + source, answer]])
+
+
+def alternate_addresses(row, start):
+    """Vary how the same listener addresses her. Preserve all of her replies."""
+    if not _chat_case(row) or not row.get('prior') or any(len(pair) != 2 for pair in row['prior']):
+        return
+    for direction, label in ((1, '顺序轮换'), (-1, '逆序轮换')):
+        def change(text, position):
+            spoken = addressed_question(text)
+            if _ALREADY_CALLED.match(text) and spoken == text:
+                return text
+            return _ADDRESSES[(start + position * direction) % len(_ADDRESSES)] + spoken
+
+        prior = [[change(q, i - len(row['prior'])), a] for i, (q, a) in enumerate(row['prior'])]
+        variant = dict(row, ask=change(row['ask'], 0), prior=prior)
+        if variant != row:
+            yield label, variant
+
+
+_HALF_WIDTH = str.maketrans('，。？！', ',.?!')
+
+
+def _casual_commas(text, gap):
+    """Only vary pauses in ordinary chat. Preserve quotes, titles and name choices."""
+    if '，' not in text or requests_verbatim(text) or (
+            _ALREADY_CALLED.match(text) and addressed_question(text) == text):
+        return text
+    result = []
+    stack = []
+    for char in text:
+        if stack and char == stack[-1]:
+            stack.pop()
+        elif char in PAIRS:
+            stack.append(PAIRS[char])
+        result.append(gap if char == '，' and not stack else char)
+    return ''.join(result) if not stack else text
+
+
+def typing_variants(row):
+    """Vary only the current public question. Preserve assertions on the exact typed words."""
+    if not _chat_case(row):
+        return
+    ask = row['ask']
+    yield '首尾空格', dict(row, ask=' ' + ask + ' ')
+    bare = ask.rstrip('。！？!?')
+    if bare and bare != ask:
+        yield '省略末尾标点', dict(row, ask=bare)
+    typed = ask.translate(_HALF_WIDTH)
+    if typed != ask:
+        check = row['check'].copy()
+        if 'contains' in check:
+            # Checks on user-supplied literal spans should still require a
+            # verbatim copy of that span, including the new punctuation.
+            check['contains'] = [s.translate(_HALF_WIDTH) if s in ask else s for s in check['contains']]
+        yield '英文标点', dict(row, ask=typed, check=check)
+    for label, gap in (('逗号换空格', ' '), ('连写', '')):
+        compact = _casual_commas(ask, gap)
+        if compact != ask and compact.strip():
+            yield label, dict(row, ask=compact)
+
+
+def check_typing(report, folder=DATA):
+    """Offline only. Print public IDs, never a question, reply or private review."""
+    rows, _ = read_suite(folder)
+    prefs = Preview.current().preferences(dict(provider='custom', model='', endpoint='', api_key=''))
+    scenes = {'': '', **{p['id']: p['title'] for p in load_knowledge()['perspectives']}}
+    tested = Counter()
+    failures = {}
+    for result in report['cases']:
+        key = result['id']
+        if result['errors']:
+            failures.setdefault('原题', []).append(key)
+        for kind, variant in typing_variants(rows[key]):
+            tested[kind] += 1
+            if _run_case(variant, prefs, scenes)['errors']:
+                failures.setdefault(kind, []).append(key)
+    if '原题' in failures:
+        print('原题未通过', '、'.join(failures['原题']))
+    for kind, count in tested.items():
+        misses = failures.get(kind, ())
+        print(f'{kind} {count - len(misses)}/{count}', '、'.join(misses))
+    print('输入方式变体', sum(tested.values()), '仅核对公开请求，未生成回复或保存评价。')
+    return int(bool(failures))
+
+
+def check_vocatives(report, folder=DATA):
+    """Use the public assertions, never a model call, original answer or review record."""
+    rows, _ = read_suite(folder)
+    prefs = Preview.current().preferences(dict(provider='custom', model='', endpoint='', api_key=''))
+    scenes = {'': '', **{item['id']: item['title'] for item in load_knowledge()['perspectives']}}
+    tested = Counter()
+    failed = {}
+    for start, prefix in enumerate(_ADDRESSES):
+        name = prefix.rstrip('，, ')
+        for original in report['cases']:
+            key = original['id']
+            variants = [*address_variants(rows[key], name + '，'), *alternate_addresses(rows[key], start)]
+            for where, row in variants:
+                tested[name, where] += 1
+                if _run_case(row, prefs, scenes)['errors']:
+                    failed.setdefault((name, where), []).append(key)
+    bad = [r['id'] for r in report['cases'] if r['errors']]
+    print('原题未通过', len(bad), '、'.join(bad))
+    for (name, where), count in tested.items():
+        misses = failed.get((name, where), ())
+        print(f'{where}称呼「{name}」 {count - len(misses)}/{count}', '、'.join(misses))
+    print('称呼变体', sum(tested.values()), '只检查公开请求，没有生成回复或保存评价。')
+    return int(bool(bad or failed))
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description='八千代提示词回归，只组装合成请求。')
     parser.add_argument('--lesson', help='按经验编号重放原题、变体和反例')
@@ -233,9 +364,15 @@ def main(argv=None):
     mode.add_argument('--delivery', metavar='SERIES', help='只在本机回放一批模拟回答，查看首批长度、连发和重复线索')
     mode.add_argument('--sheet', action='store_true', help='生成对应版本和题组的空白试读表')
     mode.add_argument('--score', metavar='FILE', type=Path, help='核对本地试读表，把偏离、缺测和硬错误关联回经验')
+    mode.add_argument('--typing', action='store_true', help='用空格、英文标点、连写和省略末尾标点的写法复查公开题')
+    mode.add_argument('--vocatives', action='store_true', help='在本轮或上轮喊她，也试试连续几轮换一种称呼，复查原题的条件')
     args = parser.parse_args(argv)
     try:
         report = replay(args.lesson)
+        if args.typing:
+            return check_typing(report)
+        if args.vocatives:
+            return check_vocatives(report)
         if args.score:
             return print_review(report, json.loads(args.score.read_bytes()))
         if args.against:
