@@ -134,8 +134,9 @@ _TURNAROUND = ('没想到', '等一下', '等等', '突然', '居然', '竟然',
 _END_LISTENING = (_ASK_ADVICE + _DROP_TOPIC + _CHANGE_SUBJECT + _CHOICE + _OPINION + _TURNAROUND
                   + _TOPIC_INVITE + _TELL + _LOOKUP + ('？', '?'))
 
-_GREET = re.compile(r'(?:(?:八千代|小八)[，、, ]*)?(?:你好|嗨|哈喽|早上好|早安|晚上好|中午好|下午好|早|在吗|在不在)'
-                    r'[啊呀哇嘛呢。！!？?~～… ]*(?:[，、, ]*(?:八千代|小八))?[啊呀哇嘛呢。！!？?~～… ]*')
+_GREET = re.compile(r'(?:(?:(?:月见)?八千代|小八)[，、, ]*)?'
+                    r'(?:你好|嗨|哈喽|哈啰|哈罗|早上好|早安|晚上好|中午好|下午好|早|在吗|在不在|hello|hi|hey)'
+                    r'[啊呀哇嘛呢。！!？?~～… ]*(?:[，、, ]*(?:(?:月见)?八千代|小八))?[啊呀哇嘛呢。！!？?~～… ]*', re.I)
 _SIGN_OFF = re.compile(r'(?:八千代[，、, ]*)?(?:那|好|今天|我|先|就|这样|到这儿?|不聊了|有点累|好累|[啊吧啦了，,。 ]){0,8}'
                        r'(?:晚安|明天见|我?先去睡了|我去睡觉了|我?先睡了|我?想早点睡了)(?:[，, ]*八千代)?[啊呀哇啦。！!~～… ]*')
 _QUIET = re.compile(
@@ -150,8 +151,8 @@ _JUST_LISTEN = re.compile(
     r'(?:八千代[，, ]*)?(?:(?:我)?(?:就|只)?想听你|你(?:能不能|可以|能|就|来|随便){0,3})'
     r'(?:说说话|说话|[说讲聊]一?点(?:什么|啥|别的|有趣的)?|说给我听)'
     r'(?:就好|行吗|好不好|好吗|可以吗|[呀啊吗吧了啦。！!？?~～… ])*')
-_TIRED = re.compile(r'(?:唉|哎|八千代|我|今天|现在|这两天|这会儿?|刚下班|真的?|[，, ]){0,6}'
-                    r'(?:好累|很累|有点累|累坏了?|累死了?|累惨了?|太累了?|挺累的|累得不想动)'
+_TIRED = re.compile(r'(?:唉|哎|(?:月见)?八千代|小八|我|今天|现在|这两天|这会儿?|刚下班|真的?|[，, ]){0,6}'
+                    r'(?:好累|很累|有点儿?累|累坏了?|累死了?|累惨了?|太累了?|挺累的?|累得不想动|累)'
                     r'[啊呀啦了呢哦。！!~～… ]*')
 _EFFORT = re.compile(r'^(?:今天|昨天|明明|我|这几天|这周|一直|都|又|还在|在){0,5}'
                      r'(?:忙|累|做|干|写|改|剪|画|熬|加班|折腾).{0,26}(?:被|还|却|结果|居然|竟然).{0,8}'
@@ -167,13 +168,49 @@ def _quiet_now(text):
                 or _QUIET.fullmatch(text) or (_QUIET.fullmatch(tail) and text.startswith(('我', '今天我'))))
 
 
+# The listener may volunteer a constraint before or after saying they're tired.
+# Only connect their own consecutive statements. Never infer an occupation.
+_CALL = re.compile(r'^(?:(?:小八|(?:月见)?八千代|唉|哎)[，, ]+){1,2}')
+_SHIFT = re.compile(
+    r'(?:但是|可是|不过|可|但|只是|问题是|我|这会儿?|现在|今天|还|都|依然|[，, ]){0,8}'
+    r'(?:没(?:有)?下班|没到下班(?:的)?(?:时间|点)|不能下班|下不了班|'
+    r'正?在(?:上班|加班|值班|工作|公司加班|店里上班)|[得要](?:加班|继续工作|值班))'
+    r'[呀啊嘛呢哦啦哎。！!~～… ]*')
+
+
+def _still_working(question, adjacent):
+    def plain(value):
+        return _CALL.sub('', value.strip(), count=1)
+
+    def tired(value):
+        return '刚下班' not in value and _TIRED.fullmatch(value)
+
+    now = plain(question)
+    if len(now) > 84 or not any(w in now for w in ('班', '工作', '累')):
+        return ''
+    parts = re.split(r'[，,。！!]\s*', now.rstrip('，,。！! '), maxsplit=2)
+    earlier = plain(adjacent[-1]) if adjacent else ''
+    follow = _SHIFT.fullmatch(now) and tired(earlier)
+    if not (follow or (tired(now) and _SHIFT.fullmatch(earlier))
+            or (len(parts) == 2 and ((tired(parts[0]) and _SHIFT.fullmatch(parts[1]))
+                                     or (_SHIFT.fullmatch(parts[0]) and tired(parts[1]))))):
+        return ''
+    cue = '他累了还在工作，眼下走不开。'
+    if follow:
+        cue += '如果刚才还劝他去歇歇，现在知道了，顺口改过来。'
+    return (cue + '你也有盼着下播又惦记着要把直播做完的时候。想起那份心情就能给他打打气。'
+            '愿意的话，和他盼一件收工后的小事就好。别打听还有多久，别安排他现在就休息。')
+
+
 def _small_moment(question, previous):
     """What the listener wants right now. No canned line or lasting inference about them."""
     plain = question.strip()
     if _GREET.fullmatch(plain):
-        return ('他在跟你打招呼。听见他叫你，你也高高兴兴地应他一声。问在不在就告诉他你在。'
-                '能顺着他打招呼的方式说一句自己的心情。别问他为什么来、想聊什么，也别假定他以前来过。'
-                '他没问身份，不用报名字、年龄和功能。')
+        if '在吗' in plain or '在不在' in plain:
+            return '他在打招呼，想确认你在不在。高高兴兴地应一声就好，别问他为什么来，也不用报名字和功能。'
+        return ('他在跟你打招呼。你见到他也很开心，顺着他的招呼明快地回一声。'
+                '英文招呼可以用同一个英文词接上，再用中文聊。愿意就顺口关心一下他今天过得怎样，不必每次都问。'
+                '别问他为什么来，不让他先选话题，也别假定他以前来过。他没问身份，不用报名字、年龄和功能。')
     if _SIGN_OFF.fullmatch(plain):
         return '他准备走了。跟他道个别，话停在这里。'
     if (len(plain) > 110 or QUOTED_SPEECH.search(plain) or without_titles(plain) != plain
@@ -183,7 +220,8 @@ def _small_moment(question, previous):
                                                                 '哈哈', '高兴', '开心', '没关系', '不委屈', '没被'))):
         return '你最舍不得人家花的工夫被一笔带过。就着他被忽略的那点工夫，替他抱一句不平，到这里就好。'
     if _TIRED.fullmatch(plain):
-        return '他只说累。把话接得轻一点，说一句完整的关心，原因等他自己想说。'
+        return ('他只说累。让他听出你有点心疼他今天这么辛苦，像熟人一样说句完整的关心。'
+                '原因等他自己想说。还不知道他能不能停下来，先别急着让他去睡、去休息或教他怎么做。')
     clauses = re.split(r'[，,。！!]\s*', plain.rstrip('，,。！!'))
     tail = clauses[-1]
     if _JUST_LISTEN.fullmatch(tail):
@@ -925,6 +963,9 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
     if sourced:
         return _LOOKUP_GUIDE
     if not (correction or focus or recalled or outlook):
+        shift = _still_working(question, previous if adjacent is None else adjacent)
+        if shift:
+            return shift
         moment = _small_moment(question, previous)
         if moment:
             return moment
