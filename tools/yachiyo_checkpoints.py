@@ -8,7 +8,7 @@ import re
 import sqlite3
 import subprocess
 import sys
-from tempfile import TemporaryDirectory, NamedTemporaryFile
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parents[1]
 if __name__ == '__main__':
@@ -241,7 +241,47 @@ def check(target):
     return result.stdout.decode('utf-8').strip()
 
 
-def create(slot, focus, topics, with_samples):
+def current_slot():
+    pointer = HOME / '打开最新版.cmd'
+    if pointer.is_symlink() or pointer.resolve() != pointer:
+        raise ValueError('请先核对最新版入口的实际位置。')
+    if not pointer.exists():
+        return ''
+    match = re.fullmatch(re.escape(POINTER).replace(r'\{\}', r'(\d{8}-\d{4})'),
+                         pointer.read_bytes().decode('utf-8'))
+    if not match:
+        raise ValueError('已有同名入口，请先检查。')
+    version_key(match[1], '0' * 40)
+    return match[1]
+
+
+def activate(slot, digest):
+    """Select the checked snapshot, even if development has since moved on."""
+    version_key(slot, '0' * 40)
+    target = HOME / slot
+    manifest = target / 'version.json'
+    if target.resolve() != target or manifest.resolve() != manifest:
+        raise ValueError('请先核对固定版目录。')
+    if sha256(manifest.read_bytes()).hexdigest() != digest:
+        raise ValueError('固定版清单与准备时不一致。')
+    meta = verify(target)
+    launcher = target / '打开八千代.cmd'
+    if (meta['slot'] != slot or launcher.name not in meta['files'] or launcher.resolve() != launcher
+            or launcher.read_bytes() != LAUNCH.replace('\n', '\r\n').encode('utf-8')):
+        raise ValueError('固定版编号或启动文件不匹配。')
+    current = current_slot()
+    if current > slot:
+        raise ValueError('已有更新的入口。旧版请从对应的日期目录打开。')
+    if current != slot:
+        with TemporaryDirectory(dir=HOME, prefix='.shortcut-') as d:
+            pending = Path(d) / '打开最新版.cmd'
+            pending.write_bytes(POINTER.format(slot).encode('utf-8'))
+            if current_slot() != current:
+                raise ValueError('准备期间最新版入口已变化。')
+            pending.replace(HOME / pending.name)
+
+
+def create(slot, focus, topics, with_samples, *, stage_only=False):
     from tools.yachiyo_prompt_lab import replay
     from app.ai_release import validate_release_data
     commit = git('rev-parse', 'HEAD').decode().strip()
@@ -251,12 +291,10 @@ def create(slot, focus, topics, with_samples):
     if not PYTHON.is_file() or not PYTHON.with_name('pythonw.exe').is_file():
         raise ValueError('本机运行环境不完整。')
     target = HOME / slot
-    pointer = HOME / '打开最新版.cmd'
     if target.exists():
         raise FileExistsError('固定版已存在。')
-    if pointer.exists() and not re.fullmatch(re.escape(POINTER).replace(r'\{\}', r'(\d{8}-\d{4})'),
-                                             pointer.read_bytes().decode('utf-8')):
-        raise ValueError('已有同名入口，请先检查。')
+    if not stage_only:
+        current_slot()
     files = files_from(commit)
     validate_release_data(ROOT)
     report = replay()
@@ -299,11 +337,13 @@ def create(slot, focus, topics, with_samples):
     print(check(target))
     latest = max([slot] + [p.name for p in HOME.iterdir()
                            if re.fullmatch(r'\d{8}-\d{4}', p.name) and (p / 'version.json').is_file()])
-    if latest == slot:
-        with NamedTemporaryFile(dir=HOME, delete=False) as f:
-            f.write(POINTER.format(slot).encode('utf-8'))
-        Path(f.name).replace(pointer)
+    digest = sha256((target / 'version.json').read_bytes()).hexdigest()
+    if stage_only:
+        print('已准备，最新版入口未变。确认切换时使用', 'activate', slot, digest)
+    elif latest == slot:
+        activate(slot, digest)
     print(target / '打开八千代.cmd')
+    return digest
 
 
 def _edition(slot, commit):
@@ -507,14 +547,22 @@ if __name__ == '__main__':
     create_cmd.add_argument('--topics', nargs='+', choices=TOPICS,
                             default=['X61', 'X64', 'X72', 'X76', 'X77', 'X63', 'X47', 'X29'])
     create_cmd.add_argument('--with-samples', action='store_true')
+    create_cmd.add_argument('--stage-only', action='store_true', help='只准备本版，暂不切换最新版入口')
+    select = command.add_parser('activate', help='切换到已经核对的固定版')
+    select.add_argument('slot')
+    select.add_argument('digest', help='准备时输出的清单摘要')
     command.add_parser('feedback')
     check_cmd = command.add_parser('check')
     check_cmd.add_argument('slot')
     args = parser.parse_args()
     if args.command == 'feedback':
         summary()
+    elif args.command == 'activate':
+        activate(args.slot, args.digest)
+        print(HOME / '打开最新版.cmd')
     elif args.command == 'check':
         version_key(args.slot, '0' * 40)
         print(check(HOME / args.slot))
     else:
-        create(args.slot, args.focus, {k: TOPICS[k] for k in args.topics}, args.with_samples)
+        create(args.slot, args.focus, {k: TOPICS[k] for k in args.topics}, args.with_samples,
+               stage_only=args.stage_only)

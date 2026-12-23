@@ -1,5 +1,5 @@
 """Checkpoint immutability, source restrictions and explicit, local-only ratings."""
-from contextlib import closing
+from contextlib import ExitStack, closing
 from dataclasses import replace
 from hashlib import sha256
 import os
@@ -12,6 +12,7 @@ from unittest.mock import patch
 from app.ai_author import ConversationSample
 from app.ai_archive_replies import ArchivedReply, StudySide
 from app.ai_prompt_suite import read_suite
+from tools import yachiyo_checkpoints as checkpoints
 from tools.yachiyo_checkpoints import FIXED, included, matching_samples, put, review_report, summary
 from tools.yachiyo_feedback import Feedback, Review, verify, read_offline, read_study, offline_path, version_key, encode
 
@@ -50,6 +51,68 @@ class Checkpoints(TestCase):
         (target / next(iter(files))).write_bytes(b'different')
         with self.assertRaises(ValueError):
             verify(target)
+
+    def test_staging_keeps_the_current_shortcut_until_activation(self):
+        files = {'tools/yachiyo_experience.py': b'original', 'evaluations/yachiyo/cases.json': b'[]'}
+        python = self.root / 'python.exe'
+        python.touch()
+        python.with_name('pythonw.exe').touch()
+        before = '20261221-1102'
+        later = '20261221-1502'
+        slot = self.meta['slot']
+        pointer = self.root / '打开最新版.cmd'
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(checkpoints, 'HOME', self.root))
+            stack.enter_context(patch.object(checkpoints, 'PYTHON', python))
+            stack.enter_context(patch.object(checkpoints, 'git', return_value=self.meta['commit'].encode()))
+            stack.enter_context(patch.object(checkpoints, 'files_from', return_value=files))
+            stack.enter_context(patch('app.ai_release.validate_release_data'))
+            stack.enter_context(patch('tools.yachiyo_prompt_lab.replay', return_value={'cases': []}))
+            stack.enter_context(patch('builtins.print'))
+            run = stack.enter_context(patch.object(checkpoints, 'check', return_value='OK'))
+            checkpoints.create(before, '已发出的版本', {}, False)
+            old = pointer.read_bytes()
+            self.assertEqual(old, checkpoints.POINTER.format(before).encode())
+            stamp = checkpoints.create(slot, '下一版', {}, False, stage_only=True)
+            checkpoints.create(later, '还在检查', {}, False, stage_only=True)
+            self.assertEqual(old, pointer.read_bytes())
+            self.assertEqual(run.call_count, 6)
+            self.assertEqual(stamp, sha256((self.root / slot / 'version.json').read_bytes()).hexdigest())
+            checkpoints.activate(slot, stamp)
+            self.assertEqual(pointer.read_bytes(), checkpoints.POINTER.format(slot).encode())
+            self.assertEqual(run.call_count, 6)
+            self.assertNotIn(later, pointer.read_text('utf8'))
+
+    def test_activation_requires_the_reviewed_files_and_manifest(self):
+        script = 'tools/yachiyo_experience.py'
+        target = put(self.root, {script: b'original'}, self.meta)
+        stamp = sha256((target / 'version.json').read_bytes()).hexdigest()
+        pointer = self.root / '打开最新版.cmd'
+        with patch.object(checkpoints, 'HOME', self.root):
+            with self.assertRaises(ValueError):
+                checkpoints.activate(self.meta['slot'], '0'*64)
+            self.assertFalse(pointer.exists())
+            (target / script).write_bytes(b'different')
+            with self.assertRaises(ValueError):
+                checkpoints.activate(self.meta['slot'], stamp)
+            self.assertFalse(pointer.exists())
+            with self.assertRaises(ValueError):
+                checkpoints.activate('../20261221-1302', stamp)
+
+    def test_activation_preserves_a_custom_or_newer_shortcut(self):
+        target = put(self.root, {'tools/yachiyo_experience.py': b'original'}, self.meta)
+        stamp = sha256((target / 'version.json').read_bytes()).hexdigest()
+        pointer = self.root / '打开最新版.cmd'
+        with patch.object(checkpoints, 'HOME', self.root):
+            for value in ('我的入口', checkpoints.POINTER.format('20261221-1502')):
+                pointer.write_bytes(value.encode())
+                with self.assertRaises(ValueError):
+                    checkpoints.activate(self.meta['slot'], stamp)
+                self.assertEqual(pointer.read_bytes(), value.encode())
+            pointer.unlink()
+            checkpoints.activate(self.meta['slot'], stamp)
+            checkpoints.activate(self.meta['slot'], stamp)
+            self.assertEqual(pointer.read_bytes(), checkpoints.POINTER.format(self.meta['slot']).encode())
 
     def test_review_types_and_validation(self):
         self.assertFalse(Feedback().path.exists())
