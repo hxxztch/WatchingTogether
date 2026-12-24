@@ -10,10 +10,8 @@ from PySide6.QtGui import (
 
 _INK = "#242140"
 _LINE = "#344063"
-_FINE = "#6679aa"
 _HAIR = "#eef7ff"
 _WHITE = "#ffffff"
-_LASH = "#2b203e"
 
 
 @lru_cache(maxsize=256)
@@ -81,12 +79,11 @@ def _oval(p, fill, x, y, rx, ry, line=None, w=2):
 
 def _loop(p):
     # A single bent lock wrapped around an open centre.
-    silver = _linear(148, 6, 210, 141, (0, _WHITE), (.34, "#e2edff"),
-                     (.7, "#bdcdee"), (1, "#8c97c7"))
+    silver = "#bfd4f0"
     _cel(p, silver, (129, 147), (88, 135, 86, 43, 135, 14),
          (183, -13, 251, 11, 251, 82), (226, 104),
          (224, 49, 199, 35, 169, 39), (124, 44, 119, 113, 160, 132),
-         (129, 147), line=_INK, w=3.6)
+         (129, 147), line=_INK, w=2.55)
     _cel(p, "#8ba0ce", (131, 82), (137, 22, 208, 14, 223, 73),
          (206, 26, 143, 23, 131, 82))
     _cel(p, "#8493be", (120, 93), (121, 116, 136, 127, 155, 131),
@@ -100,45 +97,38 @@ def _loop(p):
     _stroke(p, _LINE, 2, (220, 28), (228, 42, 225, 61))
     _stroke(p, _LINE, 2, (111, 121), (109, 98, 126, 72))
     _stroke(p, _LINE, 1.7, (126, 133), (118, 111, 124, 86))
-    _stroke(p, _WHITE, 3.8, (133, 32), (147, 20, 166, 19))
-    _oval(p, _WHITE, 175, 19, 4, 2.2)
 
 
-def _tail(p, swing):
+def _tail(p, swing, *, lit=False):
     # Local right-hand ponytail. The inner pink layer follows the outer one.
     d = swing * 13
     k = swing * 19
     rose = _linear(418, 213, 462, 443, (0, "#7783ba"), (.34, "#bf9cce"),
-                   (.64, "#ffc1d7"), (1, "#eb9fbe"))
+                   (.64, "#efb9d5"), (1, "#df9fbe"))
     _cel(p, rose, (404, 149), (469, 174, 533+d, 374, 472+d, 437),
          (463+d, 441, 454+d, 440), (469+d, 425, 470+d, 397),
          (464+d, 432, 445+d, 442), (422+d, 446, 409+d, 439),
          (423+d, 413, 429+d, 380, 428, 354), (422+d, 402, 396+d, 433),
-         (380+d, 431), (417, 341, 378, 240, 404, 149), line=_INK, w=3.6)
+         (380+d, 431), (417, 341, 378, 240, 404, 149), line=_INK, w=2.55)
     _cel(p, "#9d81af", (405, 173), (408, 262, 441, 326, 451, 345),
          (440, 331, 421, 298), (425, 352, 415+d, 385, 391+d, 425),
          (423, 344, 391, 228, 405, 173))
     _cel(p, "#c081a8", (432, 346), (440+d, 381, 437+d, 417, 422+d, 441),
          (412+d, 438), (423+d, 417, 431+d, 383, 432, 346))
-    _cel(p, "#ffe0e9", (456, 321), (484+d, 367, 481+d, 419, 468+d, 435),
-         (493+d, 418, 495+d, 363, 456, 321))
     _stroke(p, "#674064", 2, (457, 363), (463+d, 406, 446+d, 440))
     _stroke(p, "#674064", 1.6, (476+d, 381), (478+d, 416, 464+d, 438))
-    _stroke(p, "#fff0ed", 2.3, (437+d, 371), (443+d, 392, 436+d, 413))
-    _cel(p, _linear(423, 154, 487, 404, (0, "#a6bce5"), (.4, "#cbdfff"),
-                    (.76, "#e5f7ff"), (1, "#abc1e8")),
+    _cel(p, "#bed4f1",
          (377, 154), (404, 122, 425, 123, 439, 143),
          (478, 200, 508+k, 320, 505+k, 394), (502+k, 424, 499+k, 429),
          (501+k, 357, 453, 287, 420, 236), (399, 269, 377, 154),
-         line=_INK, w=3.6)
+         line=_INK, w=2.55)
     _cel(p, "#8ea0cf", (420, 157), (442, 218, 475+k, 312, 498+k, 358),
          (476+k, 302, 445, 271, 416, 223))
-    _cel(p, _WHITE, (435, 147), (481, 217, 496+k, 311, 500+k, 349),
-         (476+k, 249, 464, 206, 435, 147))
+    if lit:
+        _cel(p, "#fffaf3", (435, 147), (481, 217, 496+k, 311, 500+k, 349),
+             (476+k, 249, 464, 206, 435, 147))
     _stroke(p, _LINE, 2, (456, 265), (493+k, 314, 503+k, 370))
     _stroke(p, _LINE, 1.7, (425, 245), (435, 274, 447, 325))
-    _cel(p, "#fff8fc", (458, 252), (466, 265), (468, 282),
-         (458, 268), (454, 243))
 
 
 def _pins(p, tilt):
@@ -152,13 +142,13 @@ def _pins(p, tilt):
         ((184, 154), (84, 199), (76, 214), (95, 225), (174, 178),
          (180, 165), ((78, 217), (60, 213), (58, 232), (77, 237))),
     ):
-        gold = _linear(*mid, *end, (0, "#fff5c9"), (.38, "#eec480"),
-                       (.55, "#d2a563"), (1, "#926243"))
-        _cel(p, gold, high, mid, tip, end, edge, high, line=_INK, w=3)
+        gold = _linear(*mid, *end, (0, "#fff2c4"), (.38, "#dfbd80"),
+                       (.55, "#d4b177"), (1, "#ad865c"))
+        _cel(p, gold, high, mid, tip, end, edge, high, line=_INK, w=2.35)
         _cel(p, "#ffe8a0", high, mid, tip, base)
         _stroke(p, "#fffae4", 1.8, (mid[0]+1, mid[1]+2), (high[0], high[1]+2))
         a, b, c, d = rhombus
-        _cel(p, "#f1cb80", a, b, c, d, a, line=_INK, w=2.7)
+        _cel(p, "#f1cb80", a, b, c, d, a, line=_INK, w=2.2)
         _cel(p, "#b07c4c", a, c, d)
         _stroke(p, "#fff6ce", 1.7, (b[0]+1, b[1]+2), (c[0]+2, c[1]-3))
     p.restore()
@@ -167,7 +157,7 @@ def _pins(p, tilt):
 def _back(p, pose):
     _loop(p)
     p.save()
-    p.translate(638, 43)
+    p.translate(638 - 12*pose.turn, 43 - 8*pose.turn)
     p.scale(-.99, 1)
     _loop(p)
     p.restore()
@@ -179,172 +169,208 @@ def _back(p, pose):
     p.save()
     p.translate(602, -7)
     p.scale(-1, .97)
-    _tail(p, -pose.hair)
+    _tail(p, -pose.hair, lit=True)
     p.restore()
     _pins(p, pose.hair * 1.3)
     p.save()
-    p.translate(612, 51)
+    p.translate(612, 51 + 17 * pose.turn)
     p.scale(-.98, 1)
     p.rotate(-5)
     _pins(p, -pose.hair * 1.3)
     p.restore()
 
+
 def _iris(p, pose, side):
+    """Keep the catchlights inside the lid clip, with a cool reflected crescent below."""
     p.save()
-    p.translate(2 + pose.gaze_x * side * 7.6, -1 + pose.gaze_y * 5)
-    water = _linear(0, -19, 0, 22, (0, "#241d45"), (.32, "#453567"),
-                    (.52, "#46659e"), (.78, "#3ed7cd"), (1, "#b6fff1"))
-    _oval(p, water, 0, 0, 19.3, 22.8, "#302b52", 2.4)
-    _cel(p, "#31315e", (-18, -5), (-17, -27, 16, -25, 18, -6),
-         (9, -13, -12, -10, -18, -5))
-    _cel(p, "#4e4b87", (-16, -4), (-13, -14, -3, -11, 0, -9),
-         (-9, -8, -13, -3, -15, 2))
-    _oval(p, "#252245", 0, -3, 7.8, 13)
-    _oval(p, "#484779", 0, 4, 5.3, 5.7)
-    _cel(p, "#73f6eb", (-16, 5), (-11, 17, 10, 17, 16, 4),
-         (14, 25, -12, 29, -16, 5))
-    _cel(p, "#dcfff3", (-11, 13), (-1, 20, 9, 16, 13, 10),
-         (8, 21, -4, 23, -11, 13))
-    _stroke(p, "#90fff3", 1.7, (-13, 1), (-12, 6))
-    _stroke(p, "#90fff3", 1.7, (12, -1), (11, 4))
-    _oval(p, "#e8c2f5", 12 * side, 7, 2.4, 3.1)
-    _oval(p, "#fffef3", -9 * side, -8, 4.3, 5)
-    _oval(p, _WHITE, -4 * side, -13, 1.7, 1.6)
-    _oval(p, _WHITE, 4 * side, 12, 1.5, 1.2)
+    p.translate(side * pose.gaze_x * 5.8, -.4 + pose.gaze_y * 4.)
+    p.scale(side, 1)  # Keep the light source on the same side in both eyes.
+    iris = _linear(0, -19, 0, 20, (0, "#2c284a"), (.36, "#53528b"),
+                   (.65, "#578fbd"), (1, "#8edde1"))
+    _oval(p, iris, 0, 0, 18.8, 20.4, "#2a2949", 1.85)
+    _cel(p, "#454477", (-17.8, -3), (-12, -22, 12, -24, 18, -3),
+         (13, -5, 9, -5), (3, -1), (-5, -3), (-12, 1, -17.8, -3))
+    _oval(p, _linear(0, -13, 0, 10, (0, "#292441"), (1, "#4c5389")),
+          -.6, -2.8, 8.2, 12.8)
+    _cel(p, "#73dadd", (-15.7, 8), (-10, 10, -5, 13, 2, 10),
+         (8, 7, 11, 12, 15.7, 8), (11, 23, -10, 24, -15.7, 8))
+    _cel(p, "#bffbf1", (-11, 14), (-6, 16, 4, 13, 10, 14),
+         (5, 19, -5, 19, -11, 14))
+    _cel(p, "#979ddb", (9, -4), (14, -6, 16, -3, 15, 1),
+         (12, 2), (10, 1, 9, -4))
+    p.restore()
+
+
+def _catchlights(p, pose, side):
+    # The light lies above the lid shadow and travels less than the iris.
+    p.save()
+    p.scale(side, 1)
+    p.translate(4.3 * pose.gaze_x, -.4 + 2.9 * pose.gaze_y)
+    _oval(p, "#84d0dfff", -7.5, -5.6, 6.15, 5.25)
+    _oval(p, "#fffefa", -8.1, -5., 4.65, 4.15)
+    _oval(p, "#ffffff", -1.9, -9.8, 1.45, 1.5)
+    _oval(p, "#f1ffff", 11.8, 6.7, 2.45, 2.35)
     p.restore()
 
 
 def _tear(p, pose, side):
-    # The eyelid closes first. A thin trail then gathers into a round drop.
     amount = max(0., (pose.cry - .45) / .55)
     if not amount:
         return
     p.save()
     p.setOpacity(p.opacity() * min(1., 2 * amount))
-    p.translate(-7, 10)
-    p.scale(.46 + .54 * amount, amount)
-    tremor = sin(pose.time * 16 + side)
-    height = 32 + side * 2.5 + tremor * 1.25
-    x = 2 + .85 * sin(pose.time * 13 + side)
-    water = _linear(0, 2, 0, height+15, (0, "#97d4fb"), (.35, "#caefff"),
-                    (.75, "#b3e6ff"), (1, "#86cef8"))
-    _cel(p, water, (-3.8, -2), (-3.3, 8, x-4, height-16, x-6, height-14),
-         (x-20, height-9, x-19, height+15, x, height+15),
-         (x+19, height+15, x+20, height-9, x+6, height-14),
-         (x+4, height-16, 3.3, 8, 3.8, -2), line="#68b4e9", w=1.6)
-    _stroke(p, "#eafaff", 1.5, (-1.5, 3), (x-2, height-15))
-    _oval(p, "#fbffff", x-side*6, height-6, 3.7, 3.1)
-    _oval(p, "#faffff", x, height-9, 1.4, 1.4)
-    _stroke(p, "#e4faff", 2.2, (x+2, height+11), (x+8, height+10, x+11, height+4))
+    p.translate(-10 + (6 if side > 0 else 1)*pose.turn, 9)
+    p.scale(.76 + .24 * amount, amount)
+    # The near drop compresses against the knuckles and gathers again on release.
+    contact = pose.dab if side < 0 else 0.
+    p.scale(1. - .22 * contact, 1. - .25 * contact)
+    h = 29 + side * 1.5 + 1.2 * sin(pose.time * 5 + side)
+    # The drop hangs below a short, nearly straight trail, like the closed-eye pose.
+    water = _linear(0, 0, 0, h, (0, "#acd0ebff"), (1, "#e0b6e2fc"))
+    _cel(p, water, (-4, -2), (-3, 10, -3, h-12, -7, h-10),
+         (-17, h-4, -14, h+12, -1, h+12),
+         (14, h+13, 16, h-3, 8, h-9), (4, h-12, 3, 9, 4, -2))
+    _oval(p, "#f6fdff", -5., h-4, 2.5, 2.1)
+    _stroke(p, "#dcf7ff", 1.7, (side*9, h+4), (side*7, h+8, side*2, h+8))
     p.restore()
 
 
 def _eye(p, pose, side):
-    # Inner corner at positive x. Lids track a common curve at full closure.
-    blink = min(1., max(pose.blink, pose.joy ** 1.8))
-    happy = pose.joy
-    worry = pose.worry
-    cry = pose.cry
-    slit = 1 - blink
+    happy, worry, cry = pose.joy, pose.worry, pose.cry
+    blink = pose.blink
+    smile = happy * blink
+    slit = 1. - blink
     p.save()
-    p.translate(227 if side > 0 else 343, 294 if side > 0 else 308)
-    p.rotate(6.5)
+    # The far eye recedes towards the silhouette. Keep the near eye full size.
+    turn = pose.turn
+    if side > 0:
+        p.translate(228 - 12*turn, 296 + 9*turn)
+        p.scale(1 - .18*turn, 1)
+    else:
+        p.translate(341 - 23*turn, 311 + 4*turn)
+    p.rotate(7.55)
     p.scale(side, 1)
 
-    # A short tapered brow and the double eyelid below the bangs.
-    rise = -6 * pose.think * side - 6 * worry + 3 * happy
-    p.save()
-    p.setOpacity(p.opacity() * (1 - cry))
-    _cel(p, "#68526a", (-28, -46 + worry * 9),
-         (-16, -60 + rise, 12, -60 + rise, 31, -47 + rise - 11*worry),
-         (33, -44 + rise - 11*worry),
-         (12, -55 + rise, -14, -56 + rise, -28, -46 + worry * 9))
-    fold = blink * 19 - 7 * happy
-    _stroke(p, "#986776", 1.55, (-21, -26 + fold),
-            (0, -38 + fold, 23, -23 + fold))
+    rise = -4.5 * pose.think * side - 5 * worry - 2.5 * happy
+    brow = -37 + rise - 4 * worry - 3 * cry
+    tail = -38 + 6 * worry + 12 * cry
+    _cel(p, "#58465d", (-27, tail), (-12, -45 + rise, 13, brow - 5, 29, brow),
+         (26, brow+1.7), (9, brow-1.5, -12, -42+rise, -27, tail))
+    fold = 20 * blink - 5 * happy + 1.4 * pose.gaze_y - 4 * smile + 3 * cry
+    _cel(p, "#a365576c", (-19, -26 + fold), (-9, -34 + fold, 12, -32 + fold, 21, -24 + fold),
+         (8, -30 + fold, -7, -31 + fold, -19, -26 + fold))
 
-    p.restore()
-    if cry:
-        p.save()
-        p.setOpacity(p.opacity() * cry)
-        _cel(p, "#674c65", (-15, -7), (1, -14, 19, -11, 24, -5),
-             (14, -9, 3, -10, -15, -4))
-        p.restore()
-        _tear(p, pose, side)
-
-    outer = -8 * slit + (8 - 5*happy)*blink + 3*worry - 3*cry
-    inner = 4 + 4*blink - 3*happy + 2*cry
-    arch = 17 - 29 * happy - 3*cry
-    a = (-30 + 7*worry) * slit + arch * blink
-    b = (-26 - 5*worry) * slit + arch * blink
-    c = 29 * slit + arch * blink - 4*happy*slit
-    d = 34 * slit + arch * blink - 4*happy*slit
-    if slit > .02:
-        lid = _path((-27, outer), (-12, a, 15, b, 27, inner),
-                    (15, c, -12, d, -27, outer))
+    # A slight difference between the corner heights keeps the gaze relaxed.
+    # Blend the upper and lower contours toward the same closed lash.
+    outer = (1 + 3*worry) * slit + (8 + happy) * blink
+    inner = (3 + worry) * slit + (5 + 2*happy + 3*cry) * blink
+    arch = 13 - 18 * happy - 2 * cry
+    follow = 2.1 * pose.gaze_y
+    a = (-24 + 6*worry + follow) * slit + arch * blink
+    b = (-22 - 4*worry + follow) * slit + arch * blink
+    c = (24 - 6*happy + pose.gaze_y) * slit + arch * blink
+    d = (31 - 7*happy + pose.gaze_y) * slit + arch * blink
+    # Lift the outer half first and taper the inner tip toward the nose.
+    a += 4 * cry - 5.5 * smile
+    b += 1.5 * smile - 5 * cry
+    upper = (-17, a, 12, b, 28, inner)
+    if slit > .005:
+        lid = _path((-30, outer), upper, (17, c, -14, d, -30, outer))
         p.save()
         p.setClipPath(lid, Qt.ClipOperation.IntersectClip)
-        white = _linear(0, -20, 0, 20, (0, "#ac99bf"), (.47, "#ffeff2"),
-                        (.78, _WHITE), (1, "#fffdfb"))
-        p.fillPath(lid, white)
+        p.fillPath(lid, _color("#fffafa"))
         _iris(p, pose, side)
-        _cel(p, "#44262a51", (-27, outer), (-12, a, 15, b, 27, inner),
-             (14, b+10, -10, a+11, -27, outer))
+        _cel(p, "#32373053", (-30, outer), upper,
+             (11, b+10*slit, -16, a+11*slit, -30, outer))
+        _catchlights(p, pose, side)
         p.restore()
         p.save()
-        p.setOpacity(p.opacity() * min(1, slit*2))
-        _cel(p, "#463149", (-27, outer),
-             (-12, d, 15, c, 27, inner), (16, c+1, -13, d+4, -27, outer))
-        _cel(p, _LASH, (-14, d*.58), (-12, d*.75), (-6, d*.65))
-        _oval(p, "#643d4a", -23, d*.55, 1.4, 1.25)
+        p.setOpacity(p.opacity() * min(1., slit * 2))
+        # Only the outer section is inked. A single tapered lash lifts off the rim.
+        base = (outer + inner + 3*(c+d)) / 8.
+        _cel(p, "#332742", (-23, base-6*slit), (-13, base+.9, -4, base+1, 9, base-1),
+             (-1, base+4, -13, base+4, -23, base-6*slit))
+        _cel(p, "#332742", (-13, base-.8), (-13, base+2, -16, base+5),
+             (-11, base+2, -9, base))
         p.restore()
 
-    # Raised corners and a tapered outer flick remain on the closed eyelid.
-    _cel(p, _LASH, (-27, outer), (-13, a, 15, b, 28, inner+1),
-         (23, b-8+2*blink, -10, a-17+4*blink, -26, outer-7),
-         (-30, outer-4, -36, outer-8, -38, outer-11),
-         (-36, outer-5, -33, outer+1, -27, outer+2),
-         (-25, outer+8, -20, outer+11), (-21, outer+2, -18, outer-4))
-    _cel(p, "#1f1a34", (-29, outer-4), (-23, outer-8, -24, outer-15),
-         (-20, outer-12, -20, outer-8))
-    _stroke(p, "#5c3c60", 1.3, (-32, outer-5), (-29, outer-1, -25, outer-4))
+    lash = "#292137"
+    _cel(p, lash, (-30, outer+1.5), upper,
+         (16, b-5+blink+smile, -18, a-12+3*blink, -31+4*smile, outer-6+smile),
+         (-35+6*smile, outer-3, -37+3*smile, outer-4+4*smile),
+         (-34+2*smile, outer+1, -30, outer+1.5))
+    _cel(p, lash, (-30+6*smile, outer-3-2*smile),
+         (-28+2*smile, outer-7+smile, -30, outer-12+4*smile),
+         (-25+3*smile, outer-8+3*smile, -24+3*smile, outer-5-3*smile))
+    if blink:
+        p.save()
+        p.setOpacity(p.opacity() * blink**3 * (1 - happy))
+        root = (outer + inner + 3*(a+b)) / 8 + .10*(outer-inner)
+        _cel(p, lash, (-3, root-3), (-4, root+2, -6, root+9),
+             (1, root+5, 2, root-2))
+        p.restore()
     if cry:
+        p.save()
         p.setOpacity(p.opacity() * cry)
-        _cel(p, _LASH, (-27, 2), (-9, 7, -4, 5), (15, 3), (28, 11),
-             (13, 10, 6, 13, 0, 14), (-6, 13, -22, 11, -27, 8))
-        _cel(p, _LASH, (-5, 8), (0, 15, -2, 23),
-             (3, 19, 5, 12, 7, 9))
+        _cel(p, lash, (-33, outer-3), (-28, outer-6, -25, outer-7),
+             (-18, 9, -7, 7, 5, 3), (15, 1, 22, 5, 28, inner),
+             (18, 8, 5, 10, -5, 12), (-19, 13, -28, 11, -33, outer-3))
+        p.restore()
+        _tear(p, pose, side)
     p.restore()
 
 
 def _mouth(p, pose):
     p.save()
-    p.translate(278, 369)
-    p.rotate(5)
-    cry = pose.cry
-    op = pose.mouth * (1 - cry)
-    curve = 5 + pose.joy*3 - pose.worry*10 - 5*cry
-    width = 17 + 5*pose.joy - 3*pose.worry
-    if op < .065:
-        quiver = cry * (.65 * sin(pose.time * 19) + 4)
-        _stroke(p, "#652e45", 2.55, (-width, -curve), (-10, quiver-.5, -4, 1-cry*3))
-        _stroke(p, "#652e45", 2.4, (3, 1-cry*3), (10, quiver-.5, width, -curve))
-    else:
-        base = 2 + 16*op
-        top = -curve - op*3
-        opening = _path((-width, -curve), (0, top, width, -curve),
-                        (width*.7, base, -width*.7, base, -width, -curve))
-        p.fillPath(opening, _color("#842f55"))
+    p.translate(279 - 23*pose.turn, 370.5 - 2.8 * pose.cry)
+    p.rotate(6)
+    op, happy, cry = pose.mouth, pose.joy, pose.cry
+    smile = happy * pose.blink
+    width = (17.4 + 2.5*happy - 2*smile - 4*pose.worry - 4*pose.think + 1.3*cry) * (1 - .43*pose.rounding)
+    lift = 5.35 + .65*happy + 1.7*smile - 8*pose.worry - 5.3*pose.think - 5.8*cry
+    lift *= 1 - .75*max(0., pose.rounding)
+    tremble = cry * .55 * sin(16 * pose.time)
+    left, right = (-width, -lift-.3), (width, -lift+.3)
+    ink = "#392b44"
+    # Leave a gap at the centre of the resting smile. The gap closes as the
+    # mouth opens, without switching to a separate drawing at a fixed threshold.
+    blend = min(1., op * 6)
+    bow = .18 * lift + tremble
+    top = bow - 8*op - .8*smile
+    bottom = bow + (20 + 2.5*smile)*op
+    curve = width * (.69 + .11*smile)
+    upper = (-width*.54, top, width*.54, top, *right)
+    lower = (curve, bottom, -curve, bottom, *left)
+    if op > 0:
+        p.save()
+        p.setOpacity(p.opacity() * blend)
+        opening = _path(left, upper, lower)
+        p.fillPath(opening, _color("#833e59"))
         p.save()
         p.setClipPath(opening, Qt.ClipOperation.IntersectClip)
-        _oval(p, "#ff8996", 1, base, width, op*11+2)
-        _oval(p, "#ffc4b6", -3, base-8*op, 5*op, 2*op)
-        _cel(p, "#fffdf3", (-width, -curve), (0, top, width, -curve),
-             (width*.76, -curve+op*5), (-width*.67, -curve+op*4))
+        _oval(p, "#f58c92", 0, (14-3*smile)*op, width*.79, 9*op)
         p.restore()
-        p.strokePath(opening, _pen("#662741", 2.25))
-    _stroke(p, "#fffefd", 2.2, (-4, 7+op*10), (2, 7+op*10))
+        p.strokePath(opening, _pen(ink, 1.65 - .25*smile))
+        p.restore()
+    if blend < 1:
+        p.setOpacity(p.opacity() * (1-blend))
+        for direction, end in ((-1, left), (1, right)):
+            bend = -lift*.26 + 4.2*cry
+            _cel(p, ink, end, (direction*width*.69, bend-1.35, direction*(4.4-2*cry), tremble-1.1),
+                 (direction*(2.8-1.4*cry), tremble+1.1),
+                 (direction*width*.71, bend+1.3, end[0]+direction*.45, end[1]+1.2),
+                 (end[0]+direction*.7, end[1]-.4, *end))
     p.restore()
+
+
+def face_outline(turn):
+    # Move the chin less than the nose to show the near cheek in three-quarter view.
+    return _path((178, 270), (189-6*turn, 309, 202-9*turn, 345, 214-12*turn, 364),
+                    (217-12*turn, 370, 262-16*turn, 394, 274-16*turn, 400),
+                    (277-16*turn, 401.6, 279-16*turn, 401),
+                    (296-12*turn, 396, 328-5*turn, 384, 337, 377),
+                    (355, 361, 386, 319, 394, 291),
+                    (413, 101, 156, 102, 178, 270))
 
 
 def _face(p, pose):
@@ -352,45 +378,53 @@ def _face(p, pose):
         p.save()
         p.translate(x, y)
         p.scale(direction, 1)
-        _cel(p, "#ffdfd4", (8,-18), (-19,-35,-30,0,-3,19),
-             (6,25,15,20,18,16), line="#563a51", w=2.5)
-        _cel(p, "#eaa7a8", (2,7), (-4,-2,-10,-1,-11,-15),
+        _cel(p, "#ffdfda", (8,-18), (-19,-35,-30,0,-3,19),
+             (6,25,15,20,18,16), line="#49384e", w=2)
+        _cel(p, "#dea6a9", (2,7), (-4,-2,-10,-1,-11,-15),
              (-17,-4,-12,7,-5,12))
         p.restore()
-    skin = _glow(275, 344, 151, (0, "#fff4ed"), (.54, "#ffebe5"),
-                 (.76, "#ffd8ce"), (1, "#ebafad"))
-    outline = _path((178, 270), (186, 309, 202, 347, 216, 367),
-                    (228, 377, 263, 397, 274, 401),
-                    (277, 402, 279, 401), (298, 395, 331, 385, 340, 376),
-                    (361, 355, 388, 317, 394, 291),
-                    (413, 101, 156, 102, 178, 270))
-    p.fillPath(outline, skin)
-    p.strokePath(outline, _pen("#52364a", 3.2))
+    turn = pose.turn
+    outline = face_outline(turn)
+    p.fillPath(outline, _color("#fff0ec"))
+    p.strokePath(outline, _pen("#383049", 2.15))
     p.save()
     p.setClipPath(outline, Qt.ClipOperation.IntersectClip)
-    for x, y in ((219, 334), (341, 346)):
+    if turn:
         p.save()
-        p.translate(x, y)
-        p.rotate(6)
-        p.scale(1, .58)
-        blush = _glow(0, 0, 38, (0, "#20ed9796"), (.55, "#10f4aaa4"),
-                      (1, "#00f4aaa4"))
-        _oval(p, blush, 0, 0, 39, 39)
+        p.setOpacity(p.opacity() * turn)
+        # The bowed fringe casts a narrow cool shadow on the brow.
+        _cel(p, "#eadde4", (177, 204), (367, 184), (377, 292),
+             (328, 248), (298, 293), (258, 317, 193, 303))
         p.restore()
-    nose = _glow(280, 337, 11, (0, "#30cc8c83"), (1, "#00e98985"))
-    _oval(p, nose, 280, 337, 11, 11)
-    _cel(p, "#904759", (271, 341), (276, 342), (275, 346))
-    _oval(p, _WHITE, 277, 334, 2.1, 1.4)
+    _cel(p, "#ffe2de", (182, 312), (205-10*turn, 354, 212-11*turn, 362, 220-12*turn, 371),
+         (245-15*turn, 386, 261-16*turn, 393, 278-16*turn, 402), (188, 403))
+    if pose.joy or pose.cry:
+        for x, y in ((220-15*turn, 330+6*turn), (346-19*turn, 345+4*turn)):
+            p.save()
+            p.translate(x, y - (3 + 3*pose.blink)*pose.joy)
+            p.rotate(7)
+            p.scale(1, .46)
+            p.setOpacity(p.opacity() * (.38 * pose.joy + .27 * pose.cry))
+            _oval(p, _glow(0, 0, 31, (0, "#ff919d"), (1, "#00ff939c")), 0, 0, 32, 32)
+            p.restore()
+    p.translate(-29*turn, 4*turn)
+    _cel(p, "#f5dcd9", (273, 340), (274, 334, 283, 330, 287, 333),
+         (282, 334, 281, 340, 278, 343))
+    _cel(p, "#47364b", (271.5, 341), (274, 341, 277, 343, 276.5, 345.5),
+         (274, 345, 272, 343, 271.5, 341))
     p.restore()
     _eye(p, pose, 1)
     _eye(p, pose, -1)
     _mouth(p, pose)
+
 
 def _locks(p, pose):
     for side, x, y, length in ((1, 180, 292, 146), (-1, 376, 311, 154)):
         d = pose.hair * 12 + 1.4 * sin(pose.time*2.2 + side)
         p.save()
         p.translate(x, y)
+        # The loose strands fall with gravity as the head turns.
+        p.rotate((35 if side > 0 else 9) * pose.turn)
         _cel(p, "#abbee5", (0, 0), (14, 43, 18+d, 103, 9+d, length),
              (24+d, 110, 19, 41, 7, 0), line=_LINE, w=2)
         _stroke(p, _HAIR, 1.9, (7, 14), (15, 53, 15+d*.75, 97))
@@ -399,7 +433,7 @@ def _locks(p, pose):
 
 def _fringe(p, pose):
     d = 4.5 * pose.hair
-    e = d * .6
+    e = d * .6 - 13 * pose.turn
     cap = _path(
         (141, 296), (125, 277, 132, 229, 149, 194),
         (170, 132, 234, 60, 307, 69),
@@ -426,65 +460,31 @@ def _fringe(p, pose):
     p.save()
     p.setClipPath(_path((179, 234), (333, 181), (395, 290), (364, 340),
                         (201, 329), (179, 234)), Qt.ClipOperation.IntersectClip)
-    p.translate(1, 7)
-    p.fillPath(cap, _color("#50b06381"))
+    p.translate(1, 5)
+    p.fillPath(cap, _color("#40655579"))
     p.restore()
-    silver = _linear(276, 70, 273, 327, (0, "#d8e4fc"), (.36, "#f0f7ff"),
-                     (.62, "#e1ebfc"), (.83, "#c6d8f5"), (1, "#a6b9e3"))
-    p.fillPath(cap, silver)
+    # Broad flats and just a few shadows following the locks. The key light
+    # catches the screen-left silhouette, leaving the centre of the fringe quiet.
+    p.fillPath(cap, _color("#c3d8f4"))
     p.save()
     p.setClipPath(cap, Qt.ClipOperation.IntersectClip)
-    _cel(p, "#b0c5e9", (271, 72), (319, 67, 399, 131, 409, 202),
-         (414, 187, 412, 163), (433, 220, 423, 276, 395+d, 308),
-         (405+d, 299, 410, 292), (402, 325, 378+d, 353), (446, 341),
-         (457, 76), (291, 46))
-    _cel(p, "#90a5d4", (407, 165), (422, 185, 421, 201, 427, 226),
-         (434, 217, 423, 173, 415, 157))
-    _cel(p, "#f8fcff", (303, 78), (354, 84, 397, 124, 407, 170),
-         (386, 132, 355, 101, 303, 78))
-    _cel(p, "#9ab3e0", (143, 235), (152, 273, 172+d, 297, 191+d, 298),
-         (190+d, 297, 205+d, 334), (147, 331))
-    _cel(p, "#a3bbe2", (218, 172), (184, 258, 195+d, 275, 211+d, 310),
-         (174+d, 297, 189, 221, 218, 172))
-    _cel(p, "#b5c7ed", (235, 151), (246, 119, 279, 108, 303, 113),
-         (280, 115, 258, 127, 235, 151))
-    _cel(p, "#bfd1ef", (335, 138), (358, 149, 390, 228, 379+d, 291),
-         (375+d, 261, 364, 169, 335, 138))
-    _cel(p, "#a6bbe3", (337, 192), (345, 238, 361, 267, 380+d, 287),
-         (385+d, 319, 372+d, 338), (318, 297), (332, 247, 337, 192))
-    _cel(p, "#f3faff", (324, 139), (350, 188, 342, 225, 370+d, 263),
-         (357, 209, 362, 184, 324, 139))
-    _cel(p, "#8fa7d7", (315, 219), (307, 250, 290+e, 291, 278+e, 302),
-         (310+e, 299), (319, 259, 315, 219))
-    _cel(p, "#a3bbe3", (247, 201), (245, 226, 220+d, 265, 199+d, 274),
-         (190+d, 302), (212+d, 304))
-    _cel(p, "#f1f8ff", (290, 134), (264, 160, 266, 202, 246+d, 250),
-         (282, 193, 267, 171, 290, 134))
-    # Reflected sky along the crown breaks into streaks following the part.
-    _cel(p, "#fffef7", (132, 303), (138, 218, 202, 99, 267, 82),
-         (239, 85, 224, 94), (251, 66, 286, 67), (117, 95), (95, 293))
-    _cel(p, "#f9fdff", (151, 249), (169, 167, 221, 125, 252, 106),
-         (195, 162, 167, 202, 151, 249))
-    _cel(p, "#f9fdff", (173, 205), (181, 184), (201, 172), (192, 187))
-    _cel(p, "#f8fcff", (218, 179), (235, 150), (249, 144), (244, 155),
-         (262, 148), (252, 169))
-    _cel(p, "#fcffff", (277, 168), (288, 146), (299, 146), (294, 154),
-         (312, 146), (328, 149), (329, 162), (316, 161), (318, 155))
-    _cel(p, _WHITE, (358, 155), (374, 164), (382, 186), (366, 176))
-    _oval(p, _WHITE, 337, 157, 3, 4.5)
-    _oval(p, _WHITE, 385, 185, 3.2, 4.7)
-    _stroke(p, _WHITE, 2.3, (165, 234), (174, 211, 190, 200))
-    _stroke(p, _HAIR, 2.6, (196+d, 279), (223, 227, 245, 191))
-    _stroke(p, _HAIR, 2, (296+e, 284), (311, 245, 317, 196))
-    _stroke(p, _HAIR, 2.7, (388+d, 317), (405, 263, 399, 211))
+    _cel(p, "#a3bce3", (309, 66), (374, 85, 415, 146, 421, 214),
+         (433, 268, 399+d, 320, 378+d, 342), (436, 350), (452, 92))
+    _cel(p, "#a6c0e5", (149, 219), (150, 250, 165, 283, 181+d, 296),
+         (162+d, 246, 169, 217), (169, 274, 202+d, 317, 202+d, 336),
+         (141, 310))
+    _cel(p, "#a6bfe4", (343, 231), (356, 266, 371+d, 283, 378+d, 298),
+         (382+d, 278, 383, 253), (390, 310, 367+d, 339), (339, 289))
+    _cel(p, "#a6c1e7", (264, 214), (248, 251, 217+d, 279, 202+d, 289),
+         (203+d, 302), (240, 302), (255, 254, 262, 235, 264, 214))
+    _cel(p, "#fdfbf4", (133, 308), (135, 218, 194, 109, 261, 83),
+         (232, 90, 226, 94), (254, 65, 285, 65), (117, 95), (100, 295))
+    _cel(p, "#eff6ff", (177, 174), (199, 122, 261, 78, 303, 78),
+         (249, 91, 201, 128, 177, 174))
     p.restore()
 
-    p.strokePath(cap, _pen(_LINE, 2.9))
-    _stroke(p, _INK, 3.65, (141, 296), (125, 277, 132, 229, 149, 194),
-            (170, 132, 234, 60, 307, 69), (347, 72, 388, 100, 406, 139),
-            (417, 157, 429, 191, 426, 220), (437, 260, 433+d, 302, 420+d, 331))
-    # The centre tuft has a soft, almost uninked bottom edge.
-    _stroke(p, "#c1d4f5", 3.6, (291+e, 298), (277+e, 299, 261+e, 297, 246+e, 294))
+    p.strokePath(cap, _pen(_LINE, 2.1))
+    _stroke(p, "#c3d8f4", 3.5, (292+e, 298), (277+e, 299, 261+e, 297, 246+e, 294))
     _cel(p, _LINE, (315, 92), (268, 73, 227, 102, 201, 122),
          (228, 88, 277, 71, 315, 92))
     _stroke(p, _LINE, 2.2, (338, 103), (388, 120, 409, 164, 426, 220))
@@ -499,8 +499,9 @@ def _fringe(p, pose):
     _stroke(p, _LINE, 2.1, (247, 205), (229, 240, 217+d, 261, 196+d, 286))
     _stroke(p, _LINE, 2.1, (157, 264), (162, 290, 173+d, 307))
     _stroke(p, _LINE, 2.2, (179, 266), (181+d, 295, 189+d, 310))
-    _cel(p, _LINE, (287, 219), (278, 252, 262+e, 280, 245+e, 300),
-         (255+e, 280, 270, 261, 287, 219))
+    part = 287 - 13 * pose.turn
+    _cel(p, _LINE, (part, 219), (part-9, 252, 260+e, 279, 241+e, 300),
+         (250+e, 279, part-18, 261, part, 219))
     _stroke(p, _LINE, 2, (337, 214), (337, 193))
     _stroke(p, _LINE, 2.2, (359, 210), (369, 238, 376+d, 279, 379+d, 309))
     _stroke(p, _LINE, 2.25, (384, 238), (383+d, 286, 376+d, 323))
@@ -512,11 +513,14 @@ def draw_head(p: QPainter, pose, *, back=False):
     p.save()
     try:
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        # The face stays on the neck pivot. Only hair layers shift during the turn.
         if back:
+            p.translate(6 * pose.turn, 0)
             _back(p, pose)
         else:
             _face(p, pose)
             _locks(p, pose)
+            p.translate(-6 * pose.turn, 6 * pose.turn)
             _fringe(p, pose)
     finally:
         p.restore()

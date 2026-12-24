@@ -3,8 +3,9 @@ from functools import lru_cache
 from math import sin
 
 from PySide6.QtCore import QPointF, Qt
-from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainterPath, QPen
+from PySide6.QtGui import QBrush, QColor, QLinearGradient, QPainterPath, QPen, QTransform
 
+from app.ui.yachiyo_head import face_outline
 from app.ui.yachiyo_motion import smooth
 
 
@@ -242,13 +243,48 @@ def _companion(p, pose):
     p.restore()
 
 
+def torso_frame(turn):
+    """Project the shoulders and neck together about the waist."""
+    frame = QTransform()
+    frame.translate(278, 702)
+    frame.scale(1 - .16*turn, 1)
+    frame.shear(-.06*turn, -.13*turn)
+    frame.translate(-278, -702)
+    return frame
+
+
+def head_frame(pose):
+    """Anchor the skull to the projected neck without shearing the face."""
+    pivot_y = 389. - 37. * pose.turn
+    neck = torso_frame(pose.turn).map(QPointF(278., pivot_y))
+    frame = QTransform()
+    frame.translate(neck.x() + 6 * pose.gaze_x, neck.y() + pose.nod - 3 * pose.breath)
+    frame.rotate(pose.tilt)
+    frame.translate(-278, -pivot_y)
+    return frame
+
+
 def _torso(p, pose):
-    _shape(p, 'M 239 347 L 239 384 Q 234 395 188 392 C 147 390 130 405 111 451 '
-           'L 184 567 L 384 554 L 429 465 Q 417 415 372 409 L 327 399 Q 312 395 316 368 L 316 347 Z',
-           (238, 390, 228, 529, '#ffe4df', '#fff4ed', '#ffe1db'), _SKIN, 3.8)
-    _shape(p, 'M 239 366 Q 277 383 316 363 L 315 389 Q 318 399 338 404 '
-           'Q 301 407 289 435 Q 275 440 262 432 Q 250 406 216 394 Q 243 395 239 366 Z', '#ebafad')
-    _shape(p, 'M 240 367 L 311 369 Q 304 394 279 411 L 241 393 Z', '#cf8c99')
+    skin = _path('M 239 347 L 239 384 Q 234 395 188 392 C 147 390 130 405 111 451 '
+                 'L 184 567 L 384 554 L 429 465 Q 417 415 372 409 L 327 399 Q 312 395 316 368 L 316 347 Z')
+    p.fillPath(skin, _brush((238, 390, 228, 529, '#ffe4df', '#fff4ed', '#ffe1db')))
+    # Project the same jaw contour onto the neck, before drawing the collar.
+    # Undo the torso's breathing offset here because the head has its own nod.
+    frame = head_frame(pose)
+    offset = QPointF(0, 3.8 * pose.breath + 2 * pose.joy)
+    jaw = frame.map(face_outline(pose.turn)).translated(offset)
+    local = torso_frame(pose.turn).inverted()[0]
+    p.save()
+    p.setClipPath(skin, Qt.IntersectClip)
+    # One crisp contact shadow, fading into the collarbone below it.
+    chin = local.map(frame.map(QPointF(277. - 16 * pose.turn, 401.)) + offset)
+    shade = QLinearGradient(0, chin.y() - 12, 0, chin.y() + 22)
+    shade.setColorAt(0, QColor('#e89b9f'))
+    shade.setColorAt(1, QColor('#00f1aba2'))
+    p.fillPath(local.map(jaw.translated(3, 24)), QBrush(shade))
+    p.fillPath(local.map(jaw.translated(2, 8)), _brush('#df9ea3'))
+    p.restore()
+    p.strokePath(skin, _pen(_SKIN, 3.8))
     _shape(p, 'M 123 439 Q 135 403 160 400 Q 161 428 207 429 Q 185 415 192 399 '
            'Q 166 411 184 399 Q 157 383 134 413 Z M 358 408 Q 405 415 417 445 '
            'Q 405 430 393 431 Z', '#f6c2c1')
@@ -358,8 +394,11 @@ _HAND_EDGE = '#704855'
 _CREASE = '#b57676'
 
 
-def _grip(p):
-    """A loose grip seen from the back, thumb wrapping over the plush."""
+def _grip(p, curl=0.):
+    """Curl the last three fingers as the index knuckle approaches the eyelid."""
+    if curl:
+        _wiping_hand(p, curl)
+        return
     _shape(p, 'M -16 -14 Q 1 -13 9 -18 Q 18 -24 27 -24 L 38 -23 '
            'C 46 -22 46 -15 40 -14 L 34 -13 Q 40 -13 45 -10 '
            'C 52 -8 51 -1 46 1 Q 49 8 42 11 Q 43 17 36 19 '
@@ -371,6 +410,42 @@ def _grip(p):
            'M 42 11 Q 37 8 28 8 M 36 19 Q 32 16 25 16',
            None, _CREASE, 1.85)
     _oval(p, 37, -7, 4, 2.1, '#fffdfa')
+
+
+def _wiping_hand(p, curl):
+    # Keep the wrist contour anchored in the sleeve throughout the turn.
+    # Finger pads move in towards the palm, with a little give at contact.
+    hand = QPainterPath(QPointF(-16, -14))
+    hand.quadTo(1, -13, 9, -18)
+    hand.quadTo(18, -24, 27 + 5*curl, -24)
+    hand.lineTo(38 + 6*curl, -23 - 3*curl)
+    hand.cubicTo(46 + 8*curl, -22 - 4*curl, 46 + 8*curl, -15 + 3*curl,
+                 40 + 3*curl, -14 + 3*curl)
+    hand.lineTo(34 - 5*curl, -13 + 5*curl)
+    hand.quadTo(40 - 4*curl, -13 + 6*curl, 45 - 7*curl, -10 + 6*curl)
+    hand.cubicTo(52 - 10*curl, -8 + 8*curl, 51 - 11*curl, -1 + 5*curl,
+                 46 - 11*curl, 1 + 4*curl)
+    hand.quadTo(49 - 11*curl, 8 + 4*curl, 42 - 12*curl, 11 + 3*curl)
+    hand.quadTo(43 - 12*curl, 17 + 3*curl, 36 - 12*curl, 19 + 2*curl)
+    hand.quadTo(34 - 11*curl, 25, 23 - 6*curl, 23)
+    hand.quadTo(18 - 6*curl, 23, 9, 20)
+    hand.quadTo(0, 15, -16, 15)
+    hand.closeSubpath()
+    p.fillPath(hand, _brush((-5, -5, 40, 1, '#eeaca9', '#fff1e8', '#fff5ee')))
+    p.save()
+    p.setClipPath(hand, Qt.IntersectClip)
+    _shape(p, 'M -9 6 Q 13 21 33 16 L 42 29 L -10 25 Z', '#f3b7b4')
+    creases = QPainterPath()
+    creases.moveTo(15, -11 + 6*curl)
+    creases.quadTo(24, -15 + 7*curl, 34 - 5*curl, -13 + 5*curl)
+    for x, y, shift in ((46, 1, 4), (42, 11, 3), (36, 19, 2)):
+        u, v = x - 12*curl, y + shift*curl
+        creases.moveTo(u, v)
+        creases.quadTo(u-6, v-3, u-13, v-3-2*curl)
+    p.strokePath(creases, _pen(_CREASE, 1.85))
+    _oval(p, 37 + 5*curl, -7 - 13*curl, 3.4, 1.8, '#fffdfa')
+    p.restore()
+    p.strokePath(hand, _pen(_HAND_EDGE, 2.9))
 
 
 def _thinking_hand(p, extension):
@@ -454,31 +529,41 @@ def _offering_hand(p, extension):
     _oval(p, 19, -15, 5, 2, '#fffdf5')
 
 
+def _cradle(pose):
+    # Keep the supporting hand and toy together whenever the other arm is busy.
+    return pose.chin + pose.offer + pose.wave + pose.wipe
+
+
 def _arm(p, pose, right):
     # Work in the left sleeve's coordinates. Mirror the joints, not the whole avatar.
     p.save()
     _mirror(p, right)
-    wave, flutter, stretch = pose.wave, pose.flutter, pose.stretch
+    wave = pose.wave if right else 0.
+    flutter = pose.flutter if right else 0.
+    stretch = pose.stretch
     chin = pose.chin if right else 0.
     offer = pose.offer if right else 0.
-    lift = wave + chin + offer + stretch
-    cradle = 0. if right else pose.chin + pose.offer
+    wipe = pose.wipe if right else 0.
+    dab = pose.dab if right else 0.
+    lift = wave + chin + offer + stretch + wipe
+    cradle = 0. if right else _cradle(pose)
     # Wrist follows an arc away from the toy. The fabric hangs below the elbow.
-    wave_x = 60 if right else 82
-    wave_y = 423 if right else 491
-    x = (201 + (wave_x - 201) * wave + 27 * chin - 116 * offer - 158 * stretch
-         + (9 if right else -6) * flutter - 24 * cradle + 8 * pose.hug)
-    y = (612 + (wave_y - 612) * wave - 164 * chin - 84 * offer + 13 * cradle
+    x = (201 + (60 - 201) * wave + 27 * chin - 116 * offer - 158 * stretch
+         + 9 * flutter - 24 * cradle + 8 * pose.hug)
+    y = (612 + (423 - 612) * wave - 164 * chin - 84 * offer + 13 * cradle
          - (292 if right else 278) * stretch
          - 14 * pose.hug - 4 * pose.joy - 30 * lift * (1 - lift)
          + 6 * offer * sin(5 * pose.time))
+    # Turn the wrist inside the sleeve as the broad lining approaches the cheek.
+    x += -36 * wipe - 191 * wipe * (1 - lift) + 23 * dab
+    y -= 248 * wipe + 14 * dab
     hem_x = 153 - 52 * wave - 31 * offer + 6 * chin - 11 * cradle + 8 * pose.hug
-    hem_y = 775 - (97 if right else 59) * wave - 81 * chin - 37 * offer - 11 * pose.hug
-    hem_x -= 54 * stretch
-    hem_y -= 184 * stretch
-    outer = 41 - 36 * wave - 22 * offer - 38 * stretch
-    inner = x + 4 + 45 * lift
-    top = y - 29 + 39 * lift
+    hem_y = 775 - 97 * wave - 81 * chin - 37 * offer - 11 * pose.hug
+    hem_x -= 54 * stretch + 51 * wipe
+    hem_y -= 184 * stretch + 119 * wipe + 4 * dab
+    outer = 41 - 36 * wave - 22 * offer - 38 * stretch - 32 * wipe
+    inner = x + 4 + 45 * lift - 14 * wipe
+    top = y - 29 + 39 * lift + 4 * wipe
     edge = x - 58 + 7 * lift
 
     # The upper sleeve joins the shoulder and stays behind the lifted forearm.
@@ -503,12 +588,12 @@ def _arm(p, pose, right):
         return path
 
     # A dark lining behind the hand leaves the red cuff in front of the wrist.
-    panel('#781e3e', (edge, top+6), (x, top-22, inner+15, top+8),
-          (inner+30, top+65, hem_x+51, hem_y-13, hem_x+13, hem_y+3),
+    panel('#781e3e', (edge, top+6), (x, top-22, inner+15-30*wipe, top+8+5*wipe),
+          (inner+30-27*wipe, top+65, hem_x+51, hem_y-13, hem_x+13, hem_y+3),
           (hem_x-18, hem_y+7), edge_color=_INK)
     p.save()
     p.translate(x, y)
-    wave_angle = (-12 + 23 * flutter) if right else (-32 - 9 * flutter)
+    wave_angle = -12 + 23 * flutter
     if chin >= .34 and chin >= max(offer, wave + stretch):
         p.scale(-1, 1)
         p.rotate(-26 - 43 * (1 - chin) + 32 * offer)
@@ -525,17 +610,22 @@ def _arm(p, pose, right):
         _open_hand(p, opening * (1. - .63 * stretch))
     else:
         p.rotate(wave * (wave_angle - 90) - 74 * offer - 69 * chin - 102 * stretch)
-        _grip(p)
+        if wipe:
+            tuck = smooth((wipe - .48) / .45)
+            p.translate(-8*wipe - 16*tuck, 41*tuck)
+            p.rotate(-39 * wipe + 9 * dab + 17*tuck)
+            p.scale(1 - .1 * wipe, 1 - .08 * wipe)
+        _grip(p, smooth((wipe - .23) / .54) * (1. - .1 * dab))
     p.restore()
 
     cloth = QLinearGradient(outer, top, hem_x, hem_y)
     cloth.setColorAt(0, QColor('#484b7b'))
     cloth.setColorAt(.62, QColor('#30335d'))
     cloth.setColorAt(1, QColor('#212143'))
-    fabric = panel(QBrush(cloth), (edge, top), (x-22, top-12, inner, top+2),
+    fabric = panel(QBrush(cloth), (edge, top), (x-22, top-12, inner-14*wipe, top+2+24*wipe),
           (inner-12, top+98, hem_x+49, hem_y-56, hem_x, hem_y),
           (hem_x-26, hem_y+12, hem_x-47, hem_y-4),
-          (outer+9, hem_y-68, outer-6, 608-157*stretch, outer, 593-48*wave-157*stretch),
+          (outer+9, hem_y-68, outer-6, 608-157*stretch-103*wipe, outer, 593-48*wave-157*stretch-115*wipe),
           (outer-2, top+47, edge-32, top+16, edge, top), edge_color=_INK, width=4.1)
     p.save()
     p.setClipPath(fabric, Qt.IntersectClip)
@@ -550,26 +640,47 @@ def _arm(p, pose, right):
           (hem_x-37, hem_y-14))
     panel('#666895', (outer+11, top+53), (outer+34, top+17, x-12, top+11),
           (outer+53, top+22, outer+11, top+53))
-    _crest(p, (outer + hem_x) / 2 + 9, (top+hem_y)/2 - 9, 1., 4 - 11*wave)
+    _crest(p, (outer + hem_x) / 2 + 9, (top+hem_y)/2 - 9, 1., 4 - 11*wave + 18*wipe)
     p.restore()
-    panel('#cb4056', (inner-32, top), (inner-18, top-6, inner+5, top+1),
-          (inner-16, top+72, hem_x+60, hem_y-55, hem_x+5, hem_y+1),
+    cuff = inner - 32 - 64 * wipe
+    lining = panel('#cb4056', (cuff, top), (inner-18-13*wipe, top-6-43*wipe, inner+5, top+1+12*wipe),
+          (inner-16+50*wipe, top+72, hem_x+60+85*wipe, hem_y-55, hem_x+5, hem_y+1),
           (hem_x-9, hem_y+6, hem_x-30, hem_y-3),
-          (hem_x+2, hem_y-58, inner-52, top+47, inner-32, top), edge_color='#501e3b')
-    panel('#ff9481', (inner-30, top+4), (inner-11, top-3, inner, top+4),
-          (inner-30, top+5, inner-38, top+46))
+          (hem_x+2-45*wipe, hem_y-58, cuff-20-14*wipe, top+47, cuff, top), edge_color='#501e3b')
+    panel('#ff9481', (cuff+2, top+4), (inner-11-16*wipe, top-3-38*wipe, inner, top+4+10*wipe),
+          (cuff+2, top+5, cuff-6, top+46))
     panel('#98223f', (hem_x-9, hem_y-3), (hem_x+15, hem_y-34, inner-6, top+63),
           (hem_x+33, hem_y-18, hem_x+3, hem_y-2))
+    if wipe:
+        # As the elbow bends, the deep red underside turns towards the viewer.
+        p.save()
+        p.setClipPath(lining, Qt.IntersectClip)
+        p.setOpacity(p.opacity() * wipe)
+        p.fillPath(lining, _brush((cuff, top, hem_x, hem_y, '#a63b53', '#812944', '#581c39')))
+        panel('#732039', (cuff+17, top-9), (cuff+1, top+31, cuff-15, top+123),
+              (cuff-13, top+64, cuff+17, top-9))
+        panel('#5d1e39', (cuff-14, top+115),
+              (cuff+33, top+127, inner+34, top+177, inner+85, top+237),
+              (inner+21, hem_y+15), (hem_x-51, hem_y+15))
+        panel('#8c3048', (cuff-14, top+117), (cuff+32, top+163, hem_x+56, hem_y-11),
+              (cuff-28, top+179, cuff-14, top+117))
+        panel('#471935', (cuff-12, top+114), (cuff+16, top+120, inner+30, top+164),
+              (cuff+15, top+124, cuff-12, top+118), (cuff+10, top+153))
+        panel('#b95068', (inner+11, top+28), (inner+46, top+110, inner+47, top+127),
+              (inner+28, top+61, inner+11, top+28))
+        panel('#cc6270', (cuff+3, top+2), (cuff+28, top-24, inner-15, top-11),
+              (cuff+29, top-17, cuff+3, top+2))
+        p.restore()
     p.restore()
 
 
 def _plush(p, pose):
-    # Settle the plush behind the sash before both palms open.
-    tuck = min(1., (pose.wave + pose.stretch) * 1.65)
-    cradle = pose.chin + pose.offer
+    # Only the two-handed stretch needs the sash to hold the toy.
+    tuck = min(1., pose.stretch * 1.65)
+    cradle = _cradle(pose)
     p.save()
     p.translate(-32 * cradle + 16 * tuck, 11 * cradle + 96 * tuck)
-    _pivot(p, 266, 602, -11 * cradle + 2 * pose.flutter)
+    _pivot(p, 266, 602, -11 * cradle)
     p.translate(266, 602)
     p.scale(1 - .18*tuck, 1 - .18*tuck)
     p.translate(-266, -602)
@@ -607,10 +718,16 @@ def draw_body(p, pose, *, foreground=False):
                 p.translate(8 * pose.hug, -14 * pose.hug - 4 * pose.joy)
                 _tie(p, pose, right)
                 p.restore()
+            # The far forearm and toy recede together. The raised sleeve is closest.
+            p.save()
+            p.translate(18*pose.turn, 12*pose.turn)
+            p.scale(1 - .12*pose.turn, 1)
             _plush(p, pose)
             _arm(p, pose, False)
+            p.restore()
             _arm(p, pose, True)
         else:
+            p.setWorldTransform(torso_frame(pose.turn), True)
             _torso(p, pose)
     finally:
         p.restore()

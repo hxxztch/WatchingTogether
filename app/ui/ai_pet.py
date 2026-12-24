@@ -6,7 +6,7 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QColor, QPainter, QPainterPath, QRadialGradient
 from PySide6.QtWidgets import QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton
 
-from app.ui.yachiyo_body import draw_body
+from app.ui.yachiyo_body import draw_body, head_frame
 from app.ui.yachiyo_head import draw_head
 from app.ui.yachiyo_motion import Motion
 
@@ -16,9 +16,7 @@ def _head(p, pose, back):
     p.translate(278, 702)
     p.rotate(pose.lean)
     p.translate(-278, -702)
-    p.translate(278 + 6 * pose.gaze_x + 12 * pose.cry, 389 + pose.nod - 3 * pose.breath)
-    p.rotate(pose.tilt)
-    p.translate(-278, -389)
+    p.setWorldTransform(head_frame(pose), True)
     draw_head(p, pose, back=back)
     p.restore()
 
