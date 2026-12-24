@@ -650,11 +650,23 @@ def singing_now(question, *, on_song=False):
 
 _FROM_NOW = r'(?:以后|今后|往后|从今以后|从(?:现在|今天)(?:起|开始))'
 _NAME_LEAD = r'^(?:那(?=就|以后|今后|还是))?(?:' + _FROM_NOW + r'(?:请|麻烦)?你?|(?:我希望|请|麻烦)?你?' + _FROM_NOW + r'?)(?:请)?'
-_CALL = r'(?:叫我|喊我|称呼我)(?!做|去|来|怎么|什么|干|看|帮|找|起来|[一1][次声遍回下]|起床|开|加入)'
+# “叫我妈吃饭” addresses a third person. “叫我声小北” and “叫我小北听听”
+# ask to try the name once. None of these specify a lasting nickname.
+_FAMILY_TASK = (r'(?:的)?(?:妈(?:妈)?|爸(?:爸)?|哥(?:哥)?|姐(?:姐)?|妹(?:妹)?|弟(?:弟)?|老公|老婆|爱人|'
+                r'[男女]朋友|媳妇儿?|夫君|娘子|室友|同学|同桌|朋友|同事|队友|兄弟|姐妹)'
+                r'(?:帮我|给我|快点?|也|先|一起)?(?:去|来|过来|回来|回家|出门|上线|下线|吃饭|起床|接电话|出来|上来|下来|'
+                r'回个?电话|看电影|进房间|加入|开会|开门|等我|帮忙|集合|下楼|上楼|过一下)')
+CALLING_SOMEONE_ELSE = re.compile(r'[叫喊]我' + _FAMILY_TASK)
+_SOUND_TRIAL = (r'(?:声(?!声|优|音|乐|线|控|波|之|卡|带|明|光)[\w·-]{1,12}|[\w·-]{0,12}听听)'
+                r'(?:就好|就行|吧|啦|呀|嘛|吗|呢|好不好|好吗|可以吗|行不行|行吗|呗|啊|哦|么){0,5}$')
+SPOKEN_NAME = re.compile(
+    r'(?:请|小八|八千代|你|可不可以|可以|能不能|能|要不|就|再|想听|我|[,， ]){0,6}[叫喊]我' + _SOUND_TRIAL)
+_CALL = (r'(?:叫我|喊我|称呼我)(?!做|去|来|怎么|什么|干|看|帮|找|起来|买菜|吃饭|[一1][次声遍回下]|起床|开|加入)'
+         r'(?!' + _FAMILY_TASK + r')')
 _NAME = r'(?P<name>[\w·]{1,12}?)'
 _NAME_REQUEST = _NAME_LEAD + r'(?:就|可以|还是|直接|平时|都|改){0,3}' + _CALL
 NICKNAME = re.compile(
-    _NAME_REQUEST +
+    _NAME_REQUEST + r'(?!' + _SOUND_TRIAL + ')' +
     r'(?![\w·]{1,12}[一1][次声遍回下](?:就好|就行|就够了?|吧|呀|啦|啊)?$)'
     r'(?![\w·]{1,12}(?:干嘛|干什么|来着|做什么|怎么回事|为什么|了吗|了吧|了啊|吗|么|呢)$)'
     + _NAME + r'(?<!了)(?:就好|好了|吧|就行|就可以了)?$')
@@ -690,9 +702,49 @@ _ONLY_ONCE = re.compile(rf'(?:{NAME}\s*)?(?:但(?:是)?|不过)?我?{_LIMIT_NAME
 _LIMIT_AT_END = re.compile(_LIMIT_NAME_USE + '$')
 
 
+_DAY = r'(?:今天(?:晚上|早上|下午|上午|中午)?|今晚上?|今儿个?|这会儿?)'
+_DAY_START = re.compile(r'(?:' + NAME + r'[、！!~～\s]*)?(?:那|我|但(?:是)?|不过|只|就|只有|仅限?|只限|只在|仅在){0,4}'
+                        + _DAY + r'(?:我想让你|希望你|我希望你|先|就先|暂时|只|能不能|可不可以)?')
+_DAY_END = re.compile(r'(?:(?:就|只|仅限?|只限)' + _DAY + r'|' + _DAY + r'就(?:好|行|可以))[了吧啦呀啊哦]*$')
+_DAY_NOTE = re.compile(
+    r'(?:(?:那|我|就|想|只想|先|你|暂时){0,4}'
+    r'(?:改口|[换改](?:一?个)?(?:称呼|名字|叫法|外号|昵称)|(?:不想|别|不要)再?用(?:原名|真名|原来的名字|旧名字))'
+    r'|就好|就行|就可以)?[了吧啦呀啊哦]*')
+_USUAL_NAME = re.compile(_FROM_NOW + '|平时')
+
+
+def limited_names(parts, *, only_request=False):
+    """Return only name clauses joined by a local time qualifier, indexed by position."""
+    result, group = {}, {}
+    limited = False
+    for i, (raw, _) in enumerate(parts):
+        phrase = raw.strip()
+        start = _DAY_START.match(phrase)
+        if start:
+            phrase = phrase[start.end():].strip()
+        stop = _DAY_END.search(phrase)
+        if stop and stop.start():
+            phrase = phrase[:stop.start()].strip()
+        request = NICKNAME.fullmatch(phrase) or STOP_NICKNAME.fullmatch(phrase)
+        if request and not _USUAL_NAME.search(phrase, 0, request.start('name')):
+            group[i] = phrase
+        elif not ((start and _DAY_NOTE.fullmatch(phrase)) or (stop and not stop.start())):
+            # An unrelated clause or an explicit “以后” ends the scope.
+            if only_request:
+                return {}
+            if limited:
+                result.update(group)
+            group, limited = {}, False
+            continue
+        limited = limited or bool(start or stop)
+    if limited:
+        result.update(group)
+    return result
+
+
 def name_options(parts):
     """Find candidate clauses before extracting a preference from any one of them."""
-    blocked = set()
+    blocked = set(limited_names(parts))
     for i, (phrase, _) in enumerate(parts):
         if ((i and _ONLY_ONCE.fullmatch(parts[i - 1][0]))
                 or (i + 1 < len(parts) and _ONLY_ONCE.fullmatch(parts[i + 1][0]))):

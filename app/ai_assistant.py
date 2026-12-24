@@ -11,7 +11,7 @@ from app.ai_baseline import MODES, author_workspace, mode_for, option_changes, o
 from app.ai_dialogue_examples import explains_last_quote, local_quote_reply, original_dialogue_requested
 from app.ai_edition import NoteTrial, public_text, released_notes, select_notes
 from app.ai_plans import mentioned_day, plan_question, rescheduling
-from app.ai_social import hurt_by_name, quiet_aside, social_turn
+from app.ai_social import declines_name, hurt_by_name, quiet_aside, social_turn
 from app.ai_experiences import choice_followup, experience_question, past_actions, progress_question
 from app.ai_growth import GrowthTurn, References
 from app.ai_learning import habit_note, other_company, personal_taste_question, safe_to_keep
@@ -576,7 +576,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     memory = memory_for_chat(prefs.get('memory', ''), '' if general_only else lookup, () if general_only else recent_chat,
                              key=key, skipped=skipped)
     refs.skipped_private = tuple(skipped)
-    avoid_name = bool(social and (social.hide_address or hurt_by_name(question)))
+    avoid_name = declines_name(message) or bool(social and (social.hide_address or hurt_by_name(question)))
     personal = {
         '用户希望的称呼': '' if avoid_name else growth.address(name, prefs.get('_name_revision')),
         '相处偏好': preference,

@@ -4,6 +4,7 @@ import re
 import unicodedata
 
 from app.ai_address import address_turn
+from app.ai_calls import LOCAL_ADDRESS
 from app.ai_decisions import choice_turn
 from app.ai_knowledge import ACTUAL_MEAL, plaza_shape
 from app.ai_plans import plan_interaction
@@ -12,7 +13,7 @@ from app.ai_song_listening import listening_turn
 from app.ai_taste import takes_back_taste, taste_reservation
 from app.ai_viewers import viewer_turn
 from app.ai_song_request import her_song, singing_context, song_request
-from app.ai_turn import (NICKNAME, QUOTED_SPEECH, another_speaker, nickname_choice,
+from app.ai_turn import (NICKNAME, QUOTED_SPEECH, STOP_NICKNAME, another_speaker, limited_names, nickname_choice,
                          quoted_translation, requests_verbatim, without_titles)
 
 
@@ -35,20 +36,30 @@ _CHECK_ALIAS = re.compile(
     r'(?:我的?(?:网名|昵称|名字)(?:是|叫)|我叫)(?:什么|啥|哪个|哪一个)(?:名字|名)?(?:来着)?[嘛吗么啊呀啦呢 ]*')
 _OTHER_CALL = re.compile(r'我叫(?:了|你|他|她|它|大家|人家|朋友|同学|同事|家人|外卖|车|一辆|一份|不|个|一下|谁|司机|服务员|爸爸|妈妈|姐姐|哥哥|弟弟|妹妹)')
 _GUESS_ALIAS = re.compile(r'我叫[\w·-]{1,15}?(?:还是|或者|或是)[\w·-]{1,15}')
-_APPEAL = re.compile(r'^(?:小八|八千代)[, ]*')
+_APPEAL = re.compile('^' + LOCAL_ADDRESS)
 _RUNAWAY = re.compile(r'(?:我(?:叫|是)|我的?(?:网名|昵称|ID|名字)(?:叫|是))?'
                       r'[\w·]{2,16}在逃[\w·]{1,9}', re.I)
 _WOUNDS = re.compile(r'侮辱|被骂|在骂|像骂|难听|不舒服|被冒犯|冒犯到|伤人|有点过分|不高兴|不太喜欢|不喜欢|讨厌')
 _ADDRESS = re.compile(r'叫(?:我|人家)|喊我|称呼|外号|昵称|绰号|简称|这[样么][叫喊]|(?:^|你)叫(?![他她它车]|外卖|别人|同事|朋友)|叫.{1,14}(?:被侮辱|被冒犯)')
-_TERMS = r'(?:老公|老婆|夫君|娘子|男朋友|女朋友|媳妇儿?|爱人|亲爱的|老公大人|老婆大人)'
+_TERMS = r'(?:老公|老婆(?!饼)|夫君|娘子|男朋友|女朋友|媳妇儿?|爱人|亲爱的|老公大人|老婆大人)'
 _INTIMATE_TITLE = re.compile(_TERMS)
-_CALL = re.compile(r'(?:那|以后|今后|从现在起|请|小八|八千代|你|可不可以|可以|能不能|能|想让你|就|要不|再|试着|直接|[，, ]){0,9}'
-                   r'(?:叫|喊|称呼)(?:我|人家)(?:[一1][声回下遍次个])?[“「‘"]?' + _TERMS +
-                   r'[”」’"]?(?:好不好|可不可以|行不行|好|可以|行|呢|吗|嘛|呀|么|吧|呗|哦|哟|啊|啦|就好|就行|[一1][声次回遍下]|[，, ]){0,6}')
-_ASK_AGAIN = re.compile(r'(?:那|真(?:的)?|就|还|到底|再|一次|不|还真|你|现在|也|这样|[，, ]){0,6}'
-                        r'(?:可以|行|行不行|能不能|可不可以|好不好|答应我|叫一声|叫一次|试试|好吗)[呀啊呢吧嘛吗么啦 ]*')
+_CALL = re.compile(r'(?:那|以后|今后|从现在起|请|小八|八千代|你|可不可以|可以|能不能|能|想让你|就|要不|再|试着|直接|[，, ]){0,9}(?:我?想听你)?'
+                   r'(?:叫|喊|称呼)(?:(?:我|人家)(?:[一1][声回下遍次个]|声)?|[一1]?声)[“「‘"]?' + _TERMS +
+                   r'[”」’"]?(?:听听|给我听听?)?(?:好不好|可不可以|行不行|好|可以|行|呢|吗|嘛|呀|么|吧|呗|哦|哟|啊|啦|就好|就行|[一1][声次回遍下]|[，, ]){0,6}')
+_ASK_AGAIN = re.compile(
+    r'(?:那|真(?:的)?|就|还|到底|再|一次|不|还真|你|现在|也|这样|拜托|[，, ]){0,6}'
+    r'(?:可以|行|行不行|能不能|可不可以|好不好|答应我|试试|好吗|'
+    r'(?:[叫喊]我?)?这?一[声次回](?:行不行|好不好|就好)?|什么时候才?(?:可以|行|能[叫喊]我))'
+    r'[呀啊呢吧嘛吗么啦 ]*')
 _WISH = re.compile(r'(?:那|所以|到底|那你|你|要|是|还|想|希望|打算|觉得|能|让|我|该|应该|得|需要|怎么|怎样|[，, ]){1,12}'
-                   r'(?:做(?:点|些|点儿)?(?:什么|啥)|做|努力|才行|才能让你(?:这么|这样)?叫我|怎么办|做才行)[呢呀啊么嘛啦 ]*')
+                   r'(?:做(?:点|些|点儿)?(?:什么|啥)|做|努力|才行|干嘛|怎么办|做才行)[呢呀啊么嘛啦 ]*')
+# A listener may take "maybe someday" as a condition to earn the name.
+# Match the whole request, only inside the existing two-turn conversation.
+_EARN_NAME = re.compile(
+    r'(?:那|所以|我|要|该|还|得|需要|应该|到底|[, ]){0,5}'
+    r'(?:怎么(?:样)?(?:做|努力)?|怎样(?:做|努力)?|做(?:什么|啥))[, ]*'
+    r'(?:才行|你?才(?:肯|愿意|会|能|可以|能让你)(?:(?:这样|这么)?[叫喊]我)?)'
+    r'[呢呀啊么嘛啦 ]*')
 _CONTRACT = ('称呼也有远近。你会跟人闹，会自称小八，感情上却挺慢热，有点保守。'
              '恋人的叫法对你有分量。有人这么邀请，你可以害羞、逗他，仍然有权说不。'
              '他一再要求、设了昵称或以前答错过，都没有替你答应这层关系。')
@@ -173,10 +184,49 @@ def intimate_name(name):
     return bool(re.fullmatch(_TERMS + r'[呀啊哦哟啦嘛呢呗]*', _plain(name).strip('“”「」‘’"')))
 
 
+def day_name(text):
+    """Only for a direct request. Do not let a name cue replace a second question."""
+    line = _APPEAL.sub('', _plain(text))
+    if len(line) > 135 or not re.search('今天|今晚|今儿|这会', line) or another_speaker(line):
+        return ''
+    parts = [(_STOP_END.sub('', s.strip()), '') for s in re.split('[,。!?;；\\n]+', line) if s.strip()]
+    wishes = limited_names(parts, only_request=True)
+    if not wishes:
+        return ''
+    last = wishes[max(wishes)]
+    chosen = NICKNAME.fullmatch(last)
+    return chosen['name'] if chosen and not nickname_choice(last) else ''
+
+
 def intimate_request(text):
     plain = _plain(text)
     nickname = NICKNAME.fullmatch(plain)
+    if intimate_name(day_name(plain)):
+        return True
     return bool((nickname and intimate_name(nickname['name'])) or _CALL.fullmatch(plain))
+
+
+_SOFTEN = re.compile(r'^(?:(?:小八|(?:月见)?八千代)[, ]*)?(?:那|你|请|麻烦|这次|今天|先|可不可以|能不能|可以){0,5}')
+_STOP_END = re.compile(r'(?:好不好|好吗|行吗|可以吗|行不行|啦|呀|啊|嘛|吧|吗|么|呗)*$')
+_STOP_ADDRESS = re.compile(
+    r'(?:(?:以后)?(?:别|不要|不用)(?:再)?(?:[这那][么样][喊叫]我|用[这那]个(?:称呼|叫法|外号|昵称))|'
+    r'我(?:不想要|不要)[这那]个(?:称呼|叫法|外号|昵称))了?')
+
+
+def _stop_calling(line):
+    """A polite or temporary refusal applies now, without creating a lasting decision."""
+    core = _STOP_END.sub('', _SOFTEN.sub('', line))
+    match = STOP_NICKNAME.fullmatch(core)
+    if match:
+        return not re.match('吃(?!货)|上班|下班|睡觉|洗碗|写作业|打游戏|出门|回家|打电话|做饭', match['name'])
+    return bool(_STOP_ADDRESS.fullmatch(core))
+
+
+def declines_name(text):
+    """Honor the first clause even if a new nickname or a different question follows."""
+    line = _APPEAL.sub('', _plain(text))
+    lead = re.split('[,。!?；;\\n]', line, maxsplit=1)[0]
+    return len(lead) <= 80 and _stop_calling(lead)
 
 
 def hurt_by_name(text):
@@ -605,12 +655,12 @@ def social_turn(question, previous=(), *, data=None, reply=''):
         return name
     prior_call = bool(last and intimate_request(last))
     linked = prior_call or (len(earlier) == 2 and intimate_request(earlier[0]) and _ASK_AGAIN.fullmatch(last))
-    if linked and _WISH.fullmatch(line):
+    if linked and (_WISH.fullmatch(line) or _EARN_NAME.fullmatch(line)):
         return SocialTurn('自己的选择',
             '你从月亮上跑下来，就是喜欢地上的人能自己决定想过怎样的生活。你喜欢被人惦记，也不想别人为了讨好你交作业。'
             '这时候你会认真一点，把选择留给他。',
-            '他接着问该做什么才能得到你的亲近。先卸下这个条件，接着说你希望他听听自己真正想做什么。'
-            '从你为什么希望他自己决定，说到你珍惜的自由。不要派任务、许诺回报、劝他邀你看片或把问题抛回去。')
+            '他真的在想该为你做些什么了。你舍不得他为了这一声称呼去做自己根本不想做的事。'
+            '你更想让他听听自己真正想做什么。你珍惜的自由，也想留给眼前这个人。别给任务、许诺回报或考他。')
     if intimate_request(line) or (linked and _ASK_AGAIN.fullmatch(line)):
         if linked:
             return SocialTurn('追问亲昵称呼', _CONTRACT,
@@ -620,6 +670,15 @@ def social_turn(question, previous=(), *, data=None, reply=''):
         return SocialTurn('初次请求亲昵称呼', _CONTRACT,
             '这次他在试探亲近的分寸。俏皮地婉拒，说出你为什么觉得这个称呼不能随便用。'
             '不要用那个称呼喊他，也不要答应以后这样叫。先留给他接话。')
+    if day_name(line):
+        return SocialTurn('临时换个叫法',
+            '他想听你换个名字喊他。刚听到别人给自己起的名字，你也会想试试看，自己念出来顺不顺口。',
+            '只在他刚说的这段时间里换个叫法。顺口叫他一声就好，不重提被换掉的名字，也不用谈设置或保存。', True)
+    if _stop_calling(line):
+        return SocialTurn('停用称呼',
+            '名字是别人愿意让你喊，你才高高兴兴地喊的。听见人家说不喜欢，你就收住了。',
+            '他想让你停用这个叫法。答应下来就好，不要再喊一遍，也不用他马上想个新的。'
+            '他没说受伤或生气就别替他猜，更不用提设置和保存。', True)
     if hurt_by_name(line):
         if re.search(r'别(?:再)?(?:问|追问|叫|喊)|真的生气|认真|非常|很过分|讨厌|不要再|别闹', line) or _NO_PLAY.search(line):
             return SocialTurn('认真改口', '你也有玩笑开过头的时候。对方认真了，你肯好好道歉。',

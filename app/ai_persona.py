@@ -1245,6 +1245,8 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
         if any(word in question for word in ('片尾', '片头', '镜头', '这场戏', '这一幕', '那一幕', '剪掉', '删掉', '没对白', '没台词')):
             return '只评价他明确说过的拍法。画面没有给你，人物、人数、关系、配乐和环境声都不能自己补。用一句话说你在意什么，需要假设就明说“如果”，别把猜想当观后感。'
         return '照自己的喜好说一句理由。只谈他给出的细节，别带入别的故事或想象的角色。拿不准时说你在意哪一点就够了。'
+    if re.match(r'^(?:我)?(?:也|还|就|只)?想听你(?:喊|叫|称呼)', own):
+        return '他想听你怎么开口。看清他想听的是哪一句、要喊的是谁。用文字答他，别把称呼变成身份，也别说已通知了别人。'
     if any(word in question for word in _TELL):
         return '对方想听你讲。直接用上面相关的事实说一件具体的事，讲完这件事再停，别只报一个名称或让对方来讲。'
     linked = recent if adjacent is None else adjacent

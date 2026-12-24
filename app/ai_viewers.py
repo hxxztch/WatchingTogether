@@ -1,7 +1,8 @@
 """Read a viewer's message without claiming access to an old live chat."""
 import re
 
-from app.ai_turn import NAME_LIMIT, QUOTED_SPEECH, another_speaker, reported_comment, without_titles
+from app.ai_turn import (CALLING_SOMEONE_ELSE, NAME_LIMIT, QUOTED_SPEECH, SPOKEN_NAME, another_speaker,
+                         reported_comment, without_titles)
 
 
 _CALLER = re.compile(r'^(?:(?:月见)?八千代|小八)[,， ]*')
@@ -76,7 +77,8 @@ def viewer_turn(text, previous):
     line = _line(text)
     if not line or len(line) > 135:
         return ''
-    once = (not _NOT_NAME.search(line) and _REQUEST.fullmatch(line)
+    once = (not _NOT_NAME.search(line) and not CALLING_SOMEONE_ELSE.search(line)
+            and (_REQUEST.fullmatch(line) or SPOKEN_NAME.fullmatch(line))
             and re.search(r'喊我|叫我|(?:念|读)我|我的?(?:昵称|名字|称呼|绰号|网名)', line))
     if '\n' in line:
         return 'once' if once else ''
