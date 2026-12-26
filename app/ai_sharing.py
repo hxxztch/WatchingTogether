@@ -13,6 +13,17 @@ def short_statement(raw):
     return text.rstrip('。！!~～啊呀啦呢哦… ')
 
 
+def refers_to_contact(who, person):
+    """Only for a short follow-up with a single known relative or companion."""
+    if not person or not who:
+        return False
+    if who == '他':
+        return person not in ('外婆', '姥姥', '奶奶', '妈妈', '母亲', '姐姐', '妹妹')
+    if who == '她':
+        return person not in ('外公', '姥爷', '爷爷', '爸爸', '父亲', '哥哥', '弟弟')
+    return who.lstrip('我') == person
+
+
 @dataclass(frozen=True)
 class ListenerFact:
     """A requested detail from this conversation. Neither field is a stored memory.

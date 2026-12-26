@@ -2,6 +2,7 @@
 import re
 
 from app.ai_calls import NAME
+from app.ai_perception import CAPTURE as _CAPTURE, CAPTURE_ACCESS as _ACCESS, MOMENT as _MOMENT
 from app.ai_sharing import DESCRIBING, NATURAL_SOUND
 from app.ai_social import SocialTurn
 from app.ai_song_exchange import TITLE_INTRO, listener_song_title
@@ -365,16 +366,8 @@ def draft_reply(step, previous, reply=''):
     return '', {}
 
 
-_MOMENT = r'(?:(?:刚刚?好?|刚才|今天|顺手|闲着没事)[，, ]*)?'
 _FOLDED = re.compile(_MOMENT + r'我(?:刚刚?|刚才|也|还|自己|亲手|顺手){0,3}(?:叠|折)(?:好|完|出)?了'
                      r'(?:一?[条个只架艘朵颗])?(?P<item>纸(?:船|鹤|飞机|花|星星|风车))')
-_SOUND = rf'(?:录音|{NATURAL_SOUND}|声音)'
-_CAPTURE = re.compile(
-    _MOMENT + r'(?:我(?:刚刚?|刚才|也|还|自己|顺手){0,3}|还|又|顺手)'
-    r'(?:(?P<photo>拍(?:下|好)?了一?张(?:照|照片|相片))|'
-    r'(?P<verb>录|拍)(?:下|好)?了(?:一?小?段|几秒(?:钟)?的?)(?:(?P<audio>' + _SOUND + r')|(?P<video>小?视频|录像))?)')
-_ACCESS = re.compile(r'(?:那|所以|你|刚才|现在|真的|能|可以|有|[，, ]){0,6}'
-                     r'(?P<verb>[听看])得?[见到]了?[吗嘛么]?')
 _OPINION = re.compile(r'(?:那|这次|所以|你|小八|[，, ]){0,5}(?:觉得)?(?:怎么样|如何|好看吗)')
 _UNSEEN = re.compile(r'(?:可是?|但(?:是)?|不过|[，, ]){0,3}我(?:都|还|又|根本){0,2}没(?:有)?给你看过?')
 

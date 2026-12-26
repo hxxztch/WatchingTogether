@@ -5,6 +5,9 @@ from app.ai_calls import NAME
 from app.ai_turn import addressed_question
 
 
+PHOTO_TITLE = re.compile(
+    r'(?:那|你|能不能|要不|如果|要是|让你|请你|想请你|帮我|要|[，, ]){0,4}(?:给|替|帮)这张(?:照片|相片)'
+    r'(?:取|起|想)(?:一?个)?(?:名字|标题)(?:好不好|好吗|吧|吗|[，, ]*你会(?:怎么(?:取|起)|(?:取|起|叫)(?:什么|啥)(?:名字)?)呢?)?')
 NAME_REQUEST = re.compile(
     r'(?:那|你|能不能|能|要不|想请你|帮我|[，, ]){0,4}(?:给|帮|替)'
     r'(?:它们?|这(?:只猫|只狗|部短片|首歌|幅画|个故事|个小家伙|个玩偶|张照片))'
@@ -26,6 +29,10 @@ def _plain(text):
     return addressed_question(text).strip().rstrip('。！!？?~～啊呀吧啦 ') if text and len(text) <= 64 else ''
 
 
+def _request(text):
+    return NAME_REQUEST.fullmatch(_plain(text)) or PHOTO_TITLE.fullmatch(_plain(text))
+
+
 def _suggestion(text):
     if (not text or len(text) > 48 or re.search(
             r'[?？]|不知道|也许|不确定|你|什么|哪个|不能|不要|别叫|两个|或者|还是叫|选一个|想不到|没想好|'
@@ -45,7 +52,7 @@ def shorter_name_at(history, index, gaps=()):
     user, reply = history[index - 2:index]
     return bool(index // 2 not in gaps and user.get('role') == 'user' and reply.get('role') == 'assistant'
                 and not (reply.get('local_reference') or reply.get('web_search'))
-                and NAME_REQUEST.fullmatch(_plain(user.get('content', ''))) and _suggestion(reply.get('content', '')))
+                and _request(user.get('content', '')) and _suggestion(reply.get('content', '')))
 
 
 def naming_turn(question, previous, replies):
@@ -56,9 +63,9 @@ def naming_turn(question, previous, replies):
     edit = _SHORTER.fullmatch(text)
     if not (edit or _ACCEPT.fullmatch(text)):
         return '', {}
-    requested = NAME_REQUEST.fullmatch(_plain(previous[-1]))
+    requested = _request(previous[-1])
     revised = (not edit and len(previous) >= 2 and len(replies) >= 2
-               and NAME_REQUEST.fullmatch(_plain(previous[-2])) and _SHORTER.fullmatch(_plain(previous[-1]))
+               and _request(previous[-2]) and _SHORTER.fullmatch(_plain(previous[-1]))
                and _suggestion(replies[-2]))
     if not (requested or revised) or not (name := _suggestion(replies[-1])):
         return '', {}
