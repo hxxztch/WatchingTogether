@@ -22,11 +22,12 @@ _REASON = re.compile(
     rf'(?:这下|现在|那|所以|你|就|知道|明白|该|总|也|[，, ]){{0,8}}(?P<who>他|她|{_PERSON})为什么'
     rf'(?:把{_THING}(?:递|塞|还|交)?给我|还给我)(?:了)?')
 _ASK = re.compile(
-    rf'(?:这下|那|所以|刚才|现在|到底|原来|[，, ]){{0,4}}(?:'
-    rf'(?:你还记得|你记得)?{_THING}(?:原来|本来|到底)?(?:是(?P<asked>谁的)|(?P<color>是什么颜色的?))|'
-    r'(?P<where>我把它(?:落|忘|丢)在了?哪(?:儿|里)了?)|'
+    rf'(?:诶|哎|这下|那|所以|刚才|现在|到底|原来|[，, ]){{0,4}}(?:'
+    rf'(?:你还记得|你记得)?{_THING}(?:原来|本来|到底)?(?:是(?P<asked>谁的)|(?P<color>是什么颜?色的?(?:来着)?))|'
+    r'(?P<where>(?:之前|先前)?我(?:把它(?:落|忘|丢)在了?哪(?:儿|里)了?|是?在哪(?:儿|里)(?:落下|弄丢)它的)(?:来着)?)|'
     r'(?P<found>是[他她]捡到的|[他她]是在哪(?:儿|里)捡到的|你知道[他她]在哪(?:儿|里)捡到的)|'
-    r'(?P<right>你(?:刚才|刚刚|一开始)?猜(?:对|中)(?:了|没有|了吗|了没有)?))')
+    rf'(?P<finder>捡到它的人(?:一定|肯定|真的?)?就?是(?:他|她|{_PERSON})(?:[，, ]*(?:对|是))?)|'
+    r'(?P<right>你(?:刚才|刚刚|一开始|最开始|起初)?(?:算是?)?猜(?:对|中)(?:了|没有|了吗|了没有)?))')
 # Read only an unqualified, single guess. A quotation, alternative or
 # another person's answer cannot be scored as a guess by the assistant.
 _PICK = re.compile(
@@ -41,6 +42,9 @@ def _match(raw):
     line = raw.strip().rstrip('。！？?!呀啊哦啦吗吧呢~～ ')
     for pattern in (_GUESS, _ASK, _REASON):
         if item := pattern.fullmatch(line):
+            # A statement naming the finder is new evidence, not a request to guess.
+            if pattern is _ASK and item['finder'] and not re.search(r'[?？吗吧][。！？?! ]*$', raw):
+                return None
             return item
     if re.search(r'[?？\n]|吗[。 !！]*$', raw):
         return None
@@ -143,6 +147,6 @@ def item_turn(question, previous, replies):
             return f'遗落地点是{place}。照着说出地点。只说“{place}”。'
         if ask['where'] and owner == '听众':
             return '他还没说过落在哪儿。你不知道。只说还不知道，四个字。'
-        if ask['found']:
+        if ask['found'] or ask['finder']:
             return '怎么找到的还不清楚。听众还没告诉你。只说还不知道，四个字。'
     return ''

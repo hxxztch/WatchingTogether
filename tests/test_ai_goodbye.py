@@ -51,6 +51,21 @@ class GoodbyeTests(Exchange):
             self.assertIn('关心那位朋友', self.cue(FEW, '昨天我去车站送同学。', '只说了句「' + line + '」。'), line)
             self.assertEqual(self.data(), {'听众告别时说的': line})
 
+    def test_remembering_a_mental_draft_and_what_came_out(self):
+        planned = '肚子里打好草稿的那句，你记得吗？'
+        said = '哪一句是真的说出口了呀？'
+        prior = ('我今天去送姐姐上车。', '原本想说“别忘了带书”。', '我最后只说了句“记得浇花”。')
+        for preview in (False, True):
+            self.assertIn('问的是本来想说的', self.cue(planned, *prior, preview=preview))
+            self.assertEqual(self.data(), {'本来想说的': '别忘了带书'})
+            self.assertIn('问的是实际说出口的', self.cue(said, *prior, planned, preview=preview))
+            self.assertEqual(self.data(), {'实际说出口的': '记得浇花'})
+            self.assertNotIn('问的是实际说出口的', self.cue(said, *prior[:-1], preview=preview))
+            for q in (planned, said):
+                self.assertNotIn('他问的是', self.cue(q, *prior[1:], preview=preview))
+                self.assertNotIn('他问的是', self.cue(q, *prior, '我先去做饭。', preview=preview))
+                self.assertNotIn('他问的是', self.cue('她问“' + q + '”', *prior, preview=preview))
+
     def test_different_quotes_are_kept_in_data_fields(self):
         for preview in (False, True):
             self.assertIn('问的是本来想说的', self.cue(PLANNED, *STORY, FEW, preview=preview))

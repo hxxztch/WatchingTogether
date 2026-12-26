@@ -46,6 +46,27 @@ class TwoLines(Exchange):
         self.assertIn('两个人物在停顿', self.cue(BEAT, *KNOWN, WHY, MORE))
         self.short()
 
+    def test_repeated_question_starts_with_the_character_not_a_bare_ordinal(self):
+        for preview in (False, True):
+            for reveal, name in (('其实第一个人更急。', '第一个人'), ('其实第2位更急。', '第二个人')):
+                with self.subTest(preview=preview, reveal=reveal):
+                    cue = self.cue(COMPARE, *DRAFT, (COMPARE, '我猜第一个人。'), reveal, preview=preview)
+                    self.assertIn(f'用“{name}”开头', cue)
+                    self.assertNotIn('只是你的读感', cue)
+                    self.short()
+        self.assertIn('用“第一个人”开头', self.cue(COMPARE, *KNOWN, '其实第1个人才急。'))
+        self.assertNotIn('用“第一个人”开头', self.cue(COMPARE, *DRAFT))
+
+    def test_asking_about_the_character_in_reverse_order_stays_in_the_script(self):
+        for q in ('现在知道了吧，着急的是哪一位？', '所以，谁看起来更心急？', '更着急的是谁呀？'):
+            for preview in (False, True):
+                with self.subTest(q=q, preview=preview):
+                    self.assertIn('用“第二个人”开头', self.cue(q, *KNOWN, preview=preview))
+                    self.assertIn('用“第一个人”开头', self.cue(q, *KNOWN, '其实第一个人更急。', preview=preview))
+                    self.assertNotIn('他告诉过你了', self.cue(q, *KNOWN, CLOSE, preview=preview))
+            self.assertNotIn('剧里的', self.cue(q, REVEAL))
+            self.assertNotIn('他告诉过你了', self.cue('她问“' + q + '”', *KNOWN))
+
     def test_answering_referenced_lines_with_different_punctuation(self):
         lines = ('我正写两句台词。', '第1句：「还来得及吗？」', '第2句："走吧。"')
         self.assertIn('只是你的读感', self.cue('你觉得他们俩谁更急？', *lines))

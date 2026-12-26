@@ -46,6 +46,24 @@ class ReturnedItem(Exchange):
         self.assertIn('物主是姐姐', self.cue('那把伞是谁的？', *earlier, '其实是我姐姐的。'))
         self.assertNotIn('听众把自己的伞', self.cue(LEFT, *earlier, '其实是我姐姐的。'))
 
+    def test_colloquial_questions_still_require_an_unbroken_exchange(self):
+        start = '同学把一支墨绿色的钢笔递给我。'
+        game = (start, ('你猜那支钢笔是谁的？', '我猜是你同桌的。'), REVEAL)
+        located = (*game, '我昨天把它忘在了教室里。')
+        for preview in (False, True):
+            for q, cue in (('诶，刚才那支钢笔是什么色来着？', '颜色是墨绿色'),
+                           ('之前我是在哪儿落下它的来着？', '遗落地点是教室里'),
+                           ('那你最开始算猜中了没有？', '猜错了物主'),
+                           ('所以捡到它的人一定就是同学，对吧？', '怎么找到的还不清楚')):
+                with self.subTest(q=q, preview=preview):
+                    self.assertIn(cue, self.cue(q, *located, preview=preview))
+                    self.assertNotIn(cue, self.cue(q, *located, '换个话题吧。', preview=preview))
+                    self.assertNotIn(cue, self.cue(q, *located, preview=preview, adjacent=False))
+            self.assertIn('还没说过落在哪儿', self.cue('我是在哪里落下它的？', *game, preview=preview))
+            self.assertNotIn('颜色是墨绿色', self.cue('刚才那顶帽子是什么色来着？', *game, preview=preview))
+            self.assertNotIn('怎么找到的还不清楚', self.cue('捡到它的人就是同学。', *located, preview=preview))
+            self.assertNotIn('怎么找到的还不清楚', self.cue('老师说“捡到它的人就是同学吗？”', *located, preview=preview))
+
     def test_a_place_of_loss_is_not_a_place_of_discovery(self):
         before = (HAND, (ASK, GUESS), REVEAL, LEFT)
         self.assertIn('遗落地点', self.cue('我把它落在哪里了？', *before))

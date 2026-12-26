@@ -5,8 +5,9 @@ import re
 _OPEN = re.compile(r'我(?:刚刚?|最近|今天|正在?|在|想|打算|试着){1,3}写(?:了)?(?:一?小?段|两句|一?点)?(?:剧本里的?|原创)?(?:对白|对话|台词)')
 _LINE = re.compile(r'(?:我的|我写的)?第(?P<index>一|二|1|2)句(?:是|写的是|我写的是)?[：:,， ]*'
                    r'(?P<quote>“[^“”\r\n]{1,45}”|「[^「」\r\n]{1,45}」|"[^"\r\n]{1,45}")')
-_ASK = re.compile(r'(?:那|所以|你|读起来|觉得|听起来|看起来|猜|[，, ]){0,5}(?:这两个人|他们俩|他俩)?'
-                  r'谁(?:更|比较|好像更|显得更|听起来更)(?:着急|急|心急)')
+_ASK = re.compile(r'(?:(?:现在|这下)你?知道了吧[，, ]*)?(?:那|所以|你|读起来|觉得|听起来|看起来|猜|[，, ]){0,5}'
+                  r'(?:这两个人|他们俩|他俩)?(?:谁(?:更|比较|好像更|显得更|听起来更|看起来更)(?:着急|急|心急)'
+                  r'|(?:更|比较)?(?:着急|心急|急)的是(?:谁|哪一?(?:位|个人)))')
 _REVEAL = re.compile(r'(?:其实|原来|实际上|是|[，, ]){0,3}第(?P<index>一|二|1|2)(?:个|个人|位|个说话的人)'
                      r'(?:才是|才|很|特别|比较|更|最|反而|倒是|真的){0,3}(?:着急|急|心急)(?:的|的人)?')
 _REASON = re.compile(r'(?:那|所以|可是|不过|[，, ]){0,2}你(?:知不知道|知道|能看出来|看得出来)'
@@ -45,6 +46,10 @@ def first_person_pause(question, previous):
     return bool(last and last.re is _HAND)
 
 
+def _character(event):
+    return '第一个人' if event['index'] in ('一', '1') else '第二个人'
+
+
 def _prior(previous):
     lines, who = [], ''
     started = False
@@ -59,7 +64,7 @@ def _prior(previous):
         elif event.re is _LINE and event['index'] in ('二', '2') and len(lines) == 1:
             lines.append(event['quote'][1:-1])
         elif len(lines) == 2 and event.re is _REVEAL:
-            who = '第一' if event['index'] in ('一', '1') else '第二'
+            who = _character(event)
         elif len(lines) != 2 or event.re not in (_ASK, _DRAFT, _REASON, _BEAT):
             started = False
     return (lines, who) if started else (None, '')
@@ -98,14 +103,14 @@ def dialogue_turn(question, previous, *, can_ask):
         return '', {}
     if kind is _ASK:
         if who:
-            return '他告诉过你了。更着急的是剧里的' + who + '个人。用“' + who + '”开头，四个字。', {}
+            # A bare “第一” can continue as “第一反应”, losing the character.
+            return f'他告诉过你了。更着急的是剧里的{who}。用“{who}”开头，只说谁更急。', {}
         if lines[0].strip() == lines[1].strip():
             return '台词一模一样。只读字面还听不出哪个角色更急。这回只说你不知道谁更急。', {}
         return ('他请你读两个角色的台词。凭语气猜哪个人更急，直接说第几个。用“我猜第”起头，只是你的读感。',
                 {'第一个人说': lines[0], '第二个人说': lines[1]})
     if kind is _REVEAL:
-        person = '第一' if step['index'] in ('一', '1') else '第二'
-        return '作者揭晓了。着急的是剧里的' + person + '个人。用“原来是第”开头，几个字。', {}
+        return f'作者揭晓了。着急的是剧里的{_character(step)}。用“原来是第”开头，几个字。', {}
     if kind is _REASON and who:
         if any(re.search(r'因为|急着|急得|迟到|来不及|赶不?上|快走|要走了|要开了', line) for line in lines):
             return '', {}
