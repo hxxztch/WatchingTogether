@@ -28,6 +28,70 @@ def hint(question, pairs=(), *, adjacent=True, flag='', gaps=()):
 
 
 class ListeningTests(TestCase):
+    def test_advice_about_the_last_event_requires_a_clear_request(self):
+        offer = '那要不要我帮你想个办法？'
+        late = '约好一起看电影，可我赶不上开场了。'
+        library = '我的书还在图书馆，可现在图书馆已经关门了。'
+        show = '我排练的节目被临时取消了。'
+        for issue, step in ((late, '跟约好的人说会迟到'), (library, '下次几点开门'), (show, '问清变动的原因')):
+            with self.subTest(issue=issue):
+                pairs = [(issue, offer)]
+                self.assertIn(step, hint('嗯', pairs))
+                self.assertIn(step, hint('那还是帮我想个办法吧。', [(issue, '嗯。')]))
+                self.assertIn(step, hint(issue + '怎么办？'))
+                for q in ('我只想吐槽。', '我还没说完。', '你会怎么办？', '嗯？', '算了，谢谢。', '我的画该怎么改？'):
+                    self.assertNotIn(step, hint(q, pairs), q)
+                for opts in (dict(adjacent=False), dict(gaps=(1,)), dict(flag='web_search'), dict(flag='local_reference')):
+                    self.assertNotIn(step, hint('嗯', pairs, **opts))
+                    self.assertNotIn(step, hint('给我点建议吧。', pairs, **opts))
+        self.assertIn('下次几点开门', hint(library + '怎么办？', [(late, offer)]))
+        self.assertNotIn('跟约好的人说会迟到', hint(library + '怎么办？', [(late, offer)]))
+
+    def test_skip_an_inapplicable_or_already_taken_step(self):
+        for issue in ('约好一起看电影，可我赶不上开场了。我已经发消息了。',
+                      '约好跟室友看电影，可室友赶不上开场了。', '如果约好一起看电影，可我赶不上开场呢？',
+                      '我约好见面，来不及化妆了。', '我们约好看电影，我差点就要迟到了。',
+                      '约好看电影，我不会迟到。', '我和你约好看电影，我要迟到了。',
+                      '同桌说“图书馆现在关门了”。', '图书馆关门了。我知道明天几点开。',
+                      '我的节目被删了，已经问过负责人了。', '她说她的节目被撤了。'):
+            cue = hint('嗯', [(issue, '要不要我帮你想个办法？')])
+            self.assertIn('他愿意听你出主意了', cue, issue)
+            for step in ('跟约好的人说会迟到', '下次几点开门', '问清变动的原因'):
+                self.assertNotIn(step, cue, issue)
+
+    def test_an_embedded_question_does_not_overrule_a_refusal(self):
+        for q in ('不是让你给我建议，我就想抱怨两句。', '我不是问你怎么办。', '谁要你给我建议了？',
+                  '我不需要你的建议。', '别告诉我该怎么办。', '先别问我怎么办。', '我没有让你给我建议。',
+                  '我也不知道该怎么办，不用帮我想办法。', '我只是想吐槽一下。', '还是先别出主意。',
+                  '小八，我不是来问怎么办的。', '我又不是来听建议的。', '我不是要你帮我想办法。'):
+            with self.subTest(q=q):
+                self.assertIn('他不想听安慰或建议', hint(q, [START]))
+                self.assertTrue(listening_context([q]).no_advice)
+        for q in ('我还没说完呢。', '你先听我讲完，别给建议。', '就听我说，好吗？',
+                  '我不知道该怎么办了，你先让我说完。', '等我说完再给建议。'):
+            self.assertIn('他还没说完', hint(q, [('我昨晚改了一个通宵。', '改好了？')]), q)
+        self.assertIn('还没拿定主意', hint('我也不知道怎么办了。'))
+
+    def test_distinguish_asking_for_help_from_an_opinion_or_a_report(self):
+        for q in ('帮我想个办法吧。', '你有什么主意吗？', '有点难办，能给我出个主意吗？',
+                  '不用安慰我，我想听你的建议。', '我还没想好怎么办，你能给点建议吗？',
+                  '先别给建议，算了还是帮我想个办法吧。', '要不要给我建议？'):
+            with self.subTest(q=q):
+                self.assertIn('主动来商量', hint(q, [START]))
+                self.assertIsNone(listening_context([START[0], q]))
+        for q in ('如果是你，你会怎么做？', '那你会怎么办？', '你要是我会怎么选？'):
+            self.assertIn('换成你会怎么做', hint(q, [START]))
+        self.assertIn('另一个人会怎么做', hint('你觉得她会怎么办？'))
+        for q in ('我还没说完他就走了。', '我还没说完，她就走了。', '先听我说完的那个人是妈妈。', '我自己想办法。', '他不知道怎么办。',
+                  '同桌刚问我怎么办。', '我喜欢听你给我建议。', '老师说“你有什么建议吗？”',
+                  '今天看完《我不知道怎么办》。', '我不是不想听建议。', '你还记得我问你怎么办吗？',
+                  '我没说完她就挂了。', '姐姐不想听建议。', '我问他怎么办。'):
+            with self.subTest(q=q):
+                cue = hint(q)
+                for marker in ('主动来商量', '还没拿定主意', '他还没说完', '他不想听安慰或建议'):
+                    self.assertNotIn(marker, cue)
+                self.assertIsNone(listening_context([q]))
+
     def test_an_interruption_after_a_question_may_contain_a_new_event(self):
         marker = '未必是在回答你'
         prior = [('我想画张海报。', '你喜欢什么颜色？')]

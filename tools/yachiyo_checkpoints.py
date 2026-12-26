@@ -19,6 +19,8 @@ from tools.yachiyo_feedback import Feedback, encode, offline_path, read_offline,
 
 HOME = ROOT.parent / '八千代体验版'
 PYTHON = ROOT.parent / 'watching-together/.venv/Scripts/python.exe'
+if not PYTHON.is_file():
+    PYTHON = HOME / '.venv/Scripts/python.exe'
 FIXED = {
     'app/__init__.py', 'app/ui/__init__.py', 'app/config.py', 'app/room_share.py',
     'app/version.py', 'app/ui/shell.py', 'assets/ai/yachiyo_knowledge.json',
@@ -30,6 +32,29 @@ FIXED = {
 EXTRA_FILES = {'evaluations/yachiyo/dialogue_02.md', 'tools/yachiyo_comparisons.py',
                'tools/yachiyo_draft_previews.py', 'tools/yachiyo_draft_practice.py'}
 LIVE_TOPICS = {
+    'X31': '说好了你来选', 'X32': '刚才说你挑我放', 'X33': '门打开之前', 'X35': '帮我推荐一部电影',
+    'X547': '书落在图书馆', 'X548': '排练的节目被撤了', 'X549': '这次迟到的人是我',
+    'X550': '已经发过消息了', 'X551': '改成室友来不及', 'X552': '临时换了一件事',
+    'X553': '问过负责人了',
+    'X541': '到了地球以后', 'X542': '从那首出道曲往后', 'X543': '去倒杯水再回来',
+    'X544': '说完虾想起的鱼', 'X545': '中间已经聊起猫了', 'X546': '朋友讲的同名歌',
+    'X534': '谁叫谁老爷爷', 'X535': '海边那孩子说的话', 'X536': '酒吧认识的朋友',
+    'X537': '谁等不及了', 'X538': '彩叶给她的名字', 'X539': '听众在酒吧交的朋友',
+    'X540': '那段没唱的日子',
+    'X528': '明明是我来问你', 'X529': '小八，问你呢', 'X530': '想听你的口味',
+    'X531': '刚才她已经选过了', 'X532': '这次是替我挑', 'X533': '问你呢是句台词',
+    'X523': '话说到海边了', 'X524': '答应了又歇了一下', 'X525': '当然想听啦',
+    'X526': '只答应陪我', 'X527': '想听的是我写的歌',
+    'X514': '红茶后面没打逗号', 'X515': '小八喜欢哪一口', 'X516': '歌名和回问挨在一起',
+    'X517': '我还没选好', 'X518': '今天先保密', 'X519': '隔了一句再问她',
+    'X520': '问句就是歌名', 'X521': '刚问了另外一个问题', 'X522': '把她说过的话转给我听',
+    'X504': '没让你想办法', 'X505': '先等我说完', 'X506': '现在一起想办法',
+    'X507': '如果是小八呢', 'X508': '先别问怎么办', 'X509': '不安慰，给个主意',
+    'X510': '还拿不定主意', 'X511': '同桌问的办法', 'X512': '话没说完她就走了',
+    'X513': '要是换作她',
+    'X495': '想听后来的事', 'X496': '一个问号的差别', 'X497': '捕鱼的下文',
+    'X498': '听到这儿就好', 'X499': '等我开口', 'X500': '一起坐一会儿',
+    'X501': '愿意听个办法', 'X502': '要做选择的一问', 'X503': '她问过的事',
     'X487': '饭团里要加芥末吗', 'X488': '我是真的敢吃', 'X489': '篮子刚系上丝带', 'X490': '我刚刚逗你的',
     'X491': '真的喜欢加班吗', 'X492': '歌里唱的那句', 'X493': '杯底的小兔子', 'X494': '再坐一首歌',
     'X481': '原来小八当真了', 'X482': '小八也在逗你', 'X483': '咖啡是首歌',
@@ -146,6 +171,7 @@ LAUNCH = r'''@echo off
 setlocal
 chcp 65001 >nul
 set "BIN=%~dp0..\..\watching-together\.venv\Scripts"
+if not exist "%BIN%\python.exe" set "BIN=%~dp0..\.venv\Scripts"
 if /I "%~1"=="--check" goto check
 if not exist "%BIN%\pythonw.exe" goto missing
 start "" "%BIN%\pythonw.exe" -I -B -X utf8 "%~dp0tools\yachiyo_experience.py"
@@ -158,6 +184,8 @@ exit /b 1
 "%BIN%\python.exe" -I -B -X utf8 "%~dp0tools\yachiyo_experience.py" --check
 exit /b %errorlevel%
 '''
+# Keep the original launcher valid for already staged versions.
+_ORIGINAL_LAUNCH = LAUNCH.replace(r'if not exist "%BIN%\python.exe" set "BIN=%~dp0..\.venv\Scripts"' + '\n', '')
 POINTER = '@echo off\r\nchcp 65001 >nul\r\ncall "%~dp0{}\\打开八千代.cmd"\r\n'
 
 
@@ -289,7 +317,8 @@ def activate(slot, digest):
     meta = verify(target)
     launcher = target / '打开八千代.cmd'
     if (meta['slot'] != slot or launcher.name not in meta['files'] or launcher.resolve() != launcher
-            or launcher.read_bytes() != LAUNCH.replace('\n', '\r\n').encode('utf-8')):
+            or launcher.read_bytes() not in {script.replace('\n', '\r\n').encode('utf-8')
+                                             for script in (LAUNCH, _ORIGINAL_LAUNCH)}):
         raise ValueError('固定版编号或启动文件不匹配。')
     current = current_slot()
     if current > slot:

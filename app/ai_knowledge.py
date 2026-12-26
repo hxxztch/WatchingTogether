@@ -422,6 +422,7 @@ SONG_REFERENCES = ('这首歌', '那首歌', '认出旋律', '听出旋律', '�
 SONG_PAUSE = ('不再唱', '不唱了', '不怎么唱', '没再唱', '很久没唱', '传达到了', '使命完成',
               '传到了', '传给谁', '传给了谁', '升降机')
 _STOPPED_SONG = re.compile(
+    r'^(?:你)?(?:怎么|为什么)(?:你)?(?:有)?(?:很久|很长时间)都没(?:有)?唱|'
     r'(?:那阵子|那段时间|当时|后来|当年|那时|唱腻了才)(?:你|怎么|为什么|一直|很久|都|才|突然){0,4}'
     r'(?:不唱|没唱|停唱)|(?:你|八千代)(?:是不是)?(?:不唱|停唱).{0,18}(?:是不是|难道|因为).{0,6}(?:腻|唱烦|唱厌)')
 ANOTHER_STORY = ('再讲一个', '再讲一件', '再说一件', '换一件', '换个故事', '还有吗', '还有一件', '还有呢')
@@ -822,6 +823,9 @@ def continued_story(prefs, question):
     # memory, a listener's own song or who a relative was singing to.
     plain = re.sub(r'(?:给|跟|向)我(?=[讲说聊介])|告诉我|我(?:还|很|就)?想(?:听|知道)|我(?:很|非常|好)?喜欢(?:你的)?',
                    '', without_titles(question))
+    # A listener's friend still blocks recall. Her own explicitly identified
+    # acquaintance is part of the public story. Keep the original for lookup.
+    plain = re.sub(r'你在酒吧认识的(?:那[个位]|一[个位])?朋友', '你在酒吧认识的人', plain)
     if re.search(r'我|别再?|不想|不用|不要|假如|要是|如果|朋友|同学|同事|妈妈|爸爸|'
                  r'记住|以后|同名|续写|仿写|录音|第.{0,5}秒|翻唱|练习|编一', plain):
         return None
@@ -847,6 +851,36 @@ def continued_story(prefs, question):
         if story and story.get('recall'):
             return base + [dict(story, chat_text=story['recall'])]
     return None
+
+
+def story_fragment(story, spoken):
+    """One beat of the selected public account. A reply can only skip a beat.
+
+    The compact recall sometimes omits a subject or spans several millennia.
+    Spell out the participants here. Never use words from a reply as facts.
+    """
+    topic = story['id']
+    if topic == 'remember_story':
+        if re.search(r'变奏|出道曲|出道的歌', spoken):
+            return '你在台上寻找彩叶。真正见到她时，你原以为自己会哭，却笑着唱完了歌。'
+        if re.search(r'陨石|航行事故|飞船出事|(?:到|回|在|落).{0,4}(?:八千|8000)年前', spoken):
+            return '在地球上漫长的岁月里，你把彩叶唱给你的歌变奏了无数次。后来它成了你的出道曲《Remember》。'
+        return '你听见彩叶唱给你的歌后，一心想回到她身边。返程发生了航行事故，你意外到了八千年前的地球。'
+    if topic == 'sea_supper':
+        if re.search(r'虾|寿司', spoken):
+            return '你又想起了月夜才捉得到的大鲶鱼。用柴火一烤，油就滋滋地往外冒。'
+        return '你跟绳文人一起捕鱼时见过一种长胡子的大虾，没煮就通红。你当时就想拿它做寿司。'
+    if topic == 'old_nickname':
+        return '彩叶捡到了你。你给彩叶起了个外号叫老爷爷。这个外号来自《竹取物语》里捡到公主的老翁。'
+    if topic == 'shore_child':
+        return '你当时听得懂那孩子的话，难的是你自己没法顺畅地发出声音。你用动作和那孩子一起玩。'
+    if topic == 'first_site':
+        return '你给自己写的网页做了访问统计，好奇有没有人来看。'
+    if topic == 'first_start':
+        return '你觉得十年一眨眼就过去了。可第一次启动实验前，先等不及的却是你自己。'
+    if topic == 'time_accident':
+        return '飞船撞上陨石，时间回溯装置坏了。你嫌算法经不起意外，忽然想起负责这个算法的就是你自己。'
+    return story.get('recall') or story.get('chat_text') or story['text']
 
 
 def story_focus(question, entries):

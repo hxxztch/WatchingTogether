@@ -2,6 +2,7 @@
 from dataclasses import dataclass, replace
 import re
 
+from app.ai_calls import NAME
 from app.ai_experiences import clauses, prose
 from app.ai_turn import addressed_question, titles, without_titles
 
@@ -26,8 +27,11 @@ _TASTE_QUESTION = re.compile(
     r'[呢呀啊哇嘛？? ]*')
 _TASTE_VERB = {'watch': ('看', 'film'), 'listen': ('听', 'music'), 'play': ('玩', 'game'),
                'eat': ('吃', 'food'), 'drink': ('喝', 'food')}
-_ASK_SAME_TASTE = r'(?:那|换)?(?:你|八千代)(?:自己|最喜欢的?)?呢[？?。！!呀啊~～ ]*'
-_BACK_TO_YOU = re.compile(r'[，,。！! ]+' + _ASK_SAME_TASTE + '$')
+_YOU = rf'(?:你|{NAME})'
+_ASK_SAME_TASTE = (rf'(?:(?:那|换)?{_YOU}(?:自己|最喜欢的?)?[呢呐]|(?:那)?(?:换|轮到|该){_YOU}(?:来)?[了啦])'
+                   r'[？?。！!呀啊~～ ]*')
+_BACK_TO_YOU = re.compile(r'[，,。.！!\s]*' + _ASK_SAME_TASTE + '$')
+_NO_PICK = re.compile(r'(?:我)?(?:还|也|先)?(?:不知道|没想好|没想过|不确定|想不起来|不说|保密|选不出来)[呀啊呢啦了]*')
 _SONG_DETAIL = re.compile(
     r'(?P<song>《[^《》\r\n]{1,40}》|remember|リメンバー)[，,。 ]+'
     r'(?:我)?(?:尤其|特别|很|最|挺|真|就|真的|尤其是|我最){0,2}(?:喜欢|爱听|爱)'
@@ -64,20 +68,30 @@ def short_taste_answer(question, answer):
     ask = _TASTE_QUESTION.fullmatch(_QUESTION_LEAD.sub('', question.strip()))
     if not ask:
         return None
-    evidence = _BACK_TO_YOU.sub('', answer.strip())
-    back = evidence != answer.strip()
+    # A title may itself ask “那你呢”. Only a complete suffix outside it
+    # hands the question back. Keep the exact prefix for a possible review.
+    typed = answer.strip()
+    handoff = _BACK_TO_YOU.search(prose(typed))
+    evidence = typed[:handoff.start()] if handoff else typed
+    back = bool(handoff)
     value = evidence.rstrip('。！!~～').strip()
     category = ask.lastgroup
     verb, scope = _TASTE_VERB[category]
+    if back and (not value or _NO_PICK.fullmatch(value)):
+        return TasteAnswer(verb, scope, '', '', True)
     # A complete statement goes through normal learning. A more specific
     # compliment must not be flattened into a preference for the whole work.
     detail = _SONG_DETAIL.fullmatch(value) if category == 'listen' else None
     if detail:
         value, evidence = detail['song'], ''
     else:
-        stated = re.fullmatch(r'我(?:很|最|特别|挺)?喜欢' + verb + r'?(.+)', value)
+        stated = re.fullmatch(rf'我(?:很|最|特别|挺|平时)?(?:喜欢{verb}?|爱{verb})(?:的是)?(.+)', value)
         if stated:
             value, evidence = stated[1], ''
+    if back and value.endswith(('吧', '呀', '啊', '呢', '啦')) and _SHORT_ANSWER[category].fullmatch(value[:-1]):
+        # The speaker might just be considering an option. Return the
+        # question without proposing that the tentative answer be saved.
+        return TasteAnswer(verb, scope, '', '', True)
     if category in ('watch', 'listen', 'play') and re.fullmatch(r'《[^《》\r\n]{1,56}》', value):
         if ('类型' in question or any(w in question for w in ('哪类', '哪种'))
                 or not any(c.isalnum() for c in value)
@@ -337,7 +351,7 @@ _FOLLOWING = re.compile(
     r'(?!(?:过|来|出来|到|好)?的)|'
     r'你?(?:以后|平时|尽量)?(?:不要|不用|不必|别|少)(?:再|总是?|老是?|每次都?|主动|先|跟我|给我|向我|替我|对我){0,4}'
     r'(?=问|说|讲|写|提|反问|追问|猜|报|念|背|套用|复述|重复|介绍|输出|聊|分析|附和|替我|撒娇)|'
-    r'我?也(?:很|挺|特别|非常|不太|不)?(?:喜欢|讨厌|受不了)(?=你)|你呢|你自己呢)|'
+    r'我?也(?:很|挺|特别|非常|不太|不)?(?:喜欢|讨厌|受不了)(?=你)|' + _ASK_SAME_TASTE + r'$|(?:那)?你(?:自己)?呢)|'
     r'(?:但是|但|可是|不过)(?:我(?:更|也|不|喜欢|讨厌|爱)|今天|今晚|这会儿)')
 _BOUND = re.compile(r'[^。！？!?；;，,\n]+')
 
@@ -669,6 +683,9 @@ def separate_requests(message):
             if not taste:
                 continue
             obj = focus_object(taste['object'])
+            if obj in ('吃', '喝', '听', '看', '玩'):
+                # “我喜欢听小八呢” has no separate object before the name.
+                continue
             if obj.startswith(('你', '听你', '的')) and not (NAMED_SONG.match(obj) and obj.endswith('》')):
                 continue
             points.append(match.start())

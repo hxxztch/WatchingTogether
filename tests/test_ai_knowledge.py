@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from app.ai_assistant import complete, messages_for
 from app.ai_habit_context import voice_scopes
-from app.ai_knowledge import (CHAT_BASE_IDS, IROHA_SONG_READING, invited_history, load_knowledge,
+from app.ai_knowledge import (CHAT_BASE_IDS, IROHA_SONG_READING, continued_story, invited_history, load_knowledge,
                               knowledge_text, select_knowledge_entries)
 from app.ai_perspective import match_perspective, perspectives
 
@@ -485,6 +485,29 @@ class CharacterKnowledgeTests(unittest.TestCase):
                 system = messages_for([{'role': 'user', 'content': question}], {})[0]['content']
                 self.assertIn(rows[expected]['chat_text'], system)
                 self.assertNotIn('【小说实际对话示例】', system)
+
+    def test_direct_story_invitations_and_short_continuations_use_the_same_source(self):
+        for prompt, story in (
+                ('讲讲你在酒吧认识的那个朋友吧。', 'airport_friend'),
+                ('给我说说你在酒吧认识的那位朋友吧。', 'airport_friend'),
+                ('给我讲讲小时候你给彩叶起外号的事。', 'old_nickname'),
+                ('讲讲你以前给彩叶取过什么绰号。', 'old_nickname'),
+                ('讲讲第一次启动实验的事吧。', 'first_start'),
+                ('说说你第一次启动实验的故事。', 'first_start'),
+                ('你为什么很久都没唱《Remember》了？', 'remember_backstage')):
+            with self.subTest(prompt=prompt):
+                for rows in (select_knowledge_entries({}, question=prompt), continued_story({}, prompt)):
+                    self.assertEqual({e['id'] for e in rows or []} - CHAT_BASE_IDS, {story})
+        for q in ('讲讲我在酒吧认识的朋友吧。', '你在酒吧认识的那个朋友和我朋友是同一个人吗？',
+                  '如果你在酒吧认识的那位朋友也来了呢？', '我室友问你在酒吧认识的那个朋友来了吗？',
+                  '我在写《你在酒吧认识的那位朋友》。'):
+            self.assertIsNone(continued_story({}, q), q)
+        for q in ('我给彩叶起过外号。', '你给彩叶起个外号好不好？', '如果你给彩叶起过外号会怎样？',
+                  '同事说“你小时候给彩叶取过外号”。', '把「讲讲第一次启动实验的事」翻译一下。',
+                  '我第一次启动实验的时候好紧张。', '读了本书叫《小时候你给彩叶起外号的事》。',
+                  '我很久都没唱《Remember》了。'):
+            topics = {e['id'] for e in select_knowledge_entries({}, question=q)}
+            self.assertFalse(topics & {'old_nickname', 'first_start', 'remember_backstage'}, q)
 
     def test_a_shared_name_is_not_a_reason_to_resume_the_wrong_story(self):
         context = '你为什么管彩叶叫老爷爷？'

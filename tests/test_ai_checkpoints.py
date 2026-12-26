@@ -83,6 +83,15 @@ class Checkpoints(TestCase):
             self.assertEqual(run.call_count, 6)
             self.assertNotIn(later, pointer.read_text('utf8'))
 
+    def test_staged_launchers_before_the_shared_runtime_still_activate(self):
+        with patch.object(checkpoints, 'HOME', self.root):
+            with patch.object(checkpoints, 'LAUNCH', checkpoints._ORIGINAL_LAUNCH):
+                target = put(self.root, {'tools/yachiyo_experience.py': b'original'}, self.meta)
+            stamp = sha256((target / 'version.json').read_bytes()).hexdigest()
+            self.assertNotEqual(checkpoints.LAUNCH, checkpoints._ORIGINAL_LAUNCH)
+            checkpoints.activate(self.meta['slot'], stamp)
+            self.assertEqual(checkpoints.current_slot(), self.meta['slot'])
+
     def test_activation_requires_the_reviewed_files_and_manifest(self):
         script = 'tools/yachiyo_experience.py'
         target = put(self.root, {script: b'original'}, self.meta)

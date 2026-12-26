@@ -137,6 +137,81 @@ class ShortTasteAnswerTests(unittest.TestCase):
                     self.assertEqual(len(self.store().records()), 0 if mode == 'off' else 1)
                     self.store().clear('memories')
 
+    def test_returning_a_taste_question_keeps_the_answer_separate_even_without_a_comma(self):
+        for prompt, reply, verb, focus in (
+                ('你喜欢喝什么？', '红茶', '喝', '此刻想喝'),
+                ('你爱吃什么？', '松饼', '吃', '你自己喜欢松饼'),
+                ('你最喜欢听哪首歌？', '《Remember》', '听', '曲风'),
+                ('你喜欢哪部电影？', '《那你呢》', '看', '电影'),
+                ('你喜欢哪款游戏？', '《换你了》', '玩', '玩法')):
+            for tail in ('那你呢？', '那小八呢', '换你了', '轮到八千代啦。', '月见八千代呢？', '你自己呢'):
+                for separator in ('', '，', ' ', '.', '。'):
+                    with self.subTest(prompt=prompt, tail=tail, separator=separator):
+                        answer = reply + separator + tail
+                        turn, packet = self.turn(prompt, answer)
+                        self.assertIn(answer, packet[-1]['content'])
+                        self.assertIn(focus, packet[-1]['content'])
+                        self.assertFalse(turn.references.knowledge)
+                        item, = turn.proposals
+                        self.assertEqual((item.evidence, item.text, item.state, item.origin),
+                                         (reply, '我喜欢' + verb + reply, 'pending', 'answer'))
+                        statement = '我喜欢' + verb + reply
+                        declared, request = self.turn(prompt, statement + separator + tail)
+                        self.assertIn(focus, request[-1]['content'])
+                        saved, = declared.proposals
+                        self.assertEqual((saved.text, saved.state, saved.origin), (statement, 'active', 'chat'))
+        self.assertFalse(self.store().records())
+
+    def test_the_floor_can_change_hands_without_a_definite_answer(self):
+        for answer in ('那小八呢？', '你呢', '我还没想好，换你啦。', '保密，轮到你了。', '松饼吧，你呢？', '蛋糕呀那你呐？'):
+            turn, packet = self.turn('你喜欢吃什么？', answer)
+            self.assertIn('你自己喜欢松饼', packet[-1]['content'])
+            self.assertNotIn('刚说完自己的口味', packet[-1]['content'])
+            self.assertFalse(turn.proposals or turn.references.knowledge)
+        for text in ('我喜欢听小八呢', '我喜欢听你呢', '我喜欢看八千代呢'):
+            self.assertFalse(any(r.text in ('我喜欢听', '我喜欢看') for r in proposals_for(text)))
+        for text in ('《那你呢》', '《换你了》', '《小八呢》'):
+            turn, packet = self.turn('你喜欢听哪首歌？', text)
+            self.assertNotIn('同一道题', packet[-1]['content'])
+            self.assertEqual(turn.proposals[0].evidence, text)
+        for q in ('《海风》那小八呢？', '《海风》换你啦。'):
+            for options in (dict(adjacent=False), dict(web_search=True), dict(local_reference=True)):
+                turn, packet = self.turn('你喜欢听哪首歌？', q, **options)
+                self.assertNotIn('同一道题', packet[-1]['content'])
+                self.assertFalse(turn.proposals)
+
+    def test_the_short_handoff_itself_never_creates_a_second_preference(self):
+        question = '你喜欢喝什么？'
+        for q in ('那小八呢？', '换你了。', '月见八千代自己呢？'):
+            _, packet = self.followup(question, '红茶', current=q)
+            self.assertIn('此刻想喝', packet[-1]['content'])
+            _, after = self.followup(question, '红茶', current=q, reaction='你还爱吃什么？')
+            self.assertNotIn('此刻想喝', after[-1]['content'])
+        turn, _ = self.turn(question, '我喜欢喝红茶那小八呢？')
+        saved, = turn.commit()
+        self.assertEqual(saved.text, '我喜欢喝红茶')
+        self.assertFalse(turn.references.taste_version)
+        read, request = self.turn('', '我喜欢喝什么？', provider='deepseek')
+        self.assertTrue(read.references.memories)
+        self.assertIn('我喜欢喝红茶', str(request))
+        self.assertNotIn('红茶那', str(request))
+
+    def test_acting_on_the_returned_question_does_not_invent_a_favourite(self):
+        for question, reply, cue, expected in (
+                ('你喜欢喝什么？', '我最爱喝绿茶那小八呐？', '此刻想喝', '我最爱喝绿茶'),
+                ('你喜欢吃什么？', '我爱吃草莓蛋糕换你啦', '你自己喜欢松饼', '我爱吃草莓蛋糕'),
+                ('你最喜欢听哪首歌？', '我最爱听《那你呢》那你呢？', '别编听过的版本', '我最爱听《那你呢》'),
+                ('你爱玩什么游戏？', '我爱玩解谜游戏那小八呢？', '别编过去玩过什么', '我爱玩解谜游戏')):
+            turn, packet = self.turn(question, reply)
+            self.assertIn(cue, packet[-1]['content'])
+            self.assertFalse(turn.references.knowledge)
+            item, = turn.proposals
+            self.assertEqual(item.text, expected)
+            self.assertEqual(item.origin, 'chat')
+        for q in ('我爱喝红茶那小八呢？', '我喜欢蓝莓松饼那你呢？'):
+            _, packet = self.turn('你爱听什么音乐？', q)
+            self.assertNotIn('同一道题', packet[-1]['content'])
+
     def test_a_short_answer_is_an_exchange_not_an_invitation_to_recite_the_song_history(self):
         question = '你最喜欢听哪首歌？'
         for answer, cue in (('《Remember》。', '小得意'), ('《海边车站》', '别编细节'),

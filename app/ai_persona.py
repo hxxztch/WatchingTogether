@@ -3,6 +3,7 @@ from dataclasses import dataclass
 import random
 import re
 
+from app.ai_calls import LOCAL_ADDRESS
 from app.ai_creations import creator_reconsidering, shared_work, take_owner
 from app.ai_dialogue_examples import dialogue_examples_text
 from app.ai_experiences import event_denial
@@ -11,8 +12,9 @@ from app.ai_perspective import ASK_VIEW, adjacent_perspective, song_user
 from app.ai_song_listening import pause_account
 from app.ai_story import (REGRET_SCENES, STORY_SCENES, before_departure, names_remember, return_song, reunion_reaction,
                           song_followup)
+from app.ai_support import own_request, request_only, support_mode
 from app.ai_taste import REMEMBER_NAMES
-from app.ai_turn import (QUOTED_SPEECH, addressed_question, another_speaker, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
+from app.ai_turn import (QUOTED_SPEECH, addressed_question, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
                          denied_inference, describes_someone_remembering, direct_request,
                          expand_previous, invites_guess, length_complaint, length_request, mistaken_listener,
                          quoted_translation, reference_scope, singing_now, titles, topic_transition, without_declined_detail,
@@ -68,9 +70,9 @@ CHAT_REPLY_RULES = _SPOKEN_RULES + (
 TURN_REMINDER = '只写你现在想对他说的话。'
 
 
-_DECLINE_ADVICE = ('别给建议', '别给我建议', '不用给建议', '不用给我建议', '不要给我建议', '不想听建议')
-_NO_ADVICE = _DECLINE_ADVICE + ('别安慰', '不用安慰', '不要安慰', '不想听道理', '别劝', '我就吐槽', '只想吐槽',
-                                '别替我想办法', '不用替我想办法', '别帮我想办法', '不用帮我想办法')
+_NO_ADVICE = ('别给建议', '别给我建议', '不用给建议', '不用给我建议', '不要给我建议', '不想听建议',
+              '别安慰', '不用安慰', '不要安慰', '不想听道理', '别劝', '我就吐槽', '只想吐槽',
+              '别替我想办法', '不用替我想办法', '别帮我想办法', '不用帮我想办法')
 _NO_QUESTIONS = ('别问', '别再问', '别追问', '不用问', '先不问', '不要问', '不想细说')
 _ASK_ADVICE = ('怎么办', '给点建议', '给我点建议', '给我建议', '你有建议', '帮我想想', '你觉得该', '你觉得我该', '怎么改', '能教我')
 _DROP_TOPIC = ('换个话题', '不聊了', '不聊这个', '先不聊', '别再提', '别聊', '不想聊', '别讲', '不要讲', '不想听',
@@ -390,18 +392,6 @@ _CREATOR_INTEREST = ('你也等过别人第一次回应。先让他知道，你�
 _RESPONSE = ('同人', '留言', '评论', '回复', '看完', '转发', '翻唱', '点赞')
 
 
-def _own_request(text):
-    """Quoted words and titles cannot ask us to listen on the speaker's behalf."""
-    outer = QUOTED_SPEECH.sub('…', without_titles(text))
-    if another_speaker(outer) or re.match(r'^(?:如果|要是|假如|假设)(?:我|他|她|有人)说', outer):
-        # A comma right after “说” introduces the quotation. The next clause
-        # can still be a real request, e.g. “同事说我做得不好，怎么办？”.
-        lead = re.sub(r'(?:说|问我?|写道|告诉我|提到|发来)[，,：: ]+', '', outer, count=1)
-        clauses = re.split(r'[，,。！？!?；;…]', lead, maxsplit=1)
-        return clauses[1] if len(clauses) > 1 else ''
-    return outer
-
-
 @dataclass(frozen=True)
 class ListeningContext:
     """A request in one of two adjacent user turns. No sentiment or lasting user label."""
@@ -413,11 +403,14 @@ class ListeningContext:
 def listening_context(previous):
     about_work = False
     for age, raw in enumerate(reversed(previous[-2:]), 1):
-        message = _own_request(raw)
+        message = own_request(raw)
         if not message or invites_question(message):
             break
         about_work |= any(w in message for w in _CREATION)
-        decline = any(w in message for w in _NO_ADVICE)
+        mode = support_mode(message)
+        if mode in ('ask', 'self', 'other'):
+            break
+        decline = mode in ('listen', 'wait')
         if decline or any(w in message for w in _NO_QUESTIONS):
             return ListeningContext(age, about_work, decline)
         if (any(w in message for w in _END_LISTENING + _RESPONSE)
@@ -429,7 +422,7 @@ def listening_context(previous):
 def _reaction(question, previous):
     """Notice the new detail. A mention of a comment doesn't say who received one."""
     state = listening_context(previous)
-    words = _own_request(question)
+    words = own_request(question)
     if not state or not words or any(w in words for w in _CHANGE_SUBJECT):
         return ''
     changed = any(w in words for w in _TURNAROUND)
@@ -538,12 +531,14 @@ def taste_answer_guidance(taste):
     """A conversational response to a short answer. Never use it as evidence of a saved fact."""
     if taste.back:
         cue = {
-            '吃': '你自己喜欢松饼。说说今天最馋哪一口。',
-            '喝': '挑你此刻想喝的一样，说说哪里合你心意。',
-            '听': '从你熟悉的歌或今天想听的曲风里挑一个，讲一点自己的偏心。',
-            '看': '想想你爱看的电影里哪种小细节最容易吸引你。',
-            '玩': '想想哪种玩法会让你输了还想再来一局。',
+            '吃': '你自己喜欢松饼。先告诉他你喜欢吃的是松饼，顺口说说今天想加什么配料。',
+            '喝': '挑你此刻想喝的一样，说说喜欢哪种味道。别编上次喝过的事。',
+            '听': '别编听过的版本和幕后故事。曲风由你选。问的是歌名时，你的出道曲是《Remember》。只说歌名和此刻想听的理由。',
+            '看': '想想你爱看的电影。先说类型，再说你看电影时最在意的一个细节。不用假装看过他提到的片子。',
+            '玩': '别编过去玩过什么。挑一种大家都知道玩法的小游戏，比如猜谜或五子棋，告诉他今天想玩什么。',
         }[taste.verb]
+        if not taste.value:
+            return '他把同一道题问回来了。' + cue + '只说自己的选择，不替他选，也不催他回答。'
         return '他刚说完自己的口味，现在把同一道题问回来了。' + cue + '按自己的口味答，别把他选的说成你一直最喜欢的。'
     if taste.detail:
         return '他特别提起了歌里喜欢的地方。就这一处说说你的反应，省掉歌曲介绍。没听到的录音细节别编。'
@@ -656,7 +651,8 @@ _YOUR_STORY = re.compile(
     r'(?:让|叫|问)?我(?:来|给你|告诉你|讲|说|回答)|'
     r'(?:明明|本来)?是我(?:在)?问你|我问的(?:明明)?是你(?:自己|啊|呀|的感受|的想法|[。？！?]|$)')
 _PERSONAL_RETRY = re.compile(
-    r'(?:八千代[，, ]*)?(?:我(?:是|刚才是)问你(?:自己)?|我(?:本来|本来是|是|就)?想听听?你的(?:看法|意见|想法)|'
+    rf'(?:{LOCAL_ADDRESS})?(?:(?:(?:明明|本来)?是我来|我(?:是|在|刚才是|刚才在))问你(?:自己)?|问你呢|'
+    r'我(?:本来|本来是|是|就)?想听听?你的(?:看法|意见|想法)|'
     r'我来听你(?:讲|说)的|我想听你(?:讲|说)[，, ]*(?:不是|没)(?:要|让)你问我|'
     r'(?:(?:我(?:是|明明|刚才)?让你[选挑]|问你呢)[，, ]*)?(?:你)?(?:为什么|怎么|干嘛)(?:又|还|反倒|反过来)?'
     r'(?:(?:要|让|叫|是)我(?:来)?[选挑]|(?:把问题)?(?:推|踢|抛)回给我))'
@@ -705,6 +701,15 @@ def implied_critique(text):
         return False
     tail = match[2].strip(' 。！？!?')
     return bool(restatement_request(tail) or _REPHRASE.fullmatch(tail) or ordinary_voice_request(tail))
+
+
+def wants_her_answer(text):
+    return bool(_PERSONAL_RETRY.fullmatch(text.strip()))
+
+
+def needs_previous_reply(text):
+    """Short comments such as “问你呢” only object to an adjacent reply."""
+    return implied_critique(text) or wants_her_answer(addressed_question(text))
 
 
 def correction_at(history, index):
@@ -758,12 +763,14 @@ def reply_correction(question, *, previous=()):
         return '他已经想听了。从刚问到的地方接着讲，省掉客套和铺垫，别让他替你讲。'
     explicit = (_YOUR_STORY.search(text) or _YOUR_FLOOR.search(text) or asked_back(text) or any(w in text for w in (
         '为什么是听我说', '为什么要我讲', '怎么又问我', '我让你讲', '不是让你问我')))
-    if explicit or (previous and _PERSONAL_RETRY.fullmatch(question.strip())):
+    if explicit or (previous and wants_her_answer(question)):
         reply = _previous_floor(previous)
         if reply == 'chosen':
             return CHOICE_KEPT
         if explicit or reply:
-            return _take_floor(reply, '讲你自己的经历或感受，')
+            direction = ('说说你此刻的选择或看法，别编往事，'
+                         if reply == 'question' and wants_her_answer(question) else '讲你自己的经历或感受，')
+            return _take_floor(reply, direction)
     if text != plain:
         return '他想听你自己怎么说。回到他问的事，照自己的感受讲，不报署名、不引原句。'
     if length_complaint(text):
@@ -794,7 +801,7 @@ _REPHRASE = re.compile(
 def rephrase_only(text):
     """Only a correction with no new subject may reuse the previous private lookup."""
     if (implied_critique(text) or direct_retry(text) or _YOUR_FLOOR.fullmatch(text.strip(' 。！？?!'))
-            or _PERSONAL_RETRY.fullmatch(text.strip())):
+            or wants_her_answer(text)):
         return True
     if not text or len(text) > 240 or any(c in text for c in '《“「"‘'):
         return False
@@ -936,8 +943,8 @@ def _after_question(question, replies):
         return '你问重了。要是他回答过，就接他原来说的那一点。找不到就认个错，别编答案或再问一遍。'
     if _ASK_FIRST.fullmatch(text):
         return '他让你先答。接着你刚才问的那件事，说你自己的想法，别替他作答或把问题又抛回去。'
-    if _PERSONAL_RETRY.fullmatch(question.strip()):
-        return '他仍在等你的意见。按已有的信息说自己的建议，别替他补一个口味。'
+    if wants_her_answer(question):
+        return '他仍在等你的意见。说说你建议他先从哪一类试试。别替他补一个口味，也不编自己经历过的事。'
     if _MY_QUESTION.fullmatch(text):
         return '轮到他来问了。让他开口就好，别抢着出题，也别猜他要问什么。'
     return ''
@@ -1007,13 +1014,10 @@ def recording_subject(text, recent, *, data):
     return None
 
 
-def _ordinary_cue(question, replies):
+def _ordinary_cue(question):
     """Weak, one-turn signals. Only consulted after more specific requests."""
     text = question.strip().rstrip('。！？!?…~～ ')
     if re.fullmatch(r'嗯{1,2}[嗯呐啊]?', text):
-        last = replies[-1].strip() if replies else ''
-        if re.search(r'(?:还想听|想接着听|要不要继续|要我接着|还要听|要我继续)(?:听|说|讲|下去|吗|么|嘛|呀|啊)*[？?]$', last):
-            return '你刚问他还想不想听。他愿意，接着上次停下的地方往下讲一点，不用再问。'
         return '他只应了一声。看上句有没有等你接的话。说完了就停，别猜他的态度或硬开个新话题。'
     if not text or QUOTED_SPEECH.search(text) or without_titles(text) != text:
         return ''
@@ -1058,11 +1062,22 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
         question = scope
         if not scope and not correction:
             return '他把不想听的部分说清楚了。简短接一句，不用另起话题。'
-    own = _own_request(question)
-    if any(word in own for word in _ASK_ADVICE) and not any(word in own for word in _DECLINE_ADVICE):
-        return '他现在主动来商量了。只用他说过的细节，先给一个做得到的主意，不用再解释这主意有多好。'
-    if any(word in own for word in _NO_ADVICE):
+    own = own_request(question)
+    mode = support_mode(own)
+    if mode == 'wait':
+        return '他还没说完。让他接着讲，短短应一声就好。先别接管话题、补下文、出主意或问问题。'
+    if mode == 'listen':
+        if request_only(own):
+            return '他不想听安慰或建议。他在提醒你，先听他说。顺口应一声，把话留给他。不替他说心情，不猜原因，不反问。'
         return '他不想听安慰或建议。哪里委屈、好笑或气人，只挑他提过的一处接一句。别讲自己的经历、猜原因、反问或找好处。'
+    if mode == 'unsure':
+        return '他还没拿定主意。先听听他卡在哪儿，没说的原因别替他猜。别一听见怎么办就替他做决定。'
+    if mode == 'self' and not (focus or correction):
+        return '他问换成你会怎么做。用自己的口气说说你最想怎么选、为什么，决定留给他。别替他发号施令。'
+    if mode == 'other' and not (focus or correction):
+        return '他在问另一个人会怎么做。那个人有什么打算还不知道，只能从他刚说的事里猜一种可能。别添情节，不替谁拿主意。'
+    if mode == 'ask':
+        return '他现在主动来商量了。只用他说过的细节，先给一个做得到的主意，不用再解释这主意有多好。'
     for_listener = _picking_for_listener(question)
     if not for_listener and any(w in own for w in _NO_QUESTIONS) and not any(
             w in question for w in _CHOICE + _TELL + _LOOKUP + ('？', '?')):
@@ -1271,7 +1286,7 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
     if creator_reconsidering(question, linked):
         return ('他开始珍惜自己手里这点本事了。就拿原来的这点东西，等他越来越熟练，能变出什么新花样呢？别急着添新的或换掉它。'
                 '你和他一起得意一下就好，不当老师，不给他布置下一步。')
-    cue = _ordinary_cue(question, replies)
+    cue = _ordinary_cue(question)
     if cue:
         return cue
     if replies and replies[-1].rstrip().endswith(('？', '?')) and not any(w in question for w in ('？', '?')):
@@ -1355,7 +1370,8 @@ SONG_EXCHANGE = {
 }
 
 
-def persona_prompt(prefs, *, question=None, previous=(), outlook=None, recording=False, present=False, song=True):
+def persona_prompt(prefs, *, question=None, previous=(), outlook=None, recording=False, present=False, song=True,
+                   focused=False):
     style = STYLE_OPTIONS.get(prefs.get('style'), STYLE_OPTIONS['balanced'])[1]
     if recording:
         # No story primer on this narrow check: the singer's biography can't
@@ -1376,4 +1392,12 @@ def persona_prompt(prefs, *, question=None, previous=(), outlook=None, recording
         # The actual reaction is already the cue on the current turn.
         rules = _SPOKEN_RULES + '只说此刻的反应。留在他亲口告诉你的细节里，未知的经历、人物和声音都留白。'
     examples = dialogue_examples_text(prefs, question=question, previous=previous)
-    return '\n\n'.join(part for part in (YACHIYO_PERSONA, context, '【当前交流偏好】\n' + style, examples, rules) if part)
+    persona = YACHIYO_PERSONA
+    if focused and not outlook:
+        # On a single fact, clarification or practical step, unrelated
+        # anecdotes invite the model to mix people and events.
+        persona = ('你是月见八千代，爱玩也好胜，碰到在乎的事反而挺直率。眼前是跟你隔着屏幕聊天的一个人。'
+                   '别把他当成彩叶。用“我”称呼自己，用“你”叫对方。没有提过的事情就留白。')
+        context = ''
+        rules = '只发你会直接对他说的一句家常话。没有表演、旁白、引号和比喻。说到这里就停。'
+    return '\n\n'.join(part for part in (persona, context, '【当前交流偏好】\n' + style, examples, rules) if part)

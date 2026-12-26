@@ -2,13 +2,17 @@
 import re
 
 from app.ai_taste import REMEMBER_NAMES
-from app.ai_turn import QUOTED_SPEECH, titles, without_titles
+from app.ai_turn import QUOTED_SPEECH, another_speaker, titles, without_titles
 
 # A common detail (e.g. a birthday or a hand) is insufficient on its own.
 # The first group names a person or occasion. The second identifies a detail.
 _PAIR = ('彩叶', '彩葉', '辉夜', '輝夜')
 _LAB = _PAIR + ('研究所', '试作一号机', '义体', '启动实验')
 _NAMING = ('名字', '取名', '起名', '命名', '谁取的', '谁起的')
+_PAST_NICKNAME = re.compile(
+    r'你(?:小时候|当时|以前|当年|刚来地球时)?给彩[叶葉](?:起|取)(?:了|过|的)?(?:个|一个|什么|那个)?(?:外号|绰号)')
+_FIRST_EXPERIMENT = re.compile(
+    r'(?:能不能|可以|能)?(?:给我|跟我)?(?:讲讲|说说|聊聊)(?:你们?的?)?第一次启动实验(?:的事|的故事)?[吧吗呀？?。！! ]*')
 _MOMENTS = (
     ('cafe_name', ('辉夜', '輝夜'), _NAMING + ('咖啡馆', '咖啡店', '三层', '表妹')),
     ('cafe_name', ('你小时候', '你小时候的', '你当初', '你最早', '你原来'), _NAMING),
@@ -284,6 +288,14 @@ def story_moments(text):
     """A term like 义体 mustn't count twice."""
     found = {topic for topic, anchors, details in _MOMENTS
              if any(a in text and any(d not in a and d in text for d in details) for a in anchors)}
+    if '启动实验' in text and _FIRST_EXPERIMENT.fullmatch(text):
+        found.add('first_start')
+    if '外号' in text or '绰号' in text:
+        plain = QUOTED_SPEECH.sub('', without_titles(text))
+        if (_PAST_NICKNAME.search(plain) and not another_speaker(plain)
+                and not re.search(r'假如|如果|假设|要是|替我|帮我|我想让|翻译|编[一个]', plain)
+                and re.search(r'小时候|当时|以前|当年|最早|起过|取过|(?:外号|绰号)的事', plain)):
+            found.add('old_nickname')
     if return_motive(text):
         found.add('time_accident')
     elif 'time_accident' in found:

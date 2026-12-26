@@ -289,7 +289,11 @@ def typing_variants(row):
     ask = row['ask']
     yield '首尾空格', dict(row, ask=' ' + ask + ' ')
     bare = ask.rstrip('。！？!?')
-    if bare and bare != ask:
+    # In a one-syllable reply the question mark can be the whole distinction
+    # between asking for clarification and accepting the previous offer.
+    if re.fullmatch(r'(?:嗯+|啊|诶|咦|欸)[？?]+', ask):
+        yield '重复问号', dict(row, ask=ask + ask[-1])
+    elif bare and bare != ask:
         yield '省略末尾标点', dict(row, ask=bare)
     typed = ask.translate(_HALF_WIDTH)
     if typed != ask:

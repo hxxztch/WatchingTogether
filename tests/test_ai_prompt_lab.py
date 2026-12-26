@@ -16,6 +16,14 @@ from tools.yachiyo_prompt_scores import BLOCKERS, WEIGHTS, blank_review, evaluat
 
 
 class LabTests(unittest.TestCase):
+    def test_an_interjection_without_the_question_mark_is_a_different_answer(self):
+        rows, _ = lab.read_suite()
+        self.assertEqual(rows['X495']['prior'], rows['X496']['prior'])
+        variants = {item['ask'] for _, item in lab.typing_variants(rows['X496'])}
+        self.assertTrue({'嗯?', '嗯？？'} <= variants)
+        self.assertNotIn(rows['X495']['ask'], variants)
+        self.assertIn('好呀', {item['ask'] for _, item in lab.typing_variants(rows['X497'])})
+
     def test_replay_uses_real_assembly_but_no_provider_personal_profile_or_library(self):
         with ExitStack() as stack:
             for target in ('socket.socket.connect', 'app.ai_assistant._open_chat', 'app.ai_assistant.load',

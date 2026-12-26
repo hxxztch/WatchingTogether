@@ -46,6 +46,10 @@ class HandoffTests(unittest.TestCase):
             (PICK, '你挑，我放。', AGAIN, 0),
             (PICK, '你来挑吧。', '为什么又是我挑？', 0),
             (PICK, ASK, '问你呢，干嘛踢回给我？', 0),
+            (PICK, ASK, '小八，问你呢。', 0),
+            (PICK, ASK, '月见八千代问你呢？', 0),
+            (PICK, ASK, '明明是我来问你呀。', 0),
+            ('你喜欢喝什么？', ASK, '我在问你呢。', 1),
             ('你觉得这部结尾怎么样？', ASK, '我本来想听你的看法呀。', 1),
             ('我想听你讲讲为什么爱吃松饼。', '你先说说，你喜欢什么口味？', '我来听你讲的呀。', 1),
             ('讲讲《Remember》吧。', '等你想说的时候我再听你说。', '我想听你讲，不是要你问我。', 2),
@@ -64,6 +68,24 @@ class HandoffTests(unittest.TestCase):
                 self.assertNotIn('听完他的回答', packet[-1]['content'])
                 self.assertNotIn('承认自己接反了', packet[-1]['content'])
                 self.assertFalse(growth.proposals)
+
+    def test_a_short_reminder_needs_an_actual_adjacent_handoff(self):
+        prefs = dict(learning_mode='off', author_notes=False)
+        for q in ('小八，问你呢。', '明明是我来问你呀。', '我在问你呢。'):
+            for a in ('我选《云山》。', '我有点饿了。', '她问“你呢？”'):
+                self.assertFalse(correction_at(exchange(PICK, a, q), 2))
+            for key in ('web_search', 'local_reference'):
+                h = exchange(PICK, ASK, q)
+                h[1][key] = True
+                self.assertFalse(correction_at(h, 2))
+            for adjacent, gaps in ((False, ()), (True, (1,))):
+                g = GrowthTurn(q, prefs, previous_adjacent=adjacent)
+                request = messages_for(exchange(PICK, ASK, q), dict(prefs, _growth=g, _turn_gaps=gaps))
+                self.assertNotIn('《云山》', str(request))
+                self.assertFalse(any(cue in str(request) for cue in HANDOFFS))
+                self.assertFalse(g.proposals)
+        for q in ('听到同学问你呢？', '她说「问你呢」', '我在问你呢，算了，换个话题吧。'):
+            self.assertFalse(correction_at(exchange(PICK, ASK, q), 2))
 
     def test_listener_introductions_are_symmetric_and_do_not_invent_a_mistake(self):
         for intro in ('我只是个普通听众，我不是彩叶。', '我不是彩叶，我只是个普通听众。',
