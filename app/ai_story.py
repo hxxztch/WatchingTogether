@@ -14,6 +14,17 @@ _PAST_NICKNAME = re.compile(
     r'你(?:小时候|当时|以前|当年|刚来地球时)?给彩[叶葉](?:起|取)(?:了|过|的)?(?:个|一个|什么|那个)?(?:外号|绰号)')
 _FIRST_EXPERIMENT = re.compile(
     r'(?:能不能|可以|能)?(?:给我|跟我)?(?:讲讲|说说|聊聊)(?:你们?的?)?第一次启动实验(?:的事|的故事)?[吧吗呀？?。！! ]*')
+_STAGE_NERVES = re.compile(
+    r'(?:那|你呢|[，,？? ]){0,4}(?:你(?:自己|也|会|有过|有没有|有没有过|真的|在){0,5}'
+    r'(?:(?:登台|上台|演出)前(?:也|会|有点|觉得){0,3}(?:紧张|怯场)|怯场)|'
+    r'(?:登台|上台|演出)前[，, ]*你(?:自己|也|会|有没有|有过|觉得|有点){0,4}(?:紧张|怯场))'
+    r'(?:过|的时候|过的时候)?(?:吗|么|嘛)?')
+_STAGE_TURN = r'(?:那|所以|[，, ]){0,3}(?:你(?:当时|那时|那时候|后来)?|(?:当时|那时|那时候|后来)你?)?'
+_STAGE_TOLD = re.compile(
+    _STAGE_TURN + r'(?:是)?'
+    r'(?:(?:跟|和|对)谁(?:说|讲)(?:了|过|的|过的)?|告诉(?:了|过)?谁(?:了|的)?)')
+_STAGE_WORRY = re.compile(
+    _STAGE_TURN + r'(?:为什么(?:会)?(?:紧张|怕)|(?:是|最|在|到底){0,3}担心什么)')
 _SHORE_TELL = re.compile(
     r'(?:(?:能不能|能|可以)?(?:给我|跟我)?(?:说说|讲讲|聊聊)|我想听你?(?:说说|讲讲|聊聊)?)'
     r'(?:你在|在)?海边(?:碰见的|遇到的|见到的|认识的|的)?那(?:个|位)?(?:小?孩子|小朋友)(?:的事|的故事)?')
@@ -54,6 +65,15 @@ def close_story_question(message, previous):
     if not q or len(q) > 80:
         return ''
     recent = [plain(text) for text in previous[-2:]]
+    if _STAGE_NERVES.fullmatch(q):
+        return 'stage_nerves'
+    # A question about her own stage fright establishes this memory.
+    # A listener who has simply mentioned their first show does not.
+    if _STAGE_TOLD.fullmatch(q) or _STAGE_WORRY.fullmatch(q):
+        if len(recent) == 2 and (_STAGE_WORRY.fullmatch(recent[-1]) or _STAGE_TOLD.fullmatch(recent[-1])):
+            recent.pop()
+        if recent and _STAGE_NERVES.fullmatch(recent[-1]):
+            return 'stage_listener' if _STAGE_TOLD.fullmatch(q) else 'stage_worry'
     if _SHORE_TELL.fullmatch(q):
         return 'shore_child'
     if _SHORE_ASK.fullmatch(q):

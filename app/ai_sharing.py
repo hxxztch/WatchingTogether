@@ -1,7 +1,32 @@
-"""What the listener has actually described about a film, an image or a sound."""
+"""What the listener actually said, including descriptions of pictures and sounds."""
+from dataclasses import dataclass
 import re
 
 from app.ai_turn import QUOTED_SPEECH, another_speaker, direct_request
+
+
+def short_statement(raw):
+    """A positive match still requires the entire remaining clause."""
+    text = raw.strip()
+    if len(text) > 100 or re.search(r'[？?《》\n]', text) or QUOTED_SPEECH.search(text):
+        return ''
+    return text.rstrip('。！!~～啊呀啦呢哦… ')
+
+
+@dataclass(frozen=True)
+class ListenerFact:
+    """A requested detail from this conversation. Neither field is a stored memory.
+
+    The field name identifies what the question asks for. Keep the answer out of
+    the instruction so a model can distinguish the two speakers more easily.
+    """
+    field: str
+    value: str
+    cue: str = ''
+
+    def prompt(self):
+        cue = '他在问自己' + self.field + '。用“你”开头，直接说他告诉过你的那一点。只说一句陈述句。'
+        return self.cue or cue, {self.field: self.value}
 
 
 _DAY = r'(?:刚刚?|刚才|今天|昨天|昨天晚上|昨晚|前天|上周末|周末|(?:上周|周|星期)[一二三四五六日天])'

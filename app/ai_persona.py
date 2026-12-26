@@ -20,7 +20,7 @@ from app.ai_turn import (LIGHT_TOPIC, QUOTED_SPEECH, addressed_question, asked_b
                          quoted_translation, reference_scope, singing_now, titles, topic_transition, without_declined_detail,
                          without_titles)
 from app.ai_voice import (direct_retry, feedback, floor_reply, invites_question, ordinary_voice_request,
-                          requests_question_list, requests_question_set)
+                          requests_question_list, requests_question_set, slow_questions)
 
 CHARACTER_NAME = '八千代'
 
@@ -102,6 +102,21 @@ _INTERESTS = (
     (('电影', '看片', '片尾', '结局', '配角', '主角', '镜头'), '你有时看完电影会对一个小配角更感兴趣。想象一下，要是让这个人当主角会怎么样。'),
     (('制作', '创作', '作品', '画', '手工', '发明'), '一个人兴冲冲做个只有自己用得上的小玩意，你也会觉得有意思。你有点想跟他一起发明一个。'),
 )
+# Possible experiments for the present conversation, not additional lore.
+_IDEAS = {
+    '配乐': (('杯子', '水杯', '水位', '旋律'), '拿两个装了水的杯子敲敲看'),
+    '比赛': (('一笔', '月亮', '画圆'), '和他比比谁能用一笔把月亮画得更圆'),
+    '吃': (('地图', '咸的', '甜的'), '把喜欢的点心画成一张地图，甜的和咸的涂不同颜色'),
+    '电影': (('出场', '龙套'), '给电影里只露了一面的配角想一个帅气的出场动作'),
+    '制作': (('折纸', '帽子', '指尖'), '用一张纸折一顶小到只能戴在指尖的帽子'),
+}
+_RECENT_INTEREST = re.compile(
+    r'(?:那|这次|换|轮到|请|[，, ]){0,4}(?:你(?:自己|来|先){0,2}(?:说|聊|讲)(?:一?件|一?个|点)?你?|'
+    r'(?:我想听|想听听?|讲讲|说说|聊聊)你)(?:自己)?(?:最近|现在|这几天|眼下)'
+    r'(?:最|挺|有点|很)?(?:感兴趣|觉得有趣|想试试?|想尝试|在好奇)的一?件?小?事[情儿]?[吧呀啊呢。！？?!~～ ]*')
+_OWN_BIT = re.compile(r'(?:那|就|我|还|这次|[，, ]){0,4}想听听?你自己的(?:小?事[情儿]?|想法)[吧啊呀呢。！？?!~～ ]*')
+_WHY_ASK = re.compile(
+    r'你(?:刚才|刚刚)?(?:为什么|为啥|怎么)(?:会|突然|忽然){0,2}问我(?:这个|这件事|这个问题)[呀啊呢。！？?!~～ ]*')
 _CHOICE = ('你选', '你来选', '你挑', '你来挑', '你决定', '你定吧', '你更想', '你更喜欢', '你想看', '你自己想看', '你最想',
            '选哪个', '选哪部', '挑哪个', '看哪部', '看什么片', '想看什么电影')
 _FOR_LISTENER = ('帮我挑', '替我挑', '给我挑', '帮我选', '替我选', '给我选', '给我推荐', '推荐一部',
@@ -145,6 +160,18 @@ _SIGN_OFF = re.compile(r'(?:(?:八千代|小八)[，、, ]*)?(?:那|好|今天|�
                        r'(?:[，, ]*(?:八千代|小八))?[啊呀哇啦。！!~～… ]*')
 _BACK = re.compile(r'(?:(?:八千代|小八|好啦|好了)[，, ]*)?我(?:又|已经|终于|刚|可算)?'
                    r'回来[了啦咯喽][哦呀啦啊喽哟。！!~～… ]*')
+_LEAVING = re.compile(
+    r'(?:那|好啦|好吧|[，, ]){0,3}我(?:现在|先|要|得|就|差不多|也){0,4}(?:走|下线|出门)[了啦咯喽][。！!~～… ]*')
+_COMING_BACK = re.compile(
+    r'(?:我|那|先|[，, ]){0,3}(?:等一?会儿?|待会儿?|一会儿?|等我(?:吃完|忙完|回来|下课|下班))'
+    r'(?:我|再|就|还|[，, ]){0,4}(?:回来|来找你|找你聊(?:天)?|跟你聊)[啊呀啦吧哦。！!~～… ]*')
+_THANKS = re.compile(
+    r'(?:(?:今天|今晚|刚才|小八|八千代)[，, ]*){0,2}'
+    r'(?:(?:真的|很|特别)?(?:谢谢|多谢)(?:你|小八|八千代)?'
+    r'(?:(?:今天|今晚|刚才)?(?:听我[说讲](?:完|这些)?|陪我(?:说话|聊(?:天)?)?)'
+    r'(?:了?(?:这么久|这么多|那么久|那么多|一会儿?))?)?'
+    r'|你?(?:听我[说讲]完?|陪我(?:说话|聊(?:天)?))[，, ]*(?:谢谢|多谢)(?:你|小八|八千代)?)'
+    r'[啊呀啦哦了。！!~～ ]*')
 _NO_RECAP = re.compile(r'(?:(?:其实|我|刚才|也|又|并|就|真的|[，, ]){0,5}(?:没想让你|不是让你|不需要你|没说要你|没让你)|'
                        r'你?(?:先)?(?:不用|别|不要|不必))(?:再|又|重新)?(?:从头|从一开始)(?:再|重新)?[讲说]一?[遍次]?'
                        r'[的啊呀吧啦哦了。！!~～… ]*')
@@ -212,6 +239,12 @@ def pauses_story(text):
     return bool(_quiet_kind(text, _quiet_parts(text)))
 
 
+def asked_for_company(text):
+    """Asking to be alone is different from asking for quiet company."""
+    plain = _quiet_clauses(text)
+    return _quiet_kind(plain, _quiet_parts(plain)) == 'company'
+
+
 def _spoken_pair(text, first, *seconds):
     """Recognize both clauses before inferring an unwritten pause. Guidance only."""
     lead = first.match(text)
@@ -245,7 +278,7 @@ def quiet_guidance(question, previous=()):
         return ''
     kind = _quiet_kind(plain, parts)
     if kind == 'company':
-        return '他想让你陪一会儿。把你愿意陪他的心情说成一句家常话，让他自己决定什么时候再开口。别趁机追问、劝他或接着讲故事。'
+        return '他想让你陪一会儿。让他自己决定什么时候再开口。你很乐意，只说愿意陪着他就好。'
     if kind == 'quiet':
         return '他想安静一会儿。轻轻应一句完整的话就好。让他自己决定什么时候再开口，不问原因，也不用交代你会等多久。'
     if kind == 'pause':
@@ -303,8 +336,20 @@ def brief_contact(question):
         return '他最近在听一首歌。只知道歌名，别假装听过。好奇的话可以问他喜欢这首歌的什么地方。'
     if re.fullmatch(r'(?:我|今天|今晚|下班|放学|终于|总算|可以|能){1,6}早一?点(?:回家|到家)了[！!。~～ ]*', plain):
         return '他今天终于能早点回家了。替他高兴一下，多出来的时间由他自己安排。说一句就好，不用发出邀请。'
+    if _LEAVING.fullmatch(plain) or ('回头见' in plain and _SIGN_OFF.fullmatch(plain)):
+        return '你也期待下次聊天。愉快地道个别，三个字。'
     if _SIGN_OFF.fullmatch(plain):
+        if '晚安' in plain:
+            return '他准备走了。跟他道个别，说晚安，再祝他做个好梦。'
         return '他准备走了。跟他道个别，话停在这里。只回一个简短的祝福或招呼，不另约时间地点。'
+    if _COMING_BACK.fullmatch(plain):
+        return '他是暂时离开，等会儿回来。就回他一声好。'
+    if _THANKS.fullmatch(plain):
+        if '听我' in plain or '陪我' in plain:
+            return '你听见一个真心的谢谢。你也想说很高兴能听他说话。只有短短一句。'
+        return '你向他说一声不用客气。就几个字。'
+    if slow_questions(plain):
+        return '他刚说别问太多。你答应他，先不问了。只说几个字。'
     if _BACK.fullmatch(plain):
         return '他回来跟你打招呼了。高兴地欢迎他回来，一句就好。别猜他刚才去了哪或做完了什么。'
     if _NO_RECAP.fullmatch(plain):
@@ -947,10 +992,14 @@ def _take_floor(reply, direction):
     return cue
 
 
-def _new_interest(question, recent, comparing):
+def _new_interest(question, recent, comparing, *, idea=False):
     available = _INTERESTS
     for message in recent:
-        unused = [item for item in available if not any(w in message for w in item[0])]
+        unused = []
+        for tags, prompt in available:
+            markers = tags + _IDEAS[tags[0]][0] if idea else tags
+            if not any(w in message for w in markers):
+                unused.append((tags, prompt))
         if not unused:
             break
         available = unused
@@ -958,6 +1007,31 @@ def _new_interest(question, recent, comparing):
     # different topics. The isolated generator never changes everyday randomness.
     chooser = random.Random(repr((question, recent))) if comparing else random
     return chooser.choice(available)
+
+
+def light_invitation(question):
+    return bool(LIGHT_TOPIC.search(question) or ('别的' in question and _NEXT_TOPIC.fullmatch(question.strip())))
+
+
+def _idea(question, recent, comparing):
+    tags, _ = _new_interest(question, recent, comparing, idea=True)
+    return _IDEAS[tags[0]][1]
+
+
+def personal_idea(question, previous, last_reply, *, comparing=False):
+    """Share one small curiosity, without inventing a shared experience."""
+    def invited(text, before):
+        return _RECENT_INTEREST.fullmatch(text) or (
+            before and _OWN_BIT.fullmatch(text) and topic_transition(before[-1]) == 'next'
+            and light_invitation(before[-1]))
+
+    if invited(question, previous):
+        plan = _idea(question, [last_reply, *reversed(previous)], comparing)
+        return '你眼下很想试的这一件小事，是' + plan + '。只说你想试试什么。'
+    if (previous and last_reply and _WHY_ASK.fullmatch(question)
+            and invited(previous[-1], previous[:-1])):
+        return '你想让他一起出点子，觉得两个人更好玩。用“想”开头。简短说出自己的心思。'
+    return ''
 
 
 def _initiative(question, previous, replies, full_message, *, comparing=False, set_aside=()):
@@ -974,12 +1048,12 @@ def _initiative(question, previous, replies, full_message, *, comparing=False, s
     # Recently closed topics can rule out an interest locally without sending
     # the contents to the provider or treating the last reply as a question.
     recent.extend(set_aside)
-    tags, interest = _new_interest(question, recent, comparing)
+    if topic_transition(question) == 'next' and light_invitation(question):
+        return ('这次由你开头。换个没聊过的方向。你突然想' + _idea(question, recent, comparing) +
+                '。用“我想”开头，一小句说这个念头。')
+    _, interest = _new_interest(question, recent, comparing)
     if _WISH_TODAY.fullmatch(question.strip()):
         return ('他想听你今天的兴致。' + interest + '只说自己眼下想做的一件小事。别替他安排，也别说已经做过。')
-    if topic_transition(question) == 'next' and LIGHT_TOPIC.search(question):
-        return ('这次由你开头。换个没聊过的方向。聊聊' + tags[0] +
-                '。说一件你此刻想试的小事。只说自己的愿望，不编过去，不布置任务。')
     opener = '他觉得无聊。你有个小主意，试不试随他。' if bored else '这次由你开头。换个没聊过的方向。'
     return (opener + interest +
             '用一句话说个你想试的玩法。只是假设，没有真的听见、看见或做过什么。别编现场或往事，别列话题。')

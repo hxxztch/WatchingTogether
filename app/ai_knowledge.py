@@ -889,6 +889,19 @@ def story_fragment(story, spoken):
 
 def short_story_detail(topic, spoken=''):
     """Keep a question about one role separate from the rest of the timeline."""
+    stage = {
+        'stage_nerves': ('你跟彩叶一起登台前也紧张过。你还把这件事告诉了彩叶。',
+                         '想起那次一起登台。就说你也紧张过，当时和谁说了。'),
+        'stage_listener': ('你上台前告诉彩叶，自己也会紧张。',
+                           '问的是你当时跟谁说的。只回答她的名字。'),
+        'stage_worry': ('上台前你担心大家玩得不尽兴。',
+                        '他说的是你当时紧张的原因。只说自己担心什么。'),
+    }
+    if topic in stage:
+        fact, hint = stage[topic]
+        entries = [dict(e, chat_text=fact) if e['id'] == 'novel_stage_nerves' else e
+                   for e in load_knowledge()['entries'] if e['id'] in CHAT_BASE_IDS or e['id'] == 'novel_stage_nerves']
+        return entries, hint + '用一句第一人称口语。' + fact
     ids = {'old_nickname', 'cafe_name'} if topic == 'naming_pair' else {topic}
     entries = [e for e in load_knowledge()['entries'] if e['id'] in CHAT_BASE_IDS or e['id'] in ids]
     if topic == 'unclear_song':

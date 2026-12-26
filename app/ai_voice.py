@@ -202,7 +202,7 @@ _PAIR_CRITIQUE = re.compile(r'(?:你…我…|我…你…)[，,。 ]*(?:这[么
 _RESET = ('恢复默认语气', '恢复原来的说话方式', '还是按原来的方式聊', '之前的聊天偏好作废')
 _ASK_AGAIN = re.compile(r'你?可以(?:再|继续)?(?:反问|追问|问)我(?:问题)?了?[吧呀啊啦哦～~]*')
 QUESTION_BURST = (r'(?:一次性?|一口气|一下子?|一句话|连续|接连)(?:连问|问)了?我?'
-                  r'(?:那么多|这么多|太多|好几|一堆|一串|两|三|[2-9])个?问题')
+                  r'(?:(?:那么多|这么多|太多)(?:个?问题)?|(?:好几|一堆|一串|两|三|[2-9])个?问题)')
 _SINGLE_QUESTION = re.compile(
     r'(?:(?:每次|一次|一回|一轮)?(?:只|就|最多)?问我?一个问题|问题一个一个(?:地)?问|一个问题一个问题(?:地)?问|'
     r'(?:别|不要)(?:再|总是?|老是?)?' + QUESTION_BURST + r')(?:就行|就好|就够了?)?')
@@ -217,6 +217,14 @@ def _question_pace(command):
     if _ALLOW_SEVERAL.fullmatch(command):
         return False
     return None
+
+
+def slow_questions(text):
+    """A request to ease off now does not by itself establish a saved habit."""
+    command = text.strip().rstrip('吧呀啊啦哦～~。！! ')
+    return command.startswith(('别', '不要')) and _question_pace(command) is True
+
+
 _CHECK_PERMISSION = re.compile(r'\s*(?:[?？]|[，,]\s*(?:对吗|对吧|对不对|是吗|是吧|是不是|真的|难道|可以吗|行吗))')
 _SKIP = ('原话', '原文', '原句', '台词', '造句', '我说过', '怎么回', '怎么答')
 

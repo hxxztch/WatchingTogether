@@ -9,7 +9,7 @@ from app.ai_assistant import messages_for
 from app.ai_edition import Preview
 from app.ai_growth import GrowthTurn
 from app.ai_memory_store import MemoryStore
-from app.ai_persona import quiet_guidance
+from app.ai_persona import personal_idea, quiet_guidance
 from app.ai_providers import PROVIDERS
 from app.ai_reply import continue_reply, reply_interruption
 from app.ai_trial import trial_route
@@ -532,6 +532,35 @@ class QuietConversation(unittest.TestCase):
         cue = self.packet('你接着讲。', origin + pair('请翻译“我想听《Remember》”。', '示例译文'))
         self.assertIn('别续写成原文', cue)
         self.assertFalse(self.growth.references.knowledge)
+
+    def test_a_fresh_idea_is_hers_to_try_without_a_fictional_backstory(self):
+        light = '聊件好玩的吧。'
+        mine = '我想听你自己的事。'
+        open_ask = '换你讲件最近感兴趣的小事。'
+        why = '你刚才为什么突然问我这个？'
+        history = pair(light, '我想听听装了水的杯子会发出什么声音。')
+        callback = history + pair(mine, '昨天我在花园碰到一只红狐狸。')
+        for preview in (True, False):
+            self.assertIn('换个没聊过的方向', self.packet(light, BEFORE, preview=preview))
+            self.assertNotIn('护目镜', self.text)
+            hint = self.packet(mine, history, preview=preview)
+            self.assertIn('眼下很想试的这一件小事', hint)
+            self.assertNotIn('杯子', self.text)
+            self.assertIn('眼下很想试的这一件小事', self.packet(open_ask, [], preview=preview))
+            self.assertIn('你想让他一起出点子', self.packet(why, callback, preview=preview))
+            self.assertNotIn('红狐狸', self.text)
+            self.assertFalse(self.growth.references.knowledge or self.growth.proposals)
+            self.assertIn('他准备走了。跟他道个别', self.packet('晚安小八。', callback, preview=preview))
+            self.assertNotIn('红狐狸', self.text)
+        self.assertEqual(self.packet(open_ask, history, preview=True), self.packet(open_ask, history, preview=True))
+        for query in ('你最近做过什么？', '我想听听她的事。', '我朋友说“换你讲件最近感兴趣的小事”。',
+                      '讲讲你以前的事。', '想听你讲讲最近感兴趣的书。', '先别讲你的事了。', mine):
+            self.assertFalse(personal_idea(query, [], ''), query)
+        for flags in (dict(gaps=(1,)), dict(gaps=(2,)), dict(adjacent=False)):
+            self.assertNotIn('你想让他一起出点子', self.packet(why, callback, **flags))
+        for prev in ([], BEFORE, pair(light, '检索结果', web_search=True)):
+            self.assertNotIn('眼下很想试的这一件小事', self.packet(mine, prev))
+            self.assertNotIn('你想让他一起出点子', self.packet(why, prev))
 
     def test_resume_does_not_take_over_media_quotes_or_specific_followups(self):
         for q in ('小八，你接着讲吧。', '我想接着听。', '好了，接着说。', '我回来了，接着刚才的讲。'):
