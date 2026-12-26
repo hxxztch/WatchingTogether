@@ -1,6 +1,7 @@
 """Recognise the speaker's request without inferring a lasting mood or preference."""
 import re
 
+from app.ai_sharing import refers_to_contact
 from app.ai_turn import QUOTED_SPEECH, another_speaker, without_titles
 
 
@@ -111,7 +112,7 @@ _UNKNOWN = re.compile(
     r'我(?:也|还)?(?:没(?:有)?(?:听明白|弄清楚|问清楚|搞清楚)|不知道|不清楚)'
     r'(?:[他她]们)?(?:为了什么|为什么|怎么了|怎么回事|发生了什么|原因)(?:吵架|闹别扭|闹矛盾)?')
 _WISH = re.compile(
-    rf'(?:刚才|后来|其实|结果)?我?(?P<who>{_FRIEND})(?:后来|自己|刚刚?|又)?(?:跟我|和我|亲口)?'
+    rf'(?:刚才|后来|其实|结果)?我?(?P<who>{_FRIEND})(?:后来|自己|刚刚?|又)?(?P<direct>跟我|和我|亲口)?'
     r'(?:说|告诉我)[，,:： ]*(?P<quote>[“「"]?)(?P<subject>[他她我]?)(?:现在|今天|暂时|这会儿)?(?:只|就)?(?:想|要)?(?:先)?'
     r'(?:(?P<alone>(?:一个人|自己)(?:静一?静|待一?会儿?|安静一?会儿?)|静一静|不想被打扰|不想聊天)'
     r'|(?P<company>找个人?聊(?:聊|天|两句|一会儿?)|找个人?说说话|有人陪(?:陪|一会儿?)?|(?P<with_me>跟我聊(?:聊|两句|天)))'
@@ -137,9 +138,27 @@ def _wish(raw):
     if match['quote']:
         if match['subject'] not in ('', '我') or match['write'] or match['with_me']:
             return None
-    elif match['subject'] not in ('', match['who']) or match['recipient'] not in (None, match['who']):
+    elif match['recipient'] not in (None, match['who']):
         return None
+    elif match['subject'] not in ('', match['who']):
+        if (not match['direct'] or match['who'] in ('她', '他') or match['subject'] not in ('她', '他')
+                or not refers_to_contact(match['subject'], match['who'])):
+            return None
     return match
+
+
+def request_for_space(previous):
+    """Return the speaker and the offset of the request before any contact question."""
+    if not previous:
+        return '', 0
+    contact = _CONTACT.fullmatch(previous[-1].strip().rstrip('。？！!?…~～ '))
+    if contact:
+        previous = previous[:-1]
+    wish = _wish(previous[-1]) if previous else None
+    if wish and wish['alone'] and (not contact or contact['who'] == wish['who']):
+        speaker = wish['subject'] if wish['subject'] in ('他', '她') else wish['who']
+        return speaker, len(previous) - 1
+    return '', 0
 
 
 def other_person_turn(question, previous, *, can_ask):

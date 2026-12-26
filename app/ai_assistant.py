@@ -7,6 +7,7 @@ import urllib.request
 
 from app.config import load, save
 from app.ai_artwork import artwork_turn, drawing_update, guessing_artwork
+from app.ai_comments import comment_turn, guessing_comment
 from app.ai_author import trial_notes
 from app.ai_authorship import draft_feedback, feedback_mode
 from app.ai_creations import draft_reply, draft_step
@@ -24,7 +25,8 @@ from app.ai_social import declines_name, hurt_by_name, quiet_aside, social_turn
 from app.ai_experiences import choice_followup, experience_question, past_actions, progress_question
 from app.ai_growth import GrowthTurn, References
 from app.ai_ideas import idea_detail, idea_step, quiet_company
-from app.ai_feelings import shared_laughter
+from app.ai_feelings import question_after_relief, shared_laughter
+from app.ai_first_reply import asks_first_reply, first_reply, postscript, returns_to_post
 from app.ai_naming import naming_turn
 from app.ai_invitation import answer_to_offer, repeated_offer, short_assent
 from app.ai_support import ACTION_QUERY, practical_advice
@@ -41,7 +43,7 @@ from app.ai_reply import continue_reply, recording_reply, spoken_text
 from app.ai_snacks import flavour_reveal, her_snack_choice, shared_food, snack_followup, snack_turn
 from app.ai_song_exchange import asks_giver, gift_after_pick, listener_song_title, song_link
 from app.ai_song_listening import her_song_pick, singing_aside, song_chat
-from app.ai_story import STORY_SCENES, close_story_question, song_followup
+from app.ai_story import STORY_SCENES, close_story_question, mistake_guidance, song_followup
 from app.ai_taste import (drink_exchange, paired_tastes, recent_meal_choice, returning_taste, short_taste_answer,
                           topping_guess, ungrounded_question, work_invitation)
 from app.ai_turn import (RECENT_MESSAGES, active_request, addressed_question, correction_subject, current_topic,
@@ -60,6 +62,7 @@ from app.ai_persona import (SONG_EXCHANGE, CHOICE_KEPT, INFERENCE_CORRECTION, LI
                             search_followup, song_impression, taste_answer_guidance,
                             STYLE_OPTIONS, TURN_REMINDER, turn_guidance, work_question_guidance)
 from app.ai_knowledge import (CHAT_BASE_IDS, continued_story, food_preference, food_story_scope, knowledge_text, load_knowledge,
+                              opening_event,
                               select_knowledge_entries, short_story_detail, song_exchange_entries, song_opening, story_fragment,
                               story_focus, wants_sources)
 
@@ -574,15 +577,21 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
             listening += '只确认你刚说的那一项。未知的内容和理由都不用补。'
         growth.skip_nomination()
     last_reply = replies[-1] if (neighbours and replies and session[-2]['content'] == replies[-1]) else ''
-    response = suggestion = step = laughter = ''
+    response = suggestion = step = shared_moment = ''
     fact = authored or naming
     data = names
     update = None
     new_question = ''
     clarified = False
     if not (fact or special_request or style_only or after_search or retry or event_reply):
-        laughter = shared_laughter(question, neighbours)
-        fact = laughter or flavour_reveal(question, neighbours) or topping_guess(question, neighbours)
+        shared_moment = shared_laughter(question, neighbours)
+        if not (shared_moment or moving_on or redirected or growth.ask or growth.proposals):
+            shared_moment = question_after_relief(question, neighbours, can_ask='no_questions' not in voice)
+        if (not (shared_moment or taste or moving_on or redirected or growth.ask or growth.proposals or (scene and scene[0]))
+                and (post := returns_to_post(question))):
+            previous = _neighbours(session, previous_questions, prefs, growth, retry, limit=9)
+            shared_moment = postscript(post, previous)
+        fact = shared_moment or flavour_reveal(question, neighbours) or topping_guess(question, neighbours)
         if (not (fact or listening or growth.ask or growth.proposals) and redirected
                 and film_invitation(addressed) and film_invitation(question)):
             fact = pick_together(question, ())
@@ -591,6 +600,9 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                 fact = media_turn(question, neighbours, can_ask='no_questions' not in voice)
             elif sound_guess(question, neighbours):
                 fact, data = sound_turn(question, neighbours)
+            elif guessing_comment(question):
+                previous = _neighbours(session, previous_questions, prefs, growth, retry, limit=9)
+                fact, data = comment_turn(question, previous, can_ask=False)
             elif guessing_artwork(question):
                 previous = _neighbours(session, previous_questions, prefs, growth, retry, limit=9)
                 fact, data = artwork_turn(question, previous, can_ask='no_questions' not in voice)
@@ -729,7 +741,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
             turns = turns[-1:]
             growth.skip_nomination()
     social = None
-    if not (special_request or style_only or event_reply or laughter or retry or after_search
+    if not (special_request or style_only or event_reply or shared_moment or retry or after_search
             or moving_on or correction or redirected or resume):
         social = social_turn(question, neighbours, data=load_knowledge(), reply=last_reply)
         # A separate preference or correction in the same message must keep
@@ -802,8 +814,22 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
             focus = story_focus(prior, entries)
     opening = None
     song_fact = False
-    if not (special_request or style_only or listening or recalling or recording or retry
-            or moving_on or redirected or 'present' in voice):
+    can_follow_story = not (special_request or style_only or listening or recalling or recording or retry
+                            or moving_on or redirected or 'present' in voice)
+    if can_follow_story and not after_search:
+        detail = mistake_guidance(question, neighbours)
+        topic = 'taking_care'
+        if not detail and asks_first_reply(question):
+            topic = 'first_site'
+            nearby = _neighbours(session, previous_questions, prefs, growth, retry, limit=8)
+            detail = first_reply(question, nearby)
+        if detail and (opening := opening_event(prefs, topic)):
+            fact = listening = detail
+            turns = turns[-1:]
+            focus = ''
+            can_recall = False
+            growth.skip_nomination()
+    if can_follow_story and not opening:
         # Earlier assistant text can identify who is being discussed, never
         # establish a song or contribute facts to the retrieved reference.
         carried = subjects[-2:] if any(e['id'] in ('remember', 'remember_memory', 'remember_story')

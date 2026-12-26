@@ -11,6 +11,7 @@ _MADE = re.compile(
     rf'(?:(?:说起来|对了|对啦|说到这个|今天|刚才)[，, ]*)?我(?:刚刚?|今天|自己|亲手|刚才|终于|又){{0,2}}'
     rf'(?:画|做|设计)(?:[好完]了?|了)'
     rf'(?:一?[张幅个份])?(?P<work>{_PIECE})')
+_ARTIST = re.compile(rf'(?:其实)?画(?:这[幅张]|那[幅张])?(?P<work>{_PIECE})的人是我')
 _HIDDEN = re.compile(r'我(?:还|都|又|可|明明|根本){0,3}没(?:有)?(?:给你看过?|发给你|发过来|给你发过?)(?:呢|呀|啊)?')
 _SIGHT = re.compile(
     rf'那?(?:(?:这[张幅]|我的){_PIECE})?(?:你|小八)(?:真的?|已经|能不能|能|现在|真能){{0,3}}'
@@ -72,6 +73,10 @@ def _asking(raw):
     return bool(re.search(r'[？?]|[吗嘛么][。！!~～… ]*$', raw.rstrip()))
 
 
+def _made(text):
+    return _MADE.fullmatch(text) or _ARTIST.fullmatch(text)
+
+
 def art_followup(question):
     text = _text(question)
     return bool(text and any(p.fullmatch(text) for p in (
@@ -88,7 +93,7 @@ def guessing_artwork(question):
 def drawing_update(raw):
     """Sharing progress can use her ordinary speaking voice."""
     text = _text(raw)
-    return bool(_MADE.fullmatch(text) or _LATER.fullmatch(text) or _MISSING.fullmatch(text))
+    return bool(_made(text) or _LATER.fullmatch(text) or _MISSING.fullmatch(text))
 
 
 @dataclass
@@ -109,7 +114,7 @@ def _drawing(previous):
     for raw in previous:
         text = _text(raw)
         asking = _asking(raw)
-        if not asking and (made := _MADE.fullmatch(text)):
+        if not asking and (made := _made(text)):
             item = _Drawing(made['work'])
         elif (_SIGHT.fullmatch(text) or _GUESS.fullmatch(text)) and '我画' in text:
             item = item or _Drawing('画')
@@ -151,7 +156,7 @@ def _drawing(previous):
 def artwork_turn(question, previous, *, can_ask):
     text = _text(question)
     asking = _asking(question)
-    if not asking and (made := _MADE.fullmatch(text)):
+    if not asking and (made := _made(text)):
         lead = '他画了' + made['work'] + '，你听他说起，没见过画面。'
         if can_ask:
             return lead + '你好奇他画了什么。只用一个问号。', {}

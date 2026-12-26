@@ -18,7 +18,7 @@ from app.ai_story import (REGRET_SCENES, STORY_SCENES, before_departure, names_r
 from app.ai_support import own_request, request_only, support_mode
 from app.ai_taste import REMEMBER_NAMES
 from app.ai_turn import (LIGHT_TOPIC, QUOTED_SPEECH, addressed_question, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
-                         denied_inference, describes_someone_remembering, direct_request,
+                         defers_answer, denied_inference, describes_someone_remembering, direct_request,
                          expand_previous, invites_guess, length_complaint, length_request, mistaken_listener,
                          quoted_translation, reference_scope, singing_now, titles, topic_transition, without_declined_detail,
                          without_titles)
@@ -1236,6 +1236,8 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
     subject = without_declined_detail(question)
     transition = topic_transition(question)
     if transition == 'stop':
+        if defers_answer(question):
+            return '把他刚叫停的话题放下。他还没想好怎么答。只说别着急，用“没事”开头，四五个字。'
         return '把他刚叫停的话题放下。只用几个字轻轻应他一声。话停在这儿，别接问题，也不用另约时间。'
     if (transition == 'work' or any(word in subject for word in _DROP_TOPIC) or
             question.strip().rstrip('。！？?!…~～') in ('算了', '算了吧', '当我没说', '不说了', '先放一放')):

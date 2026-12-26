@@ -294,6 +294,12 @@ _THE_TWO = re.compile(
 _FRICTION = re.compile(r'吵(?:过|了|过几次|过一回)?架|吵起来|拌过?嘴|闹过?别扭|闹矛盾|意见不合|有过分歧|'
                        r'生(?:过|了)?你?的?气|惹.{0,4}生气|说(?:得|过|了)?重话|话说重')
 _CARE_DETAIL = re.compile(r'照顾彩[叶葉]|彩[叶葉](?:发烧|生病|病倒)|煮了?粥|说重了|说了?重话|加了两个蛋')
+_MISSPOKE = re.compile(r'(?:那|所以)?你(?:自己|以前|也|有时|偶尔){0,2}(?:会不会|有没有|有过|会|有)?(?:也|有|过){0,2}'
+                       r'(?:说错过?话|说过?重话|(?:把)?话说重了?)(?:的时候|的经历|的事)?'
+                       r'(?:吗|呢|啊|呀)?[。！？?.! ]*')
+_LATER_APOLOGY = re.compile(
+    r'(?:那|所以)?(?:你|后来|当时|当场|就|才|有没有){0,4}(?:(?:是)?(?P<reason>为什么)|(?:是)?什么时候)?'
+    r'(?:(?:跟|向)(?:她|彩叶))?道(?:过|了)?歉(?:了|的)?(?:吗|呢|呀)?[。！？?.! ]*')
 _FORGET = re.compile(r'(?:让|帮|叫|劝)(?:彩[叶葉]|她)(?:可以|能|把这件事|把你|都)?忘(?:记|掉)?')
 _IROHA_DETAIL = re.compile(
     r'(?:那|所以|后来|就|是|又|你们?|她|彩[叶葉]|当时|那时(?:候)?|当场|真的|已经|有没|有|没|也|还|才|跟她|向她|[，, ]){0,7}'
@@ -304,12 +310,31 @@ _IROHA_DETAIL = re.compile(
     r'(?:了|过|呢|呀|啊|吗|么|的|吧|[？?。！! ])*')
 
 
+def asks_about_mistake(text):
+    # A correction such as "你把话说重了" concerns this exchange, not her past.
+    return (any(word in text for word in ('会不会', '有没有', '吗', '？', '?'))
+            and bool(_MISSPOKE.fullmatch(text.strip())))
+
+
+def mistake_guidance(question, previous):
+    if asks_about_mistake(question):
+        return '你也有过自己说重话的时候。用“我也有”开头，提一下彩叶病了你着急的那次。只答一句，十五个字。'
+    if not (previous and (follow := _LATER_APOLOGY.fullmatch(question.strip()))
+            and asks_about_mistake(previous[-1])):
+        return ''
+    if follow['reason']:
+        return '他问你道歉的原因。你说话太重了。用“因为”开头，只讲这一个原因。'
+    return '只讲你自己道歉的时间。到看花火时才道歉。用“后来”开头，简短一句，不补原话。'
+
+
 def iroha_followup(text):
     return _IROHA_DETAIL.fullmatch(text)
 
 
 def iroha_scene(text, previous=frozenset()):
     """A disagreement while living together and a later misunderstanding have distinct outcomes."""
+    if asks_about_mistake(text):
+        return 'taking_care'
     plain = QUOTED_SPEECH.sub('', without_titles(text))
     if any(w in plain for w in ('如果', '假设', '要是', '比如说', '别提', '别聊', '不想听', '我妈', '我家',
                                 '我跟她', '我和她', '跟妈妈吵', '和妈妈吵', '跟她妈吵', '和她妈吵')):

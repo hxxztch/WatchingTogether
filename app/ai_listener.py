@@ -1,9 +1,12 @@
 """Route a short, grounded response within the visible listener exchange."""
 
 from app.ai_achievements import achievement_turn, good_news_question
+from app.ai_apology import apology_followup, apology_turn
 from app.ai_appearance import appearance_turn
 from app.ai_artwork import art_followup, artwork_turn
 from app.ai_changes import asks_choice_reason, asks_her_view, change_question, change_turn, rain_choice
+from app.ai_comments import comment_followup, comment_turn
+from app.ai_comment_meaning import meaning_followup, meaning_turn
 from app.ai_detour import detour_followup, detour_turn
 from app.ai_feelings import feeling_context_length, feeling_turn
 from app.ai_lookalikes import lookalike_question, lookalike_turn
@@ -24,7 +27,8 @@ def listener_context_length(question):
     if (change_question(question) or good_news_question(question) or lookalike_question(question)
             or art_followup(question) or film_followup(question) or rehearsal_followup(question)
             or note_followup(question) or photo_followup(question) or sound_followup(question)
-            or frame_followup(question) or parcel_followup(question)):
+            or frame_followup(question) or parcel_followup(question) or comment_followup(question)
+            or meaning_followup(question) or apology_followup(question)):
         return 9
     if book_followup(question):
         return 8
@@ -44,7 +48,7 @@ def listener_turn(question, previous, *, can_ask, last_reply):
         return cue, data
     if media := media_turn(question, previous, can_ask=can_ask):
         return media, {}
-    for follow in (photo_turn, sound_turn):
+    for follow in (photo_turn, sound_turn, apology_turn):
         cue, data = follow(question, previous)
         if cue:
             return cue, data
@@ -53,9 +57,10 @@ def listener_turn(question, previous, *, can_ask, last_reply):
         if cue:
             return cue, data
     may_ask = can_ask and not last_reply.rstrip().endswith(('？', '?'))
-    cue, data = parcel_turn(question, previous, can_ask=may_ask)
-    if cue:
-        return cue, data
+    for follow in (parcel_turn, comment_turn, meaning_turn):
+        cue, data = follow(question, previous, can_ask=may_ask)
+        if cue:
+            return cue, data
     if pick := pick_together(question, previous):
         return pick, {}
     cue, data = film_turn(question, previous, can_ask=may_ask)

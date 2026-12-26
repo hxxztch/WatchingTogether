@@ -255,6 +255,16 @@ def shared_laughter(question, previous):
     return ''
 
 
+_ASK_ME = re.compile(r'(?:你)?(?:还?有什么想问我的|还?想问我什么)(?:吗)?')
+
+
+def question_after_relief(question, previous, *, can_ask):
+    if (can_ask and previous and _ASK_ME.fullmatch(_plain(question))
+            and disclosed_feeling(previous[-1]) == '松了口气'):
+        return '他刚松了口气，又请你问他。用“那你”开头，只问他现在想做点什么。'
+    return ''
+
+
 def feeling_turn(question, previous, *, can_ask=True):
     """Return a cue about one disclosure. The only variable is a named feeling."""
     if len(question) > 100:

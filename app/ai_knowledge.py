@@ -972,6 +972,20 @@ def food_preference(question, context):
             for entry in load_knowledge()['entries'] if entry['id'] in CHAT_BASE_IDS or entry['id'] == 'pancake_memory']
 
 
+def opening_event(prefs, topic):
+    """Keep later developments for a follow-up, including spoilers in the heading."""
+    story = next((e for e in load_knowledge()['entries'] if e['id'] == topic), None)
+    if not story or not story.get('chat_text'):
+        return None
+    first = dict(story, chat_text=story['chat_text'].partition('。')[0] + '。')
+    if topic == 'taking_care':
+        first['chat_title'] = story['title'].partition('与')[0]
+        # She spoke about the mother. Describing it as speaking to her
+        # turns an aside to Iroha into a confrontation that never happened.
+        first['chat_text'] = '彩叶病倒时，你替她着急，把话说重了。'
+    return select_knowledge_entries(prefs) + [first]
+
+
 def song_exchange_entries(prefs, part):
     """Select only the part of the shared melody needed to follow the conversation."""
     base = select_knowledge_entries(prefs)
@@ -1077,7 +1091,7 @@ def knowledge_text(prefs, *, for_chat=False, question='', context='', entries=No
         # Source labels belong in the reference viewer / explicit source answers.
         # Ordinary chat gets the same facts as a concise relationship memory.
         if for_chat and not sources_requested:
-            lines.append('\n' + entry['title'] + '\n' + entry.get('chat_text', entry['text']))
+            lines.append('\n' + entry.get('chat_title', entry['title']) + '\n' + entry.get('chat_text', entry['text']))
         else:
             lines.append('\n' + entry['title'] + '（' + entry['kind'] + attribution + '）\n' + entry['text'])
     if not for_chat and any(e['id'] == 'remember_story' for e in entries):

@@ -813,6 +813,14 @@ _AFTER_STOP = re.compile(
     r'|(?:今天|今晚|明天|明晚)(?:吃|看|听)(?:点|些)?什么|明天见|回头见|再见|晚安)[呀吧哦吗啦~～ ]*')
 
 
+_NOT_READY = re.compile(r'(?:等等|等一下|等会儿?)?[，, ]*(?:这个(?:问题)?|这件事)?我(?:还|暂时)?'
+                        r'(?:没想好|没想清楚)[，, ]*(?:就)?先不(?:说|聊|讲|回答|答)了(?:吧|呀)?[。.!！~～ ]*')
+
+
+def defers_answer(text):
+    return bool(_NOT_READY.fullmatch(text.strip()))
+
+
 def _joined_stop(clause):
     stop = _END_TALK.match(clause) or _CLOSE_TOPIC.match(clause)
     if stop and stop.end() < len(clause):
@@ -839,6 +847,9 @@ def _redirect(text):
     # With a preceding clause this can be the end of a game or a journey.
     # Only the stand-alone phrase is evidence of closing the conversation.
     if _SHORT_END.fullmatch(text[:end].strip()):
+        return text, 'stop'
+    if direct and defers_answer(text):
+        # The hesitation explains the pause. Keep both parts as one request.
         return text, 'stop'
     if direct and (ask := _NEW_QUESTION.fullmatch(text.strip())):
         return ask[1], 'next'
