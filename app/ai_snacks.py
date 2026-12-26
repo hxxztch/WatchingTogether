@@ -106,6 +106,16 @@ def remaining_flavour(matches, turns):
     if ate['kept']:
         return (turns[0][0],), ('听众没吃掉' + ate['taste'] + '味的' + ate['food'] +
                                '。你还不能确认他只剩下一块，只答你知道' + ate['taste'] + '味还在。只说口味。')
+    known = _deduce_flavour(ask, ate, turns)
+    if known:
+        return known
+    # A changed order or an unconfirmed guess is not a forgotten answer.
+    # Even the name of the snack needs a verified statement from the listener.
+    return (turns[0][0],), ('还不确定剩下的口味。你拿不准剩下的' + ate['food'] +
+                           '是哪一种。只用一句陈述句说你还不知道。')
+
+
+def _deduce_flavour(ask, ate, turns):
     for i, (number, text) in enumerate(turns[1:], 1):
         if _TWO.fullmatch(_plain(text)):
             for distance in (1, 2):

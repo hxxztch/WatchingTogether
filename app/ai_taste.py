@@ -43,7 +43,7 @@ _SHORT_ANSWER = {
     'eat': re.compile(r'(?:原味|蓝莓|草莓|枫糖|蜂蜜|巧克力|奶油|抹茶|香草|芒果)?'
                       r'(?:松饼|蛋糕|布丁|饼干|面包|冰淇淋)|寿司|披萨|拉面|火锅|饺子|炸鸡|巧克力|咖喱饭'),
     'drink': re.compile(r'(?:冰|热|无糖|少糖)?(?:咖啡|拿铁|美式|奶茶|红茶|绿茶|乌龙茶|白茶|花茶|可乐|汽水|'
-                        r'柠檬水|气泡水|果汁|牛奶|豆浆|可可|白开水|水)'),
+                        r'柠檬水|柠檬茶|气泡水|果汁|牛奶|豆浆|可可|白开水|水)'),
 }
 
 
@@ -63,9 +63,25 @@ _MEAL_PICK = re.compile(
     r'(?:就|还是|会|决定|想|要)?(?:选|挑|点|买|改成|换成|来|(?=[喝吃]))(?:了|的是)?'
     r'(?P<verb>[吃喝])?(?:一[杯块份])?(?P<value>.+)')
 _CHANGE_TASTE = re.compile(r'(?:我)?(?:今天|这次|这回)我?(?:是|只|就是)?(?:想|要)?换(?:一?个口味|换口味|换味道)')
+_ON_WAY = r'(?:在)?(?:(?:回家|放学|下班|回去|回来|上学|上班)的?)?路上'
+_CUP = re.compile(r'(?:(?:' + _ON_WAY + r'[，, ]*)?我|我' + _ON_WAY + r')'
+                  r'(?:刚刚?|刚才|还|顺便|顺手)?(?:买|点)了一?杯(?P<drink>' + _SHORT_ANSWER['drink'].pattern + r')')
+_TOPPING = re.compile(r'(?:那|来|[，, ]){0,3}(?:你(?:来)?猜(?:猜|一猜)?|猜猜)(?:看)?'
+                      r'我(?:还|又|自己)?(?:在里面|往里面|往里)?加了(?:点|些)?(?:什么|啥)(?:东西|料)?[呢呀啊？?！!。~～ ]*')
 _REPORTED_MEAL = re.compile(
     r'(?P<who>同桌|朋友|室友|同事|同学)(?:刚刚?|刚才)?(?:说|告诉我)[，,：: ]*'
     r'[“「"]我?(?:今天|这次|这回)(?:想|要|决定)?(?P<verb>[吃喝])(?P<value>[^“”「」"\n]+?)[。！!]?[”」"][。！! ]*')
+
+
+def _cup(text):
+    return _CUP.fullmatch(text.strip().rstrip('。！!~～呢啊啦 '))
+
+
+def topping_guess(question, previous):
+    """The listener actually bought the drink and is inviting one guess."""
+    if previous and _TOPPING.fullmatch(question) and (cup := _cup(previous[-1])):
+        return '你刚才在聊' + cup['drink'] + '。他请你猜加了什么。只用“我猜”说出一种配料。'
+    return ''
 
 
 def _meal_clauses(text):
@@ -77,6 +93,10 @@ def _meal_clauses(text):
             if split.start() and _CHANGE_TASTE.fullmatch(text[split.start():]):
                 return [text[:split.start()], text[split.start():]]
     return parts
+
+
+def _meal_subject(text):
+    return re.sub(r'^(?:不过|但是|可是|但|那|其实)', '', text)
 
 
 def recent_meal_choice(question, neighbours):
@@ -111,7 +131,7 @@ def recent_meal_choice(question, neighbours):
         found = []
         change = False
         for part in parts:
-            part = re.sub(r'^(?:不过|但是|可是|但|那|其实)', '', part)
+            part = _meal_subject(part)
             if _CHANGE_TASTE.fullmatch(part):
                 change = True
                 continue
@@ -165,6 +185,8 @@ def drink_exchange(question, previous, reply):
         return ''
     if _DRINK_NOW.fullmatch(current):
         return '这次轮到你自己点饮料。只选一杯你现在想喝的，说出名字和你喜欢的味道。不讲往事，不替听众选。'
+    if _cup(question) and '路上' in question:
+        return '他在路上买到了喝的。你也有一点馋。只说你自己的口味。'
     if not previous:
         return ''
     last = plain(previous[-1])
@@ -178,11 +200,12 @@ def drink_exchange(question, previous, reply):
         return '他也挑好了自己想喝的那杯。只聊聊你觉得这杯饮料什么味道，一句口语，不用比喻。'
     parts = _meal_clauses(current)
     if len(parts) == 2 and _CHANGE_TASTE.fullmatch(parts[1]):
-        usual = _USUAL_MEAL.fullmatch(re.sub('^(?:但是|不过|可是|但)', '', parts[0]))
+        usual = _USUAL_MEAL.fullmatch(_meal_subject(parts[0]))
         today = chosen(last)
-        if usual and today and usual['verb'] == '喝' and _SHORT_ANSWER['drink'].fullmatch(usual['value']):
+        if (usual and today and usual['value'] != today and usual['verb'] == '喝'
+                and _SHORT_ANSWER['drink'].fullmatch(usual['value'])):
             return ('今天他想换换口味，选了' + today + '。平时爱喝' + usual['value'] +
-                    '。换种口味也挺好。简单应一句，不猜原因，不用问他。')
+                    '。你支持他偶尔换口味。用十个字以内的一句陈述句，赞成他换着喝。')
     return ''
 
 

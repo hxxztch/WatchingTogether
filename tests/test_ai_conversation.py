@@ -8,7 +8,7 @@ from app.ai_assistant import messages_for
 from app.ai_conversation import recall_exchange
 from app.ai_learning import proposals_for
 from app.ai_persona import restatement_request, turn_guidance
-from app.ai_turn import active_request
+from app.ai_turn import active_request, current_topic, ends_talk, topic_transition
 from app.ai_voice import voice_hint, voice_preferences
 from ai_novel_fixture import archived_novel
 
@@ -362,6 +362,45 @@ class ConversationTests(unittest.TestCase):
         result = messages_for(ask(pair('讲讲Remember。', '嗯。'), '不聊这个了，为什么？'), {})
         self.assertNotIn('演唱Remember时的寻找与重逢', result[0]['content'])
 
+    def test_a_gentle_stop_without_a_replacement_retires_the_subject(self):
+        history = pair('今天我去旧书店了。', '我猜你去找蓝色封面的书了。')
+        for text in ('今天先到这吧。', '小八，先到这吧', '我不太想聊这个。', '这件事情我不太想再说了。',
+                     '不太想再说这个了。', '我不怎么想继续说刚才那件事了。',
+                     '先不聊刚才那件事了。', '好了，先不聊电影了。', '好了先不聊电影了', '我不想再讲这个故事了。'):
+            with self.subTest(text=text):
+                self.assertEqual(topic_transition(text), 'stop')
+                packet = messages_for(ask(history, text), {})
+                self.assertNotIn('旧书店', str(packet))
+                self.assertNotIn('蓝色封面', str(packet))
+                self.assertIn('把他刚叫停的话题放下', packet[-1]['content'])
+                self.assertFalse(ends_talk(text))
+                later = current_topic(ask(history + pair(text, '嗯。'), '后来呢？'))
+                self.assertNotIn('旧书店', str(later))
+        self.assertEqual(history, pair('今天我去旧书店了。', '我猜你去找蓝色封面的书了。'))
+
+    def test_a_new_topic_can_follow_a_gentle_stop_in_the_same_message(self):
+        history = pair('其实我一直怕上台。', '明天有演出？')
+        for text in ('聊件好玩的吧。', '要不说点有趣的事？', '不太想再说这个了，聊件好玩的吧。',
+                     '小八，换件有趣的事吧。'):
+            with self.subTest(text=text):
+                self.assertEqual(topic_transition(text), 'next')
+                packet = messages_for(ask(history, text), {})
+                self.assertIn('由你开头', packet[-1]['content'])
+                self.assertNotIn('一直怕上台', str(packet))
+                self.assertNotIn('明天有演出', str(packet))
+        text = '我不太想说这件事了，今天是你来选饮料。'
+        self.assertEqual(active_request(text), '今天是你来选饮料。')
+        self.assertNotIn('一直怕上台', str(messages_for(ask(history, text), {})))
+
+    def test_an_arrival_an_activity_and_a_report_are_not_topic_boundaries(self):
+        for text in ('我先到这等你。', '我们明天先到这里吧。', '今天的游戏就先到这吧。', '今天就走到这吧。',
+                     '先到这之后再右转。', '先到这儿的人赢。', '先到这。', '我还没说到这呢。',
+                     '到这我才知道，下雨了。', '今天就这样拍吧。', '我不太想聊这个角色的童年。',
+                     '电影里的她不太想再说这个了。', '我朋友说“不太想聊这个了”。',
+                     '把“今天先到这吧”翻译一下。', '她说先不聊电影了，我怎么回？',
+                     '我想看《聊件好玩的吧》。', '不太想说这个了是她的台词。', '听点轻松的音乐吧。'):
+            self.assertFalse(topic_transition(text), text)
+
     def test_story_offer_and_request_have_opposite_speakers(self):
         song = '我想跟你讲讲我第一次听《Remember》的事。'
         original = ask([], song)
@@ -417,6 +456,24 @@ class ConversationTests(unittest.TestCase):
         self.assertNotIn('接着把自己的事', guidance(history, '那天你和谁一起唱的？'))
         self.assertNotIn('接着把自己的事', guidance(history, '当时我就想，帮我查一下来源。'))
 
+    def test_the_listener_has_not_revealed_an_answer_yet(self):
+        question = '你猜我加了什么？'
+        start = pair(question, '我猜是肉桂。')
+        pending = '我还没告诉你答案，对不对？'
+        for line in (pending, '可是我还没有揭晓谜底呢。', '我都没公布答案呀！', '我还没跟你说答案吧？'):
+            packet = messages_for(ask(start, line), {})
+            self.assertIn('他出题还没公布答案', packet[-1]['content'])
+            self.assertNotIn('肉桂', str(packet))
+        for other in ('你还没告诉我答案。', '我已经告诉你答案了吗？', '我没说错答案。', '她说我还没告诉你答案。',
+                      '我还没公布答案，你怎么知道的？', '我还没公布答案，再猜一次。', '答案是蜂蜜。'):
+            self.assertNotIn('他出题还没公布答案', guidance(start, other))
+        for prior in ('我猜你加了什么。', '你猜对了。', '你猜我手机号是多少？', '他问我“你猜我几岁？”',
+                      '你猜我加了什么？答案是蜂蜜。', '你猜我选了哪个？其实是第二个。'):
+            self.assertNotIn('他出题还没公布答案', guidance(pair(prior, '嗯。'), pending))
+        for history in ([], start + pair('答案是蜂蜜。', '噢。'), start + pair('对了，今天下雪了。', '冷吗？'),
+                        pair(question, '嗯。', web_search=True), pair(question, '嗯。', local_reference=True)):
+            self.assertNotIn('他出题还没公布答案', guidance(history, pending))
+
     def test_guess_and_reveal_need_a_real_invitation(self):
         q = '你猜我投的那段视频有几个人看完了？'
         self.assertIn('押一个具体的答案', guidance([], q))
@@ -428,7 +485,7 @@ class ConversationTests(unittest.TestCase):
         self.assertNotIn('挺在乎输赢', guidance(pair(q, '三个？'), '就一个，还是我自己。'))
         for flag in ('web_search', 'local_reference'):
             self.assertNotIn('他在揭晓', guidance(pair(q, '三个？', **{flag: True}), '就一个。'))
-        for prompt in ('你猜我密码是多少？', '他问我“你猜我几岁”。', '你猜错了。', '别猜了。'):
+        for prompt in ('你猜我密码是多少？', '你猜我手机号是多少？', '他问我“你猜我几岁”。', '你猜错了。', '别猜了。'):
             self.assertNotIn('押一个具体的答案', guidance([], prompt))
         self.assertNotIn('他在揭晓', guidance(pair(q, '三个？'), '其实我想听你讲松饼的故事。'))
         response = guidance(pair('你猜我会选哪部？', '第一部？'), '我选第二部。')

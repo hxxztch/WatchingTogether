@@ -221,7 +221,7 @@ def snack_in_chat(history, question, adjacent, *, key='', visible=RECENT_MESSAGE
     if not ask:
         return ''
     cue = _user_fact(history, question, lambda turns: remaining_flavour(ask, turns), key, visible, gaps, selected)
-    return cue or '还不确定剩下的口味。你不记得另一份是什么味道了，直说不记得，别找借口。'
+    return cue or '还不确定剩下的口味。你也拿不准。只说自己还不知道，陈述句。'
 
 
 def _user_fact(history, question, resolve, key, visible, gaps, selected):

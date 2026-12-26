@@ -14,7 +14,7 @@ from app.ai_story import (REGRET_SCENES, STORY_SCENES, before_departure, names_r
                           song_followup)
 from app.ai_support import own_request, request_only, support_mode
 from app.ai_taste import REMEMBER_NAMES
-from app.ai_turn import (QUOTED_SPEECH, addressed_question, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
+from app.ai_turn import (LIGHT_TOPIC, QUOTED_SPEECH, addressed_question, asked_back, clipped_delivery, delivery_complaint, delivery_objection,
                          denied_inference, describes_someone_remembering, direct_request,
                          expand_previous, invites_guess, length_complaint, length_request, mistaken_listener,
                          quoted_translation, reference_scope, singing_now, titles, topic_transition, without_declined_detail,
@@ -512,7 +512,12 @@ _HESITANT = re.compile(_OPEN + r'(?:[这那](?:件)?事[儿情]?|其实|嗯|唉)
                        r'|怎么(?:开口|说起|讲起|跟你[讲说]))|(?:怕|担心)(?:自己|我)?[说讲]不清楚?)'
                        r'(?:才好)?[了呀啊呢哎。！!~～… ]*')
 _GUESS = re.compile(_OPEN + r'(?:你(?:来)?猜(?:一猜|猜)?|猜猜)(?:看)?(?=[我咱谁几哪今昨刚这那有多是，,？?！! ]|$)')
-_SKIP_GUESS = ('你猜错', '你猜对', '别猜', '不用猜', '密码', '密钥', '验证码', '口令', '暗号')
+_SKIP_GUESS = ('你猜错', '你猜对', '别猜', '不用猜', '密码', '密钥', '验证码', '口令', '暗号',
+               '手机号', '电话号码', '身份证', '家庭住址', '银行卡')
+_PENDING = re.compile(
+    r'(?:可是?|不过|等一下|等会儿?|[，, ]){0,3}我(?:还|都还|可还|都|刚才还)?没(?:有)?'
+    r'(?:(?:告诉|跟|和)你(?:说过?)?|公布|揭晓|说出?)(?:正确)?(?:答案|谜底)'
+    r'[呢哦啊吧呀，, ]*(?:对不对|对吧|是不是|没错吧)?[呀啊。！!？?~～ ]*')
 _REVEAL = re.compile(r'^(?:哈哈|嘿嘿|猜|你猜|答|对[了啦！!]|不对|错|差[一不]|差点|中了|还真|还挺|居然|竟然|'
                      r'我选|我挑|我最后|我投|第[一二三四五六七八九十\d]|'
                      r'结果|其实|是|就|才|只有|一共|总共|足足|整整|连|没|零|[一二两三四五六七八九十百千万\d])')
@@ -667,6 +672,17 @@ def listener_guidance(question, recent=(), *, adjacent=None):
                     '只对刚知道的结果说一句最直白的反应。要是他在自嘲，你也会替他有点不甘心。'
                     '不拿他打趣，不用比喻，不找好处。')
     return ''
+
+
+def pending_answer(question, previous):
+    """The listener set the question and explicitly says the answer hasn't been revealed."""
+    if not previous or not _PENDING.fullmatch(question.strip()):
+        return ''
+    prompt = previous[-1].strip()
+    if (not _GUESS.match(prompt) or not direct_request(prompt) or QUOTED_SPEECH.search(prompt)
+            or any(word in prompt for word in _SKIP_GUESS + ('答案是', '谜底是', '其实', '不对，是'))):
+        return ''
+    return '你是猜的那个人。他出题还没公布答案。只说你还在等揭晓。说到这里就停。'
 
 
 INFERENCE_CORRECTION = ('刚才把猜想说得太肯定了。听他亲口说的那一点，别替谁猜心思，'
@@ -961,7 +977,7 @@ def _initiative(question, previous, replies, full_message, *, comparing=False, s
     tags, interest = _new_interest(question, recent, comparing)
     if _WISH_TODAY.fullmatch(question.strip()):
         return ('他想听你今天的兴致。' + interest + '只说自己眼下想做的一件小事。别替他安排，也别说已经做过。')
-    if topic_transition(question) == 'next' and re.search(r'轻松|开心|高兴', question):
+    if topic_transition(question) == 'next' and LIGHT_TOPIC.search(question):
         return ('这次由你开头。换个没聊过的方向。聊聊' + tags[0] +
                 '。说一件你此刻想试的小事。只说自己的愿望，不编过去，不布置任务。')
     opener = '他觉得无聊。你有个小主意，试不试随他。' if bored else '这次由你开头。换个没聊过的方向。'
@@ -1000,10 +1016,10 @@ def _after_question(question, replies):
 _SINGALONG = re.compile(r'(?:台下|观众|现场|歌迷|听众).{0,10}(?:(?:跟着|跟你|一起).{0,5}(?:唱|哼)|合唱|跟唱|齐唱)')
 
 
-def creative_turn(text, recent):
+def creative_turn(text, recent, *, can_ask=True):
     if any(w in text for w in _ASK_ADVICE + _NO_ADVICE + _NO_QUESTIONS + _DROP_TOPIC + _LOOKUP):
         return None
-    return shared_work(text, recent)
+    return shared_work(text, recent, can_ask=can_ask)
 
 
 def recording_subject(text, recent, *, data):
@@ -1133,7 +1149,10 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
     if initiative:
         return initiative
     subject = without_declined_detail(question)
-    if (topic_transition(question) in ('stop', 'work') or any(word in subject for word in _DROP_TOPIC) or
+    transition = topic_transition(question)
+    if transition == 'stop':
+        return '把他刚叫停的话题放下。只用几个字轻轻应他一声。话停在这儿，别接问题，也不用另约时间。'
+    if (transition == 'work' or any(word in subject for word in _DROP_TOPIC) or
             question.strip().rstrip('。！？?!…~～') in ('算了', '算了吧', '当我没说', '不说了', '先放一放')):
         return '把他刚叫停的话题放下，别追问理由。有新话题就直接接新的，没有就简短应一声。'
     if correction:

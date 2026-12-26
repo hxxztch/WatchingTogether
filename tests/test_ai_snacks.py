@@ -7,7 +7,7 @@ from app.ai_edition import Preview
 from app.ai_growth import GrowthTurn
 from app.ai_providers import profile
 from app.ai_snacks import flavour_reveal, snack_turn
-from app.ai_taste import drink_exchange
+from app.ai_taste import drink_exchange, topping_guess
 from app.ai_trial import shared_history
 
 
@@ -48,6 +48,48 @@ class FlavourTests(unittest.TestCase):
         for earlier in (history[:2], [BUY, '你猜我喜欢谁？', SHOW], [BUY, '我朋友说“是红豆和苹果”。'],
                         [BUY, '是红豆和红豆。'], [BUY, '是红豆和苹果，我更喜欢蓝莓。']):
             self.assertFalse(snack_turn('那你呢？', earlier))
+
+    def test_no_answer_is_not_a_forgotten_answer(self):
+        history = pair(BUY, '我猜抹茶和苹果。') + pair(ATE)
+        packet = history + [dict(role='user', content=LEFT)]
+        for gaps in ((), (2,)):
+            cue = snack_in_chat(packet, LEFT, [ATE], gaps=gaps)
+            self.assertIn('拿不准', cue)
+            self.assertNotIn('不记得', cue)
+            self.assertNotIn('抹茶', cue)
+            self.assertIn('陈述句', cue)
+            self.assertEqual('松饼' in cue, not gaps)
+        search = pair(ATE, web_search=True) + [dict(role='user', content=LEFT)]
+        self.assertNotIn('松饼', snack_in_chat(search, LEFT, [ATE]))
+
+    def test_toppings_belong_only_to_a_cup_the_listener_has_actually_bought(self):
+        question = '你猜我加了什么？'
+        cup = '回家的路上我买了杯热可可。'
+        for event, name in ((cup, '热可可'), ('我在放学路上点了一杯奶茶。', '奶茶'), ('我买了杯柠檬茶。', '柠檬茶')):
+            packet = self.prompt(pair(event, '我喜欢加草莓。'), question)
+            self.assertIn('你刚才在聊' + name + '。他请你猜加了什么', packet[-1]['content'])
+            self.assertNotIn('草莓', str(packet))
+            self.assertNotIn('用问句', topping_guess(question, [event]))
+        self.assertIn('你自己的口味', self.prompt([], cup)[-1]['content'])
+        for other in ('我想买杯热可可。', '室友买了一杯奶茶。', '我买了两杯咖啡。', '我买了杯热可可？',
+                      '我没有买热可可。', '我说“我点了一杯奶茶”。', '我今天喝了热可可。'):
+            self.assertFalse(topping_guess(question, [other]))
+        for other in ('我加了肉桂。', '她问“你猜我加了什么？”', '你猜我喝了什么？', '猜猜我在汤里加了什么？'):
+            self.assertFalse(topping_guess(other, [cup]))
+        for history in ([], pair(cup, web_search=True), pair(cup, local_reference=True), pair(cup) + pair('我还买了饼干。')):
+            self.assertNotIn('他请你猜加了什么', self.prompt(history, question)[-1]['content'])
+        self.assertNotIn('他请你猜加了什么', self.prompt(pair(cup), question, adjacent=False)[-1]['content'])
+
+    def test_a_change_of_drink_does_not_mean_tiring_of_the_old_one(self):
+        text = '其实我平时更喜欢喝红茶，今天换换口味。'
+        for previous, name in [('我选绿茶。', '绿茶'), ('我挑柠檬茶。', '柠檬茶')]:
+            cue = drink_exchange(text, [previous], '')
+            self.assertIn('选了' + name, cue)
+            self.assertIn('平时爱喝红茶', cue)
+            self.assertIn('赞成他换着喝', cue)
+            self.assertNotIn('喝腻', cue)
+        for previous in ('我还是选红茶。', '我选过绿茶吗？', '室友说我选绿茶。'):
+            self.assertFalse(drink_exchange(text, [previous], ''))
 
     def test_a_later_question_can_use_only_the_listeners_original_two_flavours(self):
         start = pair(BUY, '巧克力吧。') + pair(GUESS, '是抹茶和焦糖吗？') + pair(SHOW)

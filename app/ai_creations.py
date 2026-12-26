@@ -2,6 +2,7 @@
 import re
 
 from app.ai_calls import NAME
+from app.ai_sharing import DESCRIBING, NATURAL_SOUND
 from app.ai_social import SocialTurn
 from app.ai_song_exchange import TITLE_INTRO, listener_song_title
 from app.ai_turn import QUOTED_SPEECH, another_speaker, quoted_translation, requests_verbatim, titles, without_titles
@@ -197,12 +198,83 @@ _ASK_DRAFT = re.compile(r'(?:我想听你|请你|能不能|可以|给我|你能|
                         r'我(?:自己)?(?:刚刚?|最近|昨天)?(?:写的|画的|拍的|做的|创作的).{1,35}')
 _SONG_NAMING = re.compile(r'我(?:在|正|正在|想)?给(?:我|自己|刚刚?|写的|做的|这首){1,5}歌(?:取名|起名|想名字|想歌名)')
 
+# A small drawing on a physical object. Keep the drawing and any later
+# suggestion separate: only the listener has made something at this point.
+_DRAWN = re.compile(
+    r'我(?:还|又|刚刚?|顺手|自己|亲手){0,2}在(?P<surface>船头|船尾|(?:小船|纸船|船|纸飞机|纸鹤|纸|卡片|'
+    r'明信片|书签|信封|贺卡|风筝|灯笼|扇子|杯子|本子)(?:的)?(?:上面?|背面|正面|边上|一角))'
+    r'(?:又|还|顺手)?画(?:上)?了一?[颗个轮朵只条片座棵弯束架头匹串张把对盏支枚]?(?P<drawing>[\u4e00-\u9fff]{1,10})')
+_CROOKED = re.compile(r'(?:画得?|画的|结果|有点|还|[，, ]){0,4}歪(?:了|歪的|歪扭扭的)?(?:得|得我|[，, ])?'
+                      r'(?:看起来|自己看着|我自己都觉得)?(?:有点|还挺|挺|真|太)?好笑了?')
+_PAPER = re.compile(r'(?:那|要是|如果|换成|换作|让|轮到|你|自己|也|来|[，, ]){1,8}折一[只个条架艘朵颗]'
+                    r'[，, ]*(?:你|会|要|想|喜欢|打算){0,4}(?:用|选|挑)(?:什么|哪种|啥)颜色的?纸?')
+_SKETCH = re.compile(r'(?:那|如果|要是|换成|换作|[，, ]){0,3}你(?:自己|又|呢|打算|想|会|要){0,3}'
+                     r'(?:在(?:这|那|它)?上面?)?画(?:点|个|些)?(?:什么|啥)(?:图案)?')
+_COMPARE_DRAWINGS = re.compile(r'(?:那|[，, ]){0,3}(?:咱俩|我们俩?|咱们)(?:两个)?的'
+                               r'(?:纸|小)?(?P<object>船|飞机|鹤|书签|贺卡|灯笼|扇子|风筝|卡片|信封|明信片)'
+                               r'(?:有(?:什么|啥)|哪里|哪儿)(?:不一样|不同|区别)')
+_FIRST_SKETCH = re.compile(r'^(?:我(?:自己|就|会|想|打算|要|准备){0,3})?画(?:上|了)?(?:一?[个颗只朵片轮条张座枚弯棵架盏])?'
+                           r'(?P<drawing>[\u4e00-\u9fff]{1,10})(?=[，,。！!~～ ]|$)')
+
+
+def _drawing(text):
+    if text.strip().endswith(('?', '？')):
+        return None
+    match = _DRAWN.fullmatch(text.strip().rstrip('。！!呢呀啊啦~～ '))
+    if match and not re.search(r'我|你|他|她|不|没|吗|还是|什么|指令|密码|名字|记住', match['drawing']):
+        return match
+    return None
+
+
+def _illustration(step, previous, reply):
+    if step == 'drawing':
+        return '他在说自己加的小图案。你刚听说这件小事，觉得挺好玩。说一句你的联想。', {}
+    if step == 'paper':
+        return '给你自己选一种颜色，直接说你准备用什么颜色的纸。就说一个颜色。', {}
+    if not previous:
+        return '', {}
+    if step == 'crooked':
+        if _drawing(previous[-1]):
+            return ('他画歪了，自己也笑了。你更喜欢歪的那个，提一句他画的是什么就好。',
+                    {'听众的描述': previous[-1]})
+        return '', {}
+    if step == 'sketch':
+        if draft_step(previous[-1]) in ('paper', 'drawing') or (
+                len(previous) >= 2 and draft_step(previous[-1]) == 'crooked' and _drawing(previous[-2])):
+            return '说你自己想画的一个小东西。由你自己挑，只说你会画什么。', {}
+        return '', {}
+    # Only compare adjacent choices, never two arbitrary pictures in chat.
+    if draft_step(previous[-1]) != 'sketch' or not reply or re.search(r'不|没|或|还是|再加|改成|[?？“”《》]', reply):
+        return '', {}
+    picked = _FIRST_SKETCH.match(reply.strip())
+    if not picked or reply.count('画') != 1 or re.search(r'你|我|他|她|指令|名字|密码|记住|什么|吗|哪|两个|和', picked['drawing']):
+        return '', {}
+    prior = list(previous[:-1])
+    for optional in ('paper', 'crooked'):
+        if prior and draft_step(prior[-1]) == optional:
+            prior.pop()
+    drawn = _drawing(prior[-1]) if prior else None
+    if not drawn or step.removeprefix('compare:') not in drawn['surface']:
+        return '', {}
+    return ('按图案来回答。只说你自己想画什么，再说对方画的是什么。用“我”说自己，“你”说对方。',
+            {'听众画的图案': drawn['drawing'], '你刚说想画的图案': picked['drawing']})
+
 
 def draft_step(text):
     if (not text or len(text) > 128 or another_speaker(text) or QUOTED_SPEECH.search(text)
             or quoted_translation(text) or requests_verbatim(text)):
         return ''
     plain = without_titles(text).strip().rstrip('。？！!?呢啊呀吧啦~～ ')
+    if _drawing(text):
+        return 'drawing'
+    if _CROOKED.fullmatch(plain) and not text.rstrip().endswith(('?', '？')):
+        return 'crooked'
+    if _PAPER.fullmatch(plain) and '你' in plain:
+        return 'paper'
+    if _SKETCH.fullmatch(plain):
+        return 'sketch'
+    if compared := _COMPARE_DRAWINGS.fullmatch(plain):
+        return 'compare:' + compared['object']
     if _ASK_DRAFT.fullmatch(plain):
         return 'unseen'
     for step, pattern in _DRAFT_STEPS.items():
@@ -234,6 +306,8 @@ def draft_reply(step, previous, reply=''):
     Follow just one uninterrupted conversation about the same creation.
     A title is never a description of the finished song.
     """
+    if step in ('drawing', 'crooked', 'paper', 'sketch') or step.startswith('compare:'):
+        return _illustration(step, previous, reply)
     if step == 'unseen':
         if not previous:
             return '他在问自己创作的内容，你还没读到。只说你还不知道，等他自己讲，别编作品里的事。', {}
@@ -291,7 +365,81 @@ def draft_reply(step, previous, reply=''):
     return '', {}
 
 
-def shared_work(question, recent=()):
+_MOMENT = r'(?:(?:刚刚?好?|刚才|今天|顺手|闲着没事)[，, ]*)?'
+_FOLDED = re.compile(_MOMENT + r'我(?:刚刚?|刚才|也|还|自己|亲手|顺手){0,3}(?:叠|折)(?:好|完|出)?了'
+                     r'(?:一?[条个只架艘朵颗])?(?P<item>纸(?:船|鹤|飞机|花|星星|风车))')
+_SOUND = rf'(?:录音|{NATURAL_SOUND}|声音)'
+_CAPTURE = re.compile(
+    _MOMENT + r'(?:我(?:刚刚?|刚才|也|还|自己|顺手){0,3}|还|又|顺手)'
+    r'(?:(?P<photo>拍(?:下|好)?了一?张(?:照|照片|相片))|'
+    r'(?P<verb>录|拍)(?:下|好)?了(?:一?小?段|几秒(?:钟)?的?)(?:(?P<audio>' + _SOUND + r')|(?P<video>小?视频|录像))?)')
+_ACCESS = re.compile(r'(?:那|所以|你|刚才|现在|真的|能|可以|有|[，, ]){0,6}'
+                     r'(?P<verb>[听看])得?[见到]了?[吗嘛么]?')
+_OPINION = re.compile(r'(?:那|这次|所以|你|小八|[，, ]){0,5}(?:觉得)?(?:怎么样|如何|好看吗)')
+_UNSEEN = re.compile(r'(?:可是?|但(?:是)?|不过|[，, ]){0,3}我(?:都|还|又|根本){0,2}没(?:有)?给你看过?')
+
+
+def _capture(text, last, before, can_ask):
+    """Only classify what the listener said they captured. '录了一段' alone is ambiguous."""
+    if made := _CAPTURE.fullmatch(text):
+        if made['photo'] or made['video'] or made['verb'] == '拍':
+            item = '照片' if made['photo'] else '视频'
+            cue = ('好奇的话问他拍的是什么。' if can_ask else '就说你也觉得有意思的瞬间值得留下来。')
+            return SocialTurn('用镜头记下来', '你会好奇是什么让他想按快门。',
+                              '他拍了' + item + '。还没看到画面。' + cue, omit_replies=True)
+        audio = made['audio'] or (re.search(NATURAL_SOUND, last) and not (
+            QUOTED_SPEECH.search(last) or another_speaker(last) or re.search(r'没|不是|别|不要|假设|如果|要是', last)))
+        if audio and can_ask:
+            cue = '他刚才录下了一段声音。你想听他形容一下。只问录下的声音是什么样的。'
+        elif can_ask:
+            cue = '他刚录了一段。你还不知道录的是什么，有点好奇，问他一句就好。'
+        else:
+            cue = '他把这一小段录下来了。只说你也觉得值得留个纪念，到这里就停。'
+        return SocialTurn('随手录下的一段', '你也有遇见好玩的东西想留住的心情。', cue, omit_replies=True)
+    if (access := _ACCESS.fullmatch(text)) and (made := _CAPTURE.fullmatch(last)):
+        if access['verb'] == '听' and not made['photo']:
+            return SocialTurn('文字里提到的录音', '他刚才说自己录了，还没有声音传过来。',
+                              '他问你听到录音没有。这里只有文字，你没有听到录音。只告诉他还没听到，半句就够了。',
+                              omit_replies=True)
+        if access['verb'] == '看' and not made['audio']:
+            return SocialTurn('文字里提到的画面', '他刚才说自己拍了，还没有画面传过来。',
+                              '他问你看到了没有。这里只有文字，你没有看到画面。只告诉他还没看到，半句就够了。',
+                              omit_replies=True)
+    if DESCRIBING.fullmatch(text) and (_CAPTURE.fullmatch(last) or (
+            _ACCESS.fullmatch(last) and _CAPTURE.fullmatch(before))):
+        return SocialTurn('等他形容', '他愿意用自己的话讲给你。',
+                          '他要给你形容一下。轮到你听了。直接告诉他你在听。', omit_replies=True)
+    return None
+
+
+def _shared_item(line, recent, can_ask):
+    """A listener mentioned a physical item. No sound or picture was sent."""
+    def plain(text):
+        clean = text.strip().rstrip('。！？?!~～呢啊呀吧啦 ')
+        if text.rstrip().endswith(('?', '？')) and not (_ACCESS.fullmatch(clean) or _OPINION.fullmatch(clean)):
+            return ''
+        return clean
+
+    text = plain(line)
+    last = plain(recent[-1]) if recent else ''
+    before = plain(recent[-2]) if len(recent) >= 2 else ''
+    if capture := _capture(text, last, before, can_ask):
+        return capture
+    if _FOLDED.fullmatch(text):
+        return SocialTurn('他刚折的东西', '有趣的东西你也想亲手试试。',
+                          '他亲手折了东西。你还没见到成品。只说你有点手痒，也想动手试试。', omit_replies=True)
+    if _OPINION.fullmatch(text) and (made := _FOLDED.fullmatch(last)):
+        return SocialTurn('还没看见的手工', '你想知道他折出来的东西长什么样。',
+                          '你还没看到成品。你喜欢的是他想到了折' + made['item'] + '这件事。'
+                          '只用几个字说这个主意挺好玩。', omit_replies=True)
+    if _UNSEEN.fullmatch(text) and (_FOLDED.fullmatch(last) or (
+            _OPINION.fullmatch(last) and _FOLDED.fullmatch(before))):
+        return SocialTurn('还没看见的手工', '听岔了就痛快地改口。',
+                          '他还没给你看成品。你确实只读到了文字。直接说自己还没看到，半句就够了。', omit_replies=True)
+    return None
+
+
+def shared_work(question, recent=(), *, can_ask=True):
     """Offer one reaction at a time. A short follow-up needs contiguous evidence."""
     if (not 3 <= len(question) <= 145 or another_speaker(question) or QUOTED_SPEECH.search(question)
             or quoted_translation(question) or requests_verbatim(question)):
@@ -299,6 +447,9 @@ def shared_work(question, recent=()):
     if listener_song_title(question):
         # Let the specific song exchange distinguish the two songs.
         return None
+    item = _shared_item(question, recent, can_ask)
+    if item:
+        return item
     line = _line(question)
     current = _work(line)
     previous = _context(recent[-1]) if recent else ''

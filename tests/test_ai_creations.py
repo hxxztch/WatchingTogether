@@ -32,6 +32,106 @@ class SharingWork(unittest.TestCase):
     def scene(self, *args, **options):
         return self.packet(*args, **options)[1].references.outlook
 
+    def test_recording_is_not_audio_input_and_a_description_gets_the_floor(self):
+        for statement in ('还录了一小段。', '我刚才录了段海浪声。', '我录了一小段雨声。'):
+            for question in ('你听见了吗？', '听到了吗', '小八，能听见吗？'):
+                with self.subTest(statement=statement, question=question):
+                    packet, turn = self.packet(question, statement, reply='我听见风铃响了。')
+                    self.assertEqual(turn.references.outlook, '文字里提到的录音')
+                    self.assertIn('没有听到录音', packet[-1]['content'])
+                    self.assertNotIn('风铃', str(packet))
+                    self.assertFalse(turn.proposals or turn.ask or turn.references.earlier_turns)
+            self.assertNotEqual(self.scene('你听见了吗？', statement, gap=True), '文字里提到的录音')
+        for statement in ('他说“我录了一小段”。', '我准备录一小段。', '我刚才说的话', '我还没录好。'):
+            self.assertNotEqual(self.scene('你听见了吗？', statement), '文字里提到的录音')
+        for question in ('你那时听到彩叶的歌了吗？', '你听过《Remember》吗？', '你猜我录了什么？',
+                         '同桌问我“你听到了吗？”', '你能教我怎么录吗？'):
+            self.assertNotEqual(self.scene(question, '我录了一小段。'), '文字里提到的录音')
+        packet, _ = self.packet('那我形容给你听。', '还录了一小段。', '你听见了吗？')
+        self.assertIn('他要给你形容一下', packet[-1]['content'])
+        self.assertIn('直接告诉他你在听', packet[-1]['content'])
+        self.assertNotIn('直接告诉他你在听', self.packet('哗啦一下，后面几秒特别安静。', '那我形容给你听。')[0][-1]['content'])
+
+    def test_an_unseen_craft_and_a_correction_after_her_guess(self):
+        for made in ('闲着没事，我折了条纸船。', '我折了一只纸鹤。', '刚才我叠了个纸飞机。'):
+            packet, turn = self.packet('你觉得怎么样？', made, reply='翅膀上有颗红星。')
+            self.assertEqual(turn.references.outlook, '还没看见的手工')
+            self.assertNotIn('红星', str(packet))
+            self.assertIn('还没看到成品', packet[-1]['content'])
+            packet, turn = self.packet('可是我还没给你看呢。', made, '你觉得怎么样？', reply='蓝色的好漂亮。')
+            self.assertIn('还没给你看成品', packet[-1]['content'])
+            self.assertNotIn('蓝色', str(packet))
+            self.assertNotEqual(self.scene('你觉得怎么样？', made, gap=True), '还没看见的手工')
+            self.assertNotEqual(self.scene('你觉得怎么样？', made, '我买了张车票。'), '还没看见的手工')
+        for text in ('我朋友折了一只纸鹤。', '我没折过纸船。', '我把纸船送人了。', '如果我折了条纸船。',
+                     '我折了条纸船这句话怎么翻译？', '我刚才录了段话。'):
+            self.assertNotEqual(self.scene('你觉得怎么样？', text), '还没看见的手工')
+
+    def test_an_added_drawing_and_its_imperfection_belong_to_the_listener(self):
+        for line, drawing in (('我在船头画了颗小星星。', '小星星'), ('我在书签上画了一朵花。', '一朵花'),
+                              ('我在明信片背面画了一只兔子。', '一只兔子')):
+            with self.subTest(line=line):
+                self.assertIn('自己加的小图案', self.packet(line)[0][-1]['content'])
+                packet, turn = self.packet('歪得有点好笑。', line, reply='是颗红心吗？')
+                self.assertIn('他画歪了', packet[-1]['content'])
+                self.assertNotIn('红心', str(packet))
+                self.assertNotIn(drawing, packet[0]['content'])
+                self.assertIn(line, packet[-2]['content'])
+                self.assertFalse(turn.proposals or turn.ask or turn.references.earlier_turns)
+        for text in ('我在船头画了颗小星星？', '我朋友在船头画了颗星星。', '我在纸上画了什么？',
+                     '我在纸上画了颗星星吗', '我打算在纸上画只老虎。', '他问“我在纸上画了什么？”'):
+            self.assertNotIn('他画歪了', self.packet('歪得有点好笑。', text)[0][-1]['content'])
+        self.assertNotIn('他画歪了', self.packet('歪得有点好笑。', line, gap=True)[0][-1]['content'])
+
+    def test_compare_two_designs_only_after_a_first_person_choice(self):
+        drawing, joke = '我在船头画了颗小星星。', '歪得有点好笑。'
+        colour, sketch = '你要是也折一只，想用什么颜色？', '那你会在上面画什么？'
+        compare = '咱俩的小船有什么不一样？'
+        prior = (drawing, joke, colour, sketch)
+        self.assertIn('自己选一种颜色', self.packet(colour, drawing, joke)[0][-1]['content'])
+        self.assertIn('自己想画的一个', self.packet(sketch, drawing, joke, colour)[0][-1]['content'])
+        for reply in ('我想画一只蜗牛。', '我画个蜗牛，看看能走多远。'):
+            packet, turn = self.packet(compare, *prior, reply=reply)
+            self.assertIn('按图案来回答', packet[-1]['content'])
+            self.assertNotIn('蜗牛', packet[0]['content'])
+            self.assertIn('"听众画的图案": "小星星"', packet[-2]['content'])
+            self.assertIn('"你刚说想画的图案": "蜗牛"', packet[-2]['content'])
+            self.assertNotIn('看看能走多远', str(packet))
+            self.assertFalse(turn.proposals or turn.ask or turn.references.earlier_turns)
+        for reply in ('你画的是蜗牛。', '我画什么呢？', '我没画蜗牛。', '我画个小猫，还是画蜗牛？',
+                      '我画风筝，改成蜗牛。', '同学说“我画蜗牛”。', '你喜欢画蜗牛吗？', '我画个蜗牛和小狗。'):
+            self.assertNotIn('你刚说想画的图案', str(self.packet(compare, *prior, reply=reply)[0]))
+        for other in ((drawing, joke, '天气不错。', sketch), (drawing, '我画错了。', colour, sketch),
+                      (drawing, colour), (drawing, colour, sketch, '不说这个了。'), ('我在贺卡上画了头鹿。', sketch)):
+            self.assertNotIn('听众画的图案', str(self.packet(compare, *other, reply='我画个蜗牛。')[0]))
+        self.assertNotIn('按图案来回答', str(self.packet(compare, *prior, gap=True, reply='我画个蜗牛。')[0]))
+        self.assertNotIn('自己选一种颜色', self.packet('我要是也折一只，想用什么颜色？', drawing)[0][-1]['content'])
+
+    def test_questions_do_not_confirm_finished_work(self):
+        self.assertNotEqual(self.scene('你看到了吗？', '我拍了张照片？'), '文字里提到的画面')
+        self.assertNotEqual(self.scene('你觉得怎么样？', '我折了个纸飞机？'), '还没看见的手工')
+        self.assertNotEqual(self.scene('我还没给你看呢？', '我折了个纸飞机。'), '还没看见的手工')
+
+    def test_picture_sound_and_ambiguous_clip_stay_distinct(self):
+        for last in ('我拍了张照片。', '我刚才录了一小段视频。', '我还录了几秒。'):
+            packet, _ = self.packet('看得见吗？', last, reply='是蓝天吧？')
+            self.assertIn('没有看到画面', packet[-1]['content'])
+            self.assertNotIn('蓝天', str(packet))
+            self.assertNotIn('没有听到录音', packet[-1]['content'])
+        for statement, question in (('我拍了一张照片。', '听得到吗？'), ('我录了段风声。', '看得见吗？'),
+                                    ('我录了个视频教程。', '看见了吗？'), ('我跟他说“我拍了张照片”。', '看到了吗？')):
+            self.assertNotIn(self.scene(question, statement), ('文字里提到的录音', '文字里提到的画面'))
+        self.assertIn('录的是什么', shared_work('我录了一小段。').cue)
+        self.assertIn('声音是什么样的', shared_work('我录了一小段。', ['刚才的雨声真好听。']).cue)
+        for prior in ('如果有鸟叫声就好了。', '没听到风声。', '他说“刚才的雨声很好听”。', '她说话的声音很小。'):
+            self.assertIn('录的是什么', shared_work('我录了一小段。', [prior]).cue)
+        for text in ('我录了一小段。', '我录了段海浪声。', '我拍了张照片。'):
+            cue = shared_work(text, can_ask=False).cue
+            self.assertNotIn('问他', cue)
+            packet, _ = self.packet(text, '一件事。', '正想说。', reply='是什么？')
+            self.assertNotIn('问他', packet[-1]['content'])
+            self.assertIn('别接问题', packet[-1]['content'])
+
     def test_title_is_not_a_recording_and_her_guess_is_not_a_theme(self):
         start = '我自己也写了首歌，也叫《Remember》。'
         unheard = '我还没给你听过呢。'
