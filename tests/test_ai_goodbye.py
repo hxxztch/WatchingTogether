@@ -1,0 +1,92 @@
+"""Separate plans, actual words, a friend's reply and a hypothetical farewell."""
+from test_ai_speaking_turns import Exchange
+
+from app.ai_goodbye import goodbye_turn
+
+
+MOMENT = '你有没有过这种时候？'
+WORDS = '明明有一大堆话。'
+STUCK = '等见了面，一句也说不出来。'
+START = '我先讲，你别急着替我接。'
+VISIT = '我昨天去给朋友送行。'
+INTENT = '本来想说路上小心。'
+BEAT = '结果呢。'
+ACTUAL = '就说了句“到了给我发消息”。'
+REPLY = '她说“好”。'
+FEW = '我是不是说得有点少啊？'
+OWN = '你要是去送朋友，你会说什么？'
+AGAIN = '我想听你自己会说的那一句。'
+PLANNED = '我本来想说什么？'
+RECALL = '我最后说了什么？'
+STORY = (VISIT, INTENT, BEAT, ACTUAL, REPLY)
+
+
+class GoodbyeTests(Exchange):
+    def test_the_event_is_still_unknown(self):
+        for preview in (False, True):
+            self.assertIn('还没说是哪种', self.cue(MOMENT, preview=preview))
+            self.short()
+            self.assertIn('留了一半', self.cue(WORDS, MOMENT, preview=preview))
+            self.assertIn('开口有时候很难', self.cue(STUCK, MOMENT, WORDS, preview=preview))
+            self.short()
+        self.assertNotIn('只问', goodbye_turn(MOMENT, [], can_ask=False)[0])
+        self.assertNotIn('只问是哪种', self.cue(MOMENT, '本来要跟同桌道歉，结果说不出口。'))
+        self.assertNotIn('留了一半', self.cue(WORDS, '我刚听了一首歌。'))
+        self.assertNotIn('开口有时候很难', self.cue(STUCK, MOMENT, WORDS, adjacent=False))
+
+    def test_do_not_say_goodbye_to_a_person_in_the_story(self):
+        for i, expected in enumerate(('不想打岔', '只回一个语气词', '还没讲完', '有人说的一句话', '有人说的一句话')):
+            with self.subTest(i=i):
+                self.assertIn(expected, self.cue(STORY[i], START, *STORY[:i]))
+                self.short()
+        self.assertNotIn('只回一个语气词', self.cue('结果呢。', START, VISIT, (INTENT, '嗯。')))
+
+    def test_one_sentence_can_say_a_lot(self):
+        for preview in (False, True):
+            for q in (FEW, '你觉得我刚才说得太少了吗？', '我当时是不是说得有点少了？'):
+                with self.subTest(preview=preview, q=q):
+                    self.assertIn('担心说少了', self.cue(q, START, *STORY, preview=preview))
+                    self.assertEqual(self.data(), {'听众告别时说的': '到了给我发消息'})
+        for line in ('路上小心', '到家了跟我说一声', '到了记得给我发条消息', '一路平安', '下车报个平安'):
+            self.assertIn('关心那位朋友', self.cue(FEW, '昨天我去车站送同学。', '只说了句「' + line + '」。'), line)
+            self.assertEqual(self.data(), {'听众告别时说的': line})
+
+    def test_different_quotes_are_kept_in_data_fields(self):
+        for preview in (False, True):
+            self.assertIn('问的是本来想说的', self.cue(PLANNED, *STORY, FEW, preview=preview))
+            self.assertEqual(self.data(), {'本来想说的': '路上小心'})
+            self.assertIn('问的是实际说出口的', self.cue(RECALL, *STORY, PLANNED, preview=preview))
+            self.assertEqual(self.data(), {'实际说出口的': '到了给我发消息'})
+        before = ('我送室友上车了。', '原本准备说“我们下次见”。', '最后我说了句「先别讲了」。')
+        self.assertIn('本来想说的', self.cue('我原本准备说哪句话？', *before))
+        self.assertEqual(self.data(), {'本来想说的': '我们下次见'})
+        self.assertIn('实际说出口的', self.cue('那后来我说了什么？', *before))
+        self.assertEqual(self.data(), {'实际说出口的': '先别讲了'})
+
+    def test_unknown_words_are_not_borrowed_from_other_people_or_plans(self):
+        for q, prior in ((PLANNED, [VISIT, ACTUAL]), (RECALL, [VISIT, INTENT, REPLY]),
+                         (RECALL, [VISIT, INTENT, '她说“路上小心”。']),
+                         ('我本来说了什么？', STORY), ('我最后想说什么？', STORY),
+                         (PLANNED, [VISIT, '我本来说路上小心。']), (RECALL, [VISIT, '就说了句“别走”？']),
+                         (RECALL, [VISIT, INTENT, ACTUAL, '我还说了别的。']),
+                         (RECALL, [VISIT, ACTUAL, '我后来去给同学送行了。']),
+                         (RECALL, [VISIT, ACTUAL, '说了句“换个话题”。']),
+                         (FEW, STORY[1:]), (FEW, [VISIT, '我只说了句“路上不小心摔了”。']),
+                         (FEW, [VISIT, '就说了句“你别再联系我”。']), (FEW, [VISIT, INTENT, REPLY]),
+                         (FEW, [VISIT, ACTUAL, '那是剧本里的情节。'])):
+            self.assertEqual(goodbye_turn(q, prior, can_ask=True), ('', {}), (q, prior))
+        for opts in (dict(adjacent=False), dict(gaps=(2,)), dict(flag=(3, 'local_reference')),
+                     dict(flag=(0, 'web_search'))):
+            self.assertNotIn('实际说出口的', self.cue(RECALL, *STORY, **opts))
+            self.assertNotIn('担心说少了', self.cue(FEW, *STORY, **opts))
+
+    def test_her_own_farewell_is_hypothetical(self):
+        for preview in (False, True):
+            self.assertIn('是设想', self.cue(OWN, *STORY, FEW, preview=preview))
+            self.short()
+            self.assertIn('一起唱歌', self.cue(AGAIN, *STORY, FEW, OWN, preview=preview))
+            self.short()
+        for q in ('她说“你要是去送朋友，你会说什么？”', '你去送朋友说过什么？',
+                  '要是我去送朋友，我应该说什么？', '你要是去送朋友，你会说什么？帮我翻译。', AGAIN):
+            self.assertFalse(goodbye_turn(q, STORY, can_ask=True)[0], q)
+        self.assertNotIn('一起唱歌', self.cue(AGAIN, OWN, adjacent=False))

@@ -16,8 +16,10 @@ from app.ai_baseline import MODES, author_workspace, mode_for, option_changes, o
 from app.ai_dialogue_examples import explains_last_quote, local_quote_reply, original_dialogue_requested
 from app.ai_edition import NoteTrial, public_text, released_notes, select_notes
 from app.ai_plans import mentioned_day, plan_question, rescheduling
+from app.ai_dialogue_draft import first_person_pause
 from app.ai_listener import listener_context_length, listener_turn
-from app.ai_listening import hearing_request, listening_reply
+from app.ai_listening import (hearing_request, listening_reply, possible_account, requests_time_to_finish,
+                              while_telling)
 from app.ai_perception import media_turn, recording_offer
 from app.ai_sound_story import sound_guess, sound_turn
 from app.ai_movie_choice import film_invitation, pick_together
@@ -25,7 +27,7 @@ from app.ai_social import declines_name, hurt_by_name, quiet_aside, social_turn
 from app.ai_experiences import choice_followup, experience_question, past_actions, progress_question
 from app.ai_growth import GrowthTurn, References
 from app.ai_ideas import idea_detail, idea_step, quiet_company
-from app.ai_feelings import question_after_relief, shared_laughter
+from app.ai_feelings import disclosed_feeling, question_after_relief, shared_laughter
 from app.ai_first_reply import asks_first_reply, first_reply, postscript, returns_to_post
 from app.ai_naming import naming_turn
 from app.ai_invitation import answer_to_offer, repeated_offer, short_assent
@@ -39,6 +41,7 @@ from app.ai_memory_store import StoreError
 from app.ai_personal_context import assumption_hint, personal_issue, private_field
 from app.ai_perspective import conversation_perspective
 from app.ai_private import FIELDS as PRIVATE_FIELDS, private_changes, read_profile
+from app.ai_returned_item import item_question, item_turn
 from app.ai_reply import continue_reply, recording_reply, spoken_text
 from app.ai_first_minutes import opening_guess
 from app.ai_song_draft import unfinished_followup, unfinished_turn
@@ -596,6 +599,17 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                                                     gaps=prefs.get('_turn_gaps', ()), selected=refs.earlier_turns)
         if not (shared_moment or moving_on or redirected or growth.ask or growth.proposals):
             shared_moment = question_after_relief(question, neighbours, can_ask='no_questions' not in voice)
+        if (not (shared_moment or taste or correction or moving_on or redirected or growth.ask or growth.proposals)
+                and neighbours and item_question(question)):
+            prior = _neighbours(session, previous_questions, prefs, growth, retry, limit=9)
+            shared_moment = item_turn(question, prior, _paired_replies(session, prior))
+        # A post or an outing can be part of a story. If the speaker
+        # explicitly asked to finish, let them finish before asking about it.
+        if (not (shared_moment or taste or correction or moving_on or redirected or growth.ask or growth.proposals)
+                and neighbours and possible_account(question, previous_questions)
+                and not (outing_step(question) or disclosed_feeling(question))):
+            prior = _neighbours(session, previous_questions, prefs, growth, retry, limit=8)
+            shared_moment, data = while_telling(question, prior, last_reply)
         if (not (shared_moment or taste or moving_on or redirected or growth.ask or growth.proposals or (scene and scene[0]))
                 and (post := returns_to_post(question))):
             previous = _neighbours(session, previous_questions, prefs, growth, retry, limit=9)
@@ -605,7 +619,13 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                 and film_invitation(addressed) and film_invitation(question)):
             fact = pick_together(question, ())
         if listening and not (fact or taste or moving_on or redirected or growth.ask or growth.proposals):
-            if recording_offer(question, neighbours):
+            if requests_time_to_finish(question):
+                fact = hearing_request(question)
+            elif first_person_pause(question, neighbours):
+                # The listener is now speaking for themselves. Keep their
+                # request to pause, without replaying lines from the script.
+                fact = listening
+            elif recording_offer(question, neighbours):
                 fact = media_turn(question, neighbours, can_ask='no_questions' not in voice)
             elif sound_guess(question, neighbours):
                 fact, data = sound_turn(question, neighbours)
@@ -1109,8 +1129,9 @@ def complete(history, prefs, timeout=45, *, control=None):
         raise ValueError('所选服务与地址不匹配。')
     question = history[-1]['content'] if history and history[-1]['role'] == 'user' else ''
     growth = prefs.get('_growth') or GrowthTurn(question, prefs)
+    messages = messages_for(history, dict(prefs, _growth=growth))
     payload = json.dumps({'model': prefs['model'].strip() or DEFAULT_MODEL,
-                          'messages': messages_for(history, dict(prefs, _growth=growth)), 'stream': False},
+                          'messages': messages, 'stream': False},
                          ensure_ascii=False).encode('utf-8')
     if growth.preview:
         # Compare what was actually sent, even if the author later edits a draft.
@@ -1133,7 +1154,7 @@ def complete(history, prefs, timeout=45, *, control=None):
             raise ValueError()
     except (KeyError, IndexError, TypeError, ValueError) as exc:
         raise RuntimeError('AI 服务返回了无法识别的内容。') from exc
-    answer = spoken_text(growth.receive(content), question)
+    answer = spoken_text(content, question, messages=messages, receive=growth.receive)
     if growth.recording_check:
         answer = recording_reply(answer)
     if answer and '_growth' not in prefs:

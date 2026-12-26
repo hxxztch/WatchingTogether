@@ -274,6 +274,8 @@ def quiet_guidance(question, previous=()):
         return ''
     kind = _quiet_kind(plain, parts)
     if kind == 'company':
+        if previous and _quiet_kind(previous[-1], _quiet_parts(previous[-1])) == 'quiet':
+            return '他想让你陪一会儿。让他自己决定什么时候再开口。只告诉他你在这里，四个字。'
         return '他想让你陪一会儿。让他自己决定什么时候再开口。你很乐意，只说愿意陪着他就好。'
     if kind == 'quiet':
         return '他想安静一会儿。轻轻应一句完整的话就好。让他自己决定什么时候再开口，不问原因，也不用交代你会等多久。'

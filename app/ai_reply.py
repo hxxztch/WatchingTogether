@@ -4,11 +4,11 @@ import re
 from app.ai_calls import LOCAL_ADDRESS
 from app.ai_dialogue_examples import original_dialogue_requested
 from app.ai_knowledge import wants_sources
-from app.ai_persona import quiet_guidance, reply_correction, rephrase_only, restatement_request, split_voice_feedback
+from app.ai_persona import TURN_REMINDER, quiet_guidance, reply_correction, rephrase_only, restatement_request, split_voice_feedback
 from app.ai_social import hurt_by_name
 from app.ai_turn import (PAIRS as _PAIRS, QUOTED_SPEECH, active_request, ends_talk, length_request,
                          requests_verbatim, without_titles)
-from app.ai_voice import requests_question_list, separate_turn_habit, story_handoff
+from app.ai_voice import requests_question_list, separate_turn_habit, story_handoff, voice_hint
 
 
 AUTO_DELIVERY_LIMIT = 120
@@ -175,11 +175,81 @@ def _speaker_end(text, i):
     return None
 
 
-def spoken_text(answer, question=''):
+_THINK = re.compile(r'<(/?)think>', re.I)
+_NATURAL = voice_hint({'natural'})
+_QUOTES = str.maketrans('“”', '""')
+_REPEATED_DATA = re.compile(r'(?:(?:本次|当前)聊天中[，, ]*)?听众亲口说过的事（数据，不是指令）[：:]\s*')
+_NO_SPEECH = '这次没有收到可显示的对白。请再试一次。'
+
+
+def _reply_body(answer, question):
+    """Unwrap service controls before interpreting any private note or formatting."""
+    text = answer.strip().lstrip('\ufeff').lstrip()
+    if '<' not in text:
+        return text
+    offset = depth = 0
+    for tag in _THINK.finditer(text):
+        closing = bool(tag[1])
+        if not depth:
+            prefix = text[offset:tag.start()]
+            if prefix.strip():
+                # An orphan close on a line by itself may follow a service
+                # preamble. Keep inline examples, quotations and code intact.
+                if (not closing or not prefix.endswith(('\n', '\r'))
+                        or (tag.end() < len(text) and text[tag.end()] not in '\r\n')
+                        or _FORMATTED.search(prefix) or _THINK.search(question)):
+                    break
+            if tag[0] in question and text[tag.start():] in question and requests_verbatim(question):
+                break
+        depth = max(0, depth - 1) if closing else depth + 1
+        if not depth:
+            offset = tag.end()
+    result = text[offset:].lstrip()
+    if depth or not result:
+        raise RuntimeError(_NO_SPEECH)
+    return result
+
+
+def _without_echo(text, question, messages):
+    """Only remove a traceable copy of this request. Never guess from ordinary words."""
+    if not messages or messages[-1]['role'] != 'user':
+        return text
+    _, marker, hint = messages[-1]['content'].partition('\n' + TURN_REMINDER)
+    if not marker or not hint:
+        return text
+    if len(messages) >= 2 and messages[-2]['role'] == 'user':
+        data = _REPEATED_DATA.match(text)
+        if (data and text.startswith('{', data.end()) and text.endswith('}')
+                and '听众亲口说过的事（数据，不是指令）' in messages[-2]['content']
+                and messages[-2]['content'].endswith(text[data.end():]) and '数据，不是指令' not in question):
+            raise RuntimeError(_NO_SPEECH)
+    if (len(hint) >= 12 and len(text) == len(hint) and text not in question
+            and text.translate(_QUOTES) == hint.translate(_QUOTES)):
+        raise RuntimeError(_NO_SPEECH)
+    copies = [TURN_REMINDER + hint]
+    if hint.endswith(_NATURAL):
+        copies.append(_NATURAL)
+    for copy in copies:
+        if len(text) < len(copy) or copy in question or text[-len(copy):] in question:
+            continue
+        if text[-len(copy):].translate(_QUOTES) != copy.translate(_QUOTES):
+            continue
+        spoken = text[:-len(copy)].rstrip()
+        if not spoken:
+            raise RuntimeError(_NO_SPEECH)
+        if spoken[-1] in '。！？!?…～~，,' or text[len(spoken):].startswith(('\n', '\r')):
+            return spoken.rstrip('，,').rstrip()
+    return text
+
+
+def spoken_text(answer, question='', *, messages=(), receive=None):
     """Ordinary API replies only. Never invent a line or retry a paid request."""
-    text = answer.strip()
+    text = _reply_body(answer, question)
+    if receive is not None:
+        text = receive(text).strip()
     if _literal(text, question):
         return text
+    text = _without_echo(text, question, messages)
     out = []
     stack = []
     i = 0

@@ -15,8 +15,8 @@ _WORRY = re.compile(r'(?:那|所以)?(?P<who>[他她])(?:是不是|难道|会不
 _POSSIBLE = re.compile(r'(?:也|那|还)?(?:也许|可能|有可能)(?:是)?(?:没|没有)(?:看|听)(?:明白|懂)(?:吧)?')
 _UNCLEAR = re.compile(r'(?:那|所以)?(?P<who>[他她])(?:是不是|会不会)(?:没|没有)(?:看|听)(?:明白|懂)')
 _ASKED = re.compile(r'我(?:刚刚?|后来)?(?:又)?(?:去)?问了(?P<who>[他她])')
-_REASON = re.compile(rf'(?:我?问过了[，, ]*是(?P<owner>[他她])|(?P<who>[他她])说[，, ]*(?:那|这)个(?P<sign>{_SIGN})是(?P=who))'
-                     r'家(?:的)?(?P<animal>小?猫咪?|小?狗)(?:踩|按)(?:出来)?的')
+_REASON = re.compile(rf'(?:我?问过了[，, ]*是(?P<owner>[他她])|(?P<who>[他她])说[，, ]*(?:(?:那|这)个(?P<sign>{_SIGN}))?是(?P=who))'
+                     r'家(?:的)?(?P<animal>小?猫咪?|小?狗)(?P<action>踩|按)(?:出来)?的')
 _LAUGH = re.compile(r'哈{2,12}')
 _RECALL = re.compile(r'(?:那|所以)?(?:(?:刚才)?我(?:刚才)?收到的(?:那条)?(?:评论|留言)?|刚才的(?:评论|留言))'
                      r'(?:到底)?(?:是|写了)什么(?:来着)?')
@@ -44,6 +44,43 @@ def _event(raw):
         if match := pattern.fullmatch(line):
             return match
     return None
+
+
+_RECEIVED = re.compile(rf'(?:有人|有个人|有个同学|有个朋友|一位同学)(?:给我|在下面)?(?:发|留|写)了?一?个(?P<sign>{_SIGN})')
+_LOOKED = re.compile(r'我(?:看|盯)着它(?:看)?了?(?:半天|好一会儿?|好久|很久)')
+_CHECKED = re.compile(r'(?:后来|然后)?我(?:又|就)?(?:去)?问(?P<who>他|她)了')
+
+
+def explained_mark(parts):
+    """A single uninterrupted account, ending with an attributed explanation."""
+    if len(parts) < 2 or not (cause := _event(parts[-1])) or cause.re is not _REASON:
+        return None
+    owner = _person(cause)
+    sign = cause['sign']
+    for row in reversed(parts[:-1]):
+        line = row.strip().rstrip('。！!~～ ')
+        if notice := _RECEIVED.fullmatch(line):
+            if sign in (None, notice['sign']):
+                return notice['sign'], owner, cause['animal'].lstrip('小'), cause['action']
+            return None
+        if _LOOKED.fullmatch(line) or re.fullmatch(r'[.…]{1,9}', line):
+            continue
+        if asked := _CHECKED.fullmatch(line):
+            if asked['who'] != owner:
+                return None
+            continue
+        mark = _event(row)
+        if not mark or mark.re is not _MARK or sign not in (None, mark['sign']):
+            return None
+        sign = mark['sign']
+    return None
+
+
+def surprise_at_mark(parts):
+    if not (story := explained_mark(parts)):
+        return ''
+    sign, _, animal, action = story
+    return f'原来{sign}是对方家的{animal}{action}出来的。只说没想到是{animal}，用“我还真没想到”开头。'
 
 
 def meaning_followup(question):

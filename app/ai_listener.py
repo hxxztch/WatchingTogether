@@ -8,9 +8,12 @@ from app.ai_artwork import art_followup, artwork_turn
 from app.ai_changes import asks_choice_reason, asks_her_view, change_question, change_turn, rain_choice
 from app.ai_comments import comment_followup, comment_turn
 from app.ai_comment_meaning import meaning_followup, meaning_turn
+from app.ai_company import company_followup, company_turn
 from app.ai_detour import detour_followup, detour_turn
+from app.ai_dialogue_draft import dialogue_followup, dialogue_turn
 from app.ai_feelings import feeling_context_length, feeling_turn
 from app.ai_first_minutes import opening_followup, opening_turn
+from app.ai_goodbye import goodbye_followup, goodbye_turn
 from app.ai_lookalikes import lookalike_question, lookalike_turn
 from app.ai_movie_choice import film_followup, film_turn, pick_together
 from app.ai_other_screening import first_look, guest_offer
@@ -33,7 +36,8 @@ def listener_context_length(question):
             or note_followup(question) or photo_followup(question) or sound_followup(question)
             or frame_followup(question) or parcel_followup(question) or comment_followup(question)
             or meaning_followup(question) or apology_followup(question) or alarm_followup(question)
-            or opening_followup(question) or title_followup(question)):
+            or opening_followup(question) or title_followup(question) or company_followup(question)
+            or goodbye_followup(question) or dialogue_followup(question)):
         return 9
     if book_followup(question):
         return 8
@@ -49,6 +53,8 @@ def listener_turn(question, previous, *, can_ask, last_reply):
     choice = book_turn(question, previous, last_reply) or rain_choice(question, previous, last_reply)
     if choice:
         return choice, {}
+    if cue := company_turn(question, previous, last_reply):
+        return cue, {}
     cue, data = artwork_turn(question, previous, can_ask=can_ask)
     if cue:
         return cue, data
@@ -66,7 +72,7 @@ def listener_turn(question, previous, *, can_ask, last_reply):
     for follow in (alarm_turn, opening_turn):
         if cue := follow(question, previous, can_ask=may_ask):
             return cue, {}
-    for follow in (parcel_turn, comment_turn, meaning_turn, title_turn):
+    for follow in (parcel_turn, comment_turn, meaning_turn, title_turn, goodbye_turn, dialogue_turn):
         cue, data = follow(question, previous, can_ask=may_ask)
         if cue:
             return cue, data

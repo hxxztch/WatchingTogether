@@ -98,7 +98,7 @@ def unfinished_turn(text, previous):
     if item.re is _RHYME:
         return '他卡在押韵。你知道绞尽脑汁想一个字的感觉。只说你懂这点难处，不替他写。'
     if item.re is _SOUNDS:
-        return '他自己觉得唱起来还行。自己喜欢就很好呀。就接这一点，七八个字。'
+        return '他自己觉得唱起来还行。你觉得这是件高兴的事。用“那不是”开头，六个字。'
     if item.re is _NOT_SENT:
         return '他还没唱给你听，你没听到。只说你愿意等，几个字。'
     if item.re is _UNFOLD:

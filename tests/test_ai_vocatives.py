@@ -37,6 +37,14 @@ class CallingHer(unittest.TestCase):
                      '八千代，辉夜，这两个名字你喜欢哪个？', '小八，两个字还挺可爱的。', '辉夜，我回来啦。'):
             self.assertEqual(addressed_question(text), text)
 
+    def test_two_people_and_the_two_characters_of_a_name(self):
+        for name in ('小八', '八千代', '月见八千代'):
+            for separator in ('，', ' ', ', '):
+                call = name + separator
+                self.assertEqual(addressed_question(call + '这两个人谁更急？'), '这两个人谁更急？')
+                for comparison in ('这两个字很好记。', '这两个名字指谁？', '彩叶，这两个人谁比较急？'):
+                    self.assertEqual(addressed_question(call + comparison), call + comparison)
+
     def packet(self, q, prior=(), *, preview=False):
         prefs = dict(provider='custom', model='', endpoint='', api_key='', author_notes=False,
                      learning_mode='off', _no_private_sources=True)
