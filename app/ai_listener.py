@@ -2,19 +2,25 @@
 
 from app.ai_achievements import achievement_turn, good_news_question
 from app.ai_appearance import appearance_turn
+from app.ai_artwork import art_followup, artwork_turn
 from app.ai_changes import asks_choice_reason, asks_her_view, change_question, change_turn, rain_choice
+from app.ai_detour import detour_followup, detour_turn
 from app.ai_feelings import feeling_context_length, feeling_turn
 from app.ai_lookalikes import lookalike_question, lookalike_turn
+from app.ai_movie_choice import film_followup, film_turn, pick_together
 from app.ai_places import book_followup, book_turn, place_followup, place_turn
+from app.ai_rehearsal import rehearsal_followup, rehearsal_turn
 from app.ai_sharing import ListenerFact, audience_question, detail_request, sharing_turn
+from app.ai_support import other_person_turn
 
 
 def listener_context_length(question):
-    if change_question(question) or good_news_question(question) or lookalike_question(question):
+    if (change_question(question) or good_news_question(question) or lookalike_question(question)
+            or art_followup(question) or film_followup(question) or rehearsal_followup(question)):
         return 9
     if book_followup(question):
         return 8
-    if detail_request(question) or place_followup(question):
+    if detail_request(question) or place_followup(question) or detour_followup(question):
         return 6
     if asks_her_view(question) or asks_choice_reason(question) or audience_question(question):
         return 3
@@ -25,7 +31,16 @@ def listener_turn(question, previous, *, can_ask, last_reply):
     choice = book_turn(question, previous, last_reply) or rain_choice(question, previous, last_reply)
     if choice:
         return choice, {}
-    for handler in (feeling_turn, place_turn, change_turn, achievement_turn):
+    cue, data = artwork_turn(question, previous, can_ask=can_ask)
+    if cue:
+        return cue, data
+    if pick := pick_together(question, previous):
+        return pick, {}
+    cue, data = film_turn(question, previous, can_ask=can_ask and not last_reply.rstrip().endswith(('？', '?')))
+    if cue:
+        return cue, data
+    for handler in (rehearsal_turn, detour_turn, other_person_turn, feeling_turn, place_turn, change_turn,
+                    achievement_turn):
         cue = handler(question, previous, can_ask=can_ask)
         if isinstance(cue, ListenerFact):
             return cue.prompt()

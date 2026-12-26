@@ -6,7 +6,7 @@ turns are supplied by ai_conversation. No calendar, names or persistent state.
 from dataclasses import dataclass
 import re
 
-from app.ai_support import own_request, support_mode
+from app.ai_support import ACTION_QUERY, own_request, support_mode
 
 
 _PERSON = r'(?:同桌|同学|同事|室友|朋友|姐姐|妹妹|哥哥|弟弟|爸爸|妈妈|家人)'
@@ -107,12 +107,15 @@ _FREE_AFTER = re.compile(
     r'(?:有空|可以来|能来|能到|可以到|有时间)' + _ENDS)
 _NOT_FREE = re.compile(rf'(?:[他她]|我?{_PERSON})(?:刚|刚才|又|说|[，, ]){{0,4}}{_CLOCK}'
                        r'(?:之|以)?后(?:还是|也|还)?(?:没空|不能来|不行|没时间|来不了)' + _ENDS)
-_HER_ACTION = re.compile(r'(?:那|所以|要是|换成|换作|如果|是|你|呢|[，,？? ]){1,12}(?:会|要|打算)?(?:怎么做|怎么办|怎么回)[呢啊呀吗。？? ]*')
+_DISTINCTION = re.compile(
+    rf'(?P<time>{_CLOCK})(?:之|以)?后(?:有空|能来|有时间)[，, ]*(?:(?:跟|和)(?P=time)见面?[，, ]*'
+    r'(?:还是|可|又)?(?:差一?点|有区别|不一样)|(?:又|可)?(?:不等于|不代表|不是说)(?:就)?(?P=time)见面?)'
+    r'[啊呀呢吧。！!？? ]*')
 
 
 def outing_step(text):
     if 2 <= len(text) <= 90:
-        for pattern in (_START, _CORRECT_PERSON, _BUSY, _TICKETS, _FREE_AFTER, _HER_ACTION, _MEET):
+        for pattern in (_START, _CORRECT_PERSON, _BUSY, _TICKETS, _FREE_AFTER, _DISTINCTION, ACTION_QUERY, _MEET):
             if match := pattern.fullmatch(text.strip()):
                 return match
     return None
@@ -127,7 +130,7 @@ def _thread(previous):
             if any(m['who'] not in ('他', '她', event['who']) for k, m in events.items() if k in (_BUSY, _FREE_AFTER)):
                 break
             return event, events
-        if event and event.re in (_BUSY, _TICKETS, _FREE_AFTER, _HER_ACTION):
+        if event and event.re in (_BUSY, _TICKETS, _FREE_AFTER, _DISTINCTION, ACTION_QUERY):
             events.setdefault(event.re, event)
         elif support_mode(own_request(text)) not in ('wait', 'listen'):
             break
@@ -143,9 +146,13 @@ def outing_update(match, previous, *, can_ask=True):
         return '他和' + match['who'] + '有个出行打算。只说一点和他同样的期待，不做安排，不追问。', {}
     if match.re is _CORRECT_PERSON:
         return '他在纠正你，约好的是他和' + match['who'] + '。认清同行的人，简短应一句，不猜别的事。', {}
-    if match.re is _HER_ACTION and '你' in match[0] and len(previous) >= 2 and _START.fullmatch(previous[-2]):
+    if match.re is _DISTINCTION:
+        return '他在区分有空和约好。只赞同他一句，有空还不等于定好了。不提具体时间。', {}
+    if match.re is ACTION_QUERY and len(previous) >= 2 and _START.fullmatch(previous[-2]):
         if _NOT_FREE.fullmatch(previous[-1]):
-            return '他说对方那时也没空。只说你会和同行的人商量换个时间，不替他们决定。', {}
+            if match['self']:
+                return '他说对方那时也没空。只说你会和同行的人商量换个时间，不替他们决定。', {}
+            return '', {}
         earlier = _FREE_AFTER.fullmatch(previous[-1])
         if earlier and earlier['who'] not in ('他', '她', _START.fullmatch(previous[-2])['who']):
             return '刚才提到了两个不同的人。先问他在商量哪一个人的时间，不代替任何人定时间。', {}
@@ -168,10 +175,23 @@ def outing_update(match, previous, *, can_ask=True):
             return ('他的' + person + '又能来了。只说一句你替他高兴，事情有了转机。'
                     '你是隔着屏幕听说的人。只为他俩高兴，不说见面、时间和等待。'), data
         return '他只说了同行的人有空的时间。还没定下几点见，别替他们做决定。', data
-    if (match.re is _HER_ACTION and '你' in match[0] and _FREE_AFTER in events
-            and _FREE_AFTER.fullmatch(previous[-1])):
-        return ('听众想和' + person + '约个见面时间。' + person + events[_FREE_AFTER]['time'] + '以后才有空。'
-                '你会建议他先问' + person + '几点方便，绝不代替' + person + '回答。只提这一步建议。'), data
+    if match.re is ACTION_QUERY and _FREE_AFTER in events:
+        # A listener can correct the point of view immediately after our
+        # last answer. The reply itself never supplies a time or a companion.
+        offset = 2 if ACTION_QUERY.fullmatch(previous[-1]) else 1
+        if not _FREE_AFTER.fullmatch(previous[-offset]):
+            return '', {}
+        availability = person + events[_FREE_AFTER]['time'] + '以后才有空。'
+        detail = availability + '还没约定见面时间。'
+        if match['other']:
+            return person + '会怎么做？你还不知道对方有什么打算。只用几个字表达不知道。', data
+        if match['ask']:
+            return '还没约定时间。用第二人称建议他先问' + person + '几点方便。只提一个小建议，不评判。', data
+        if '回' in match['self'] or '说' in match['self']:
+            return detail + '你会怎么回' + person + '？替自己拟一句问对方几点方便的消息，只说原话。', data
+        if offset == 2:
+            return ('他在问你的选择。站在他的处境，你会先跟' + person + '确认几点见。用第一人称，短短一句。'), data
+        return (availability + '换成你，你会先问' + person + '几点方便。用第一人称“我会”起头，只说这一句。'), data
     if match.re is _MEET and _same_place(start['where'], match['place']):
         return '他和同行的人已经约好了。为他们终于定下来高兴一下。你在听他说，不参加这次见面，也不用再安排。', {}
     return '', {}
@@ -181,7 +201,8 @@ def outing_fact(ask, turns):
     """Resolve a single outing from short declarations in chronological order."""
     outings = []
     current = None
-    for number, text in turns:
+    turns = list(turns)
+    for index, (number, text) in enumerate(turns):
         if _ASK.fullmatch(text) or _IN_A_WORK.fullmatch(text):
             continue
         text = _TITLE_UNDECIDED.sub('', text)
@@ -200,11 +221,17 @@ def outing_fact(ask, turns):
         meet = _MEET.fullmatch(text)
         change = meet or _MOVED.fullmatch(text)
         if change:
-            if (not current or number - current.turns[-1] > 8
+            if (not current or number - current.turns[-1] > 9
                     or change['who'] not in (None, '她', '他', current.person)
                     or (meet and not _same_place(current.activity, meet['place']))
                     or (meet and change['day'] and current.day and change['day'] != current.day)):
                 return None
+            if number - current.turns[-1] == 9:
+                # The last visible turn is only useful when the listener
+                # kept updating this very plan, with no intervening topic.
+                start, updates = _thread([s for _, s in turns[index - 9:index]])
+                if not start or _FREE_AFTER not in updates:
+                    return None
             if meet:
                 current.place = meet['place'] + (meet['gate'] or '')
             current.day = change['day'] or current.day
@@ -243,7 +270,7 @@ def outing_fact(ask, turns):
             return None
         cue = '他提到的同行人是他的' + event.person + '。只说这个称呼，不编姓名。'
     elif ask['when'] and event.time and not event.tentative:
-        cue = '他和' + event.person + '最后定的时间是' + event.time + '。只回答约好的时间。'
+        return event.turns, '他和' + event.person + '最后定的时间是' + event.time + '。只报时间。'
     elif ask['when']:
         cue = '只听他提过和' + event.person + '的打算，还不知道双方定下的时间。说自己不清楚，别拿有空的时间当约定。'
     elif ask['where'] and (event.place or ask['where'].startswith(('去', '要去'))):

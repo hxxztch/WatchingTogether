@@ -363,7 +363,9 @@ class GrowthDialog(QDialog):
             when = '（记录于 ' + source.first_recorded[:10] + '）' if source and r.kind == 'event' else ''
             self.habit_row.hide()
             self.detail.setToolTip('')
-            quote = r.text.removeprefix(source.text + '\n') if source and r.kind == 'preference' else r.text
+            quote = r.text
+            if source and r.kind == 'preference' and quote.startswith(source.text + '\n'):
+                quote = quote[len(source.text) + 1:]
             self.detail.setText(f'你说过　{quote}\n下面这条{original}{when}已暂停引用。保留后恢复使用，撤下后可在“已替换”中恢复。')
             self.editor.setAccessibleName('暂停引用的' + original)
             self.editor.setReadOnly(True)

@@ -114,7 +114,7 @@ def _audience_turn(question, previous):
     if len(prior) < 2 or not _WAIT.fullmatch(short_statement(prior[-1])):
         return '', {}
     earlier = _ASK_HER.fullmatch(_clean(prior[-2]))
-    if not earlier or earlier['action'].removesuffix('歌') != asked['action'].removesuffix('歌'):
+    if not earlier or earlier['action'].rstrip('歌') != asked['action'].rstrip('歌'):
         return '', {}
     unsure = '保留他说的“可能”。' if re.search('可能|也许|大概', prior[-1]) else ''
     return ('他没有这样说。用“没有”开头，只说他自己先前想做的那件事。' + unsure,

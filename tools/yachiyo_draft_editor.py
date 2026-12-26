@@ -362,7 +362,7 @@ class DraftEditor(QDialog):
             play = button('看节奏', lambda checked=False, i=row: self.preview(i))
             keep = button('保留', lambda checked=False, i=row: self.mark(i))
             keep.setCheckable(True)
-            skip = button('换题', lambda checked=False, i=row: self.skip(i, checked))
+            skip = button('换题', lambda checked=False, i=row: self.skip(i))
             skip.setCheckable(True)
             skip.setObjectName('skip')
             skip.setToolTip('标记这个问题不合适。再点一次撤回。已评价的回答需先点「还原」。')
@@ -546,8 +546,8 @@ class DraftEditor(QDialog):
             self.book.lines.pop(turn.code, None)
         self.refresh()
 
-    def skip(self, row, checked):
-        self.book.mark_unsuitable(self.scene.turns[row].code, checked)
+    def skip(self, row):
+        self.book.mark_unsuitable(self.scene.turns[row].code, self.skips[row].isChecked())
         self.refresh()
 
     def reset(self, row):

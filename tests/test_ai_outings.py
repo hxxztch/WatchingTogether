@@ -58,7 +58,7 @@ class OutingTests(TestCase):
         turns = [PLAN, '结果她刚发消息说临时有事。', '先听我说完。', '我都已经把票买好了。',
                  '我不是来问怎么办的。', '她后来又说，下午三点以后能来。', '如果是你呢，你会怎么做？', MEET]
         cues = ['听众想和同桌去看展', '同行的人临时有事', '他还没说完', '听众已经买好票',
-                '不想听安慰或建议', '同桌又能来了', '建议他先问同桌几点方便', '他和同行的人已经约好了']
+                '不想听安慰或建议', '同桌又能来了', '你会先问同桌几点方便', '他和同行的人已经约好了']
         for preview in (False, True):
             history = []
             for i, (turn, cue) in enumerate(zip(turns, cues)):
@@ -85,6 +85,48 @@ class OutingTests(TestCase):
             self.assertNotIn('先问朋友几点方便', self.cue(ask, history, **flags))
         self.assertNotIn('同行的人已经约好了', self.cue(MEET, with_friend))
         self.assertNotIn('同行的人已经约好了', self.cue(MEET, []))
+
+    def test_the_same_open_time_allows_different_questions(self):
+        earlier = pair('我想跟室友去看书。') + pair('他说下午两点以后有空。', '两点在学校门口见吧。')
+        for preview in (False, True):
+            for question in ('要换成你呢？', '如果是你呢？', '你自己会怎么办？', '假如是你会怎么做？'):
+                with self.subTest(question=question, preview=preview):
+                    cue = self.cue(question, earlier, preview=preview)
+                    self.assertIn('用第一人称', cue)
+                    self.assertIn('先问室友几点方便', cue)
+                    self.assertNotIn('建议他', cue)
+                    self.assertNotIn('学校门口', str(self.packet))
+            self.assertIn('建议他先问室友', self.cue('那我应该怎么办？', earlier, preview=preview))
+            self.assertIn('不知道对方', self.cue('你觉得他会怎么做？', earlier, preview=preview))
+            self.assertIn('拟一句', self.cue('那你会怎么回他？', earlier, preview=preview))
+            self.assertIn('还不知道双方定下的时间', self.cue('我跟室友约了几点？', earlier, preview=preview))
+        for other in ('我没问你会怎么做。', '我不是来问你怎么办的。', '室友问我，你会怎么办？',
+                      '《如果是你呢》怎么样？', '你会怎么办？先别说，我还没说完。'):
+            self.assertNotIn('先问室友几点方便', self.cue(other, earlier), other)
+
+    def test_correcting_the_speaker_does_not_book_a_time(self):
+        history = pair(PLAN) + pair('她说三点以后有空。') + pair('如果是你呢？', '你先问问她几点方便。')
+        clarify = '我问你会怎么做，没让你安排我。'
+        self.assertIn('先跟同桌确认几点见', self.cue(clarify, history))
+        self.assertNotIn('先跟同桌确认几点见', self.cue(clarify, history, gaps=(2,)))
+        self.assertNotIn('先跟同桌确认几点见', self.cue(clarify, history + pair('我画画去了。')))
+        self.assertIn('建议他先问同桌', self.cue('我问的是我怎么办。', history))
+        self.assertIn('区分有空和约好', self.cue('三点以后有空，不等于三点见。', history))
+        self.assertNotIn('区分有空和约好', self.cue('三点以后有空，跟四点见还是有区别。', history))
+
+    def test_an_extended_exchange_still_needs_an_explicit_confirmation(self):
+        lines = [PLAN, '她刚说临时有事。', '先听我说完。', '我都已经把票买好了。',
+                 '我不是来问怎么办的。', '她说三点以后有空。', '如果是你呢？',
+                 '我问你会怎么做，没让你安排我。', '三点以后有空，跟三点见，还是差一点吧。']
+        agreement = '后来我们说好四点半在展馆门口见。'
+        before = shared_history([(s, '五点半吧。') for s in lines])
+        self.assertIn('还不知道双方定下的时间', self.cue('我跟同桌约了几点？', before))
+        self.assertIn('同行的人已经约好了', self.cue(agreement, before))
+        question = '我和她约了几点来着？'
+        self.assertIn('最后定的时间是四点半', self.cue(question, before + pair(agreement)))
+        self.assertNotIn('最后定的时间', self.cue(question, before + pair(agreement), gaps=(6,)))
+        before[-2]['content'] = '我又拍了一张照片。'
+        self.assertNotIn('最后定的时间', self.cue(question, before + pair(agreement)))
 
     def test_find_a_confirmed_outing_after_a_song_about_another_place(self):
         prior = (aside(12) + pair(PLAN, '我猜你跟我说好了去海边。') + aside(3)

@@ -1102,6 +1102,20 @@ class GrowthTests(unittest.TestCase):
                         self.assertIn(view.hint, packet[-1]['content'])
                         self.assertNotIn(feedback, str(packet))
 
+    def test_author_candidates_in_one_clock_tick_are_distinct_and_keep_their_order(self):
+        root = local_root() / 'author'
+        root.mkdir(parents=True)
+        with patch('app.ai_baseline.author_workspace', return_value=True), patch('app.ai_baseline.datetime') as clock:
+            clock.now.return_value.strftime.return_value = '20261226-211500-000000'
+            candidates, snapshots = [], []
+            for key in ('listen', 'no_questions', 'brief'):
+                saved = draft_baseline([habit_record(key)], [key])
+                candidates.append(saved)
+                snapshots.append(saved.read_bytes())
+        self.assertEqual(candidates, sorted(root.glob('yachiyo-baseline-v*.json')))
+        self.assertEqual(len(set(candidates)), 3)
+        self.assertEqual(snapshots, [path.read_bytes() for path in candidates])
+
     def test_author_export_has_no_free_text_or_unselected_habits(self):
         rows = [habit_record('listen'), habit_record('no_questions'),
                 habit_record('brief', pending=True), personal_record('event', '咱俩的暗号是小海星')]

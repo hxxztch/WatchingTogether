@@ -53,7 +53,7 @@ class Lookalike:
     actual: str
 
     def matches(self, noun):
-        return bool(noun and noun.removeprefix('小') == self.image.removeprefix('小'))
+        return bool(noun and re.sub('^小', '', noun) == re.sub('^小', '', self.image))
 
     def facts(self):
         return {'听众起先的形容': self.image, '听众后来认出来的实物': self.actual}

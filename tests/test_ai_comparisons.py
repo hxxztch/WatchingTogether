@@ -34,7 +34,7 @@ class BlindComparisons(TestCase):
         self.root = Path(root.name)
         self.items = list(samples())
         self.series = '20261222-MOCK'
-        self.assertTrue(Comparisons.path().is_relative_to(self.root))
+        self.assertIn(self.root, Comparisons.path().parents)
         self.assertFalse(Comparisons.path().exists())
         with self.assertRaises(ValueError):
             Comparisons()

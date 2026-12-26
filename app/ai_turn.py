@@ -42,6 +42,7 @@ _DECLINE_TOPIC = r'(?:别再?|不要再?|不(?:太|怎么)?想(?:再|继续)?|�
 _CLOSE_TOPIC = re.compile(
     r'(?:八千代[、 ]*)?(?:(?:好[了吧啦]|那就)[ \t　]*)?(?:(?:我们|咱们|今天|我|现在|先|暂时|也){0,3}'
     rf'(?:{_DECLINE_TOPIC}[说聊提讲谈听]{_SUBJECT}|'
+    rf'{_DECLINE_TOPIC}[说聊提讲谈](?:[他她]们?|[他她]俩|这两个人|这位朋友|我朋友)了|'
     rf'{_DECLINE_TOPIC}[聊谈](?:电影|音乐|演出|照片|短片|视频|录音)了|'
     + _SUBJECT + r'(?:我们|咱们|先|今天|暂时|就|我|现在){0,3}'
     rf'(?:{_DECLINE_TOPIC}[说聊提讲谈]|(?:到此为止|到这[里儿]?|先放一放)))'
@@ -870,6 +871,11 @@ def _redirect(text):
                 cut = offset + inline.end()
                 if _NEXT_TOPIC.fullmatch(clause[inline.end():].lstrip()) and direct_request(text):
                     transition = 'next'
+            elif (direct and clause == '不对' and not text[:start].strip()
+                  and text[i + 1:].lstrip().startswith(('是', '我画的是', '我说的是'))):
+                # A listener correcting our guess at the start of a turn
+                # still needs the subject. A later redirect can still win.
+                pass
             elif shift or (direct and _CHANGE.fullmatch(clause)):
                 # A final "换个话题吧" is itself the request.
                 if not (shift == 'stop' and i >= end and ends_talk(text)):

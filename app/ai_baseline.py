@@ -1,6 +1,7 @@
 """Released defaults are inert, versioned values. Nothing is published from a chat."""
 from functools import lru_cache
 from datetime import datetime
+from itertools import count
 import json
 import os
 from pathlib import Path
@@ -176,7 +177,17 @@ def write_candidate(habits):
     if not baseline()['version'] or data['version'] != baseline()['version'] + 1:
         raise ValueError('请核对当前基础习惯和候选版本。')
     label = datetime.now().strftime('%Y%m%d-%H%M%S-%f')
-    path = local_root() / 'author' / ('yachiyo-baseline-v%d-%s.json' % (data['version'], label))
-    with path.open('x', encoding='utf-8') as f:
-        f.write(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
-    return path
+    root = local_root() / 'author'
+    stem = 'yachiyo-baseline-v%d-%s' % (data['version'], label)
+    # Windows can return the same time for adjacent saves. Keep exclusive
+    # creation and lexical ordering, including when two windows race.
+    for index in count():
+        suffix = '_%06d' % index if index else ''
+        path = root / (stem + suffix + '.json')
+        try:
+            output = path.open('x', encoding='utf-8')
+        except FileExistsError:
+            continue
+        with output:
+            output.write(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
+        return path

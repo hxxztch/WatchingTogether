@@ -117,7 +117,7 @@ class PlanPreview(QDialog):
         _text(choices, '换个问法', 'subtle')
         self.examples = []
         for caption, text in _QUESTIONS:
-            button = _button(choices, caption, lambda _, t=text: self.fill(t))
+            button = _button(choices, caption, lambda checked=False, t=text: self.fill(t))
             button.setToolTip(text)
             self.examples.append(button)
         choices.addStretch()

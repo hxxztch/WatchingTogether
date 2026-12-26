@@ -362,7 +362,9 @@ def brief_contact(question):
 def fresh_question(question, set_aside=(), *, comparing=False):
     """A topic-free invitation can start without claiming any earlier exchanges."""
     if (invites_question(question) and re.fullmatch(
-            r'(?:这次|这回|现在|今晚|今天|换|轮到|你|来|请|[，, ]){0,7}问我一?个问题[呀吧啊。！!？? ]*', question)):
+            r'(?:(?:这次|这回|现在|今晚|今天|换|轮到|你|来|请|[，, ]){0,7}问我一?个问题|'
+            r'(?:今天|今晚|这会儿)?(?:聊下来|聊到现在|聊了这么久)?[，, ]*你(?:有没有|有)?(?:什么|啥)?想问我的?(?:问题)?)'
+            r'[呀吧啊吗。！!？? ]*', question)):
         tags, _ = _new_interest(question, list(set_aside), comparing)
         topics = {'配乐': '听什么音乐', '比赛': '玩什么游戏', '吃': '吃什么点心',
                   '电影': '看哪种电影', '制作': '做什么手工'}

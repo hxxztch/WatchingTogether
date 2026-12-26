@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import date, timedelta
 import re
+from typing import Optional
 
 
 _WEEKDAY = r'(?:一(?!起|块|同|共|直|部|人|首|场|定|下)|[二三四五六日天末])'
@@ -46,7 +47,7 @@ def periods(text):
 @dataclass(frozen=True)
 class _When:
     # Empty means no date specified. None means a date was given but cannot be resolved.
-    dates: frozenset | None = frozenset()
+    dates: Optional[frozenset] = frozenset()
     literal: str = ''
 
     def accepts(self, offered):
@@ -135,7 +136,7 @@ class Timing:
     agreement: _When
     activity: _When
     periods: frozenset
-    minute: int | None
+    minute: Optional[int]
 
     def accepts(self, saved):
         if not (self.agreement.accepts(saved.agreement) and self.activity.accepts(saved.activity)):

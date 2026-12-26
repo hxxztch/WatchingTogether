@@ -154,8 +154,9 @@ def verify(root: Path):
     version_key(meta['slot'], meta['commit'])
     if not meta['files'] or 'tools/yachiyo_experience.py' not in meta['files']:
         raise ValueError('体验版清单不完整。')
+    base = root.resolve()
     for relative, digest in meta['files'].items():
         path = (root / relative).resolve()
-        if not path.is_relative_to(root.resolve()) or sha256(path.read_bytes()).hexdigest() != digest:
+        if base not in path.parents or sha256(path.read_bytes()).hexdigest() != digest:
             raise ValueError('体验版文件已变动。')
     return meta

@@ -254,7 +254,7 @@ def _illustration(step, previous, reply):
         if prior and draft_step(prior[-1]) == optional:
             prior.pop()
     drawn = _drawing(prior[-1]) if prior else None
-    if not drawn or step.removeprefix('compare:') not in drawn['surface']:
+    if not drawn or step[len('compare:'):] not in drawn['surface']:
         return '', {}
     return ('按图案来回答。只说你自己想画什么，再说对方画的是什么。用“我”说自己，“你”说对方。',
             {'听众画的图案': drawn['drawing'], '你刚说想画的图案': picked['drawing']})
