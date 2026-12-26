@@ -1,7 +1,7 @@
 """Check the subject, the actual guess and the boundary of a guessing game."""
 from test_ai_speaking_turns import Exchange
 
-from app.ai_returned_item import item_turn
+from app.ai_returned_item import item_opening, item_turn
 
 
 HAND = '有个小朋友把一把伞塞给了我。'
@@ -15,6 +15,17 @@ GUESS = '我猜是你的。'
 
 
 class ReturnedItem(Exchange):
+    def test_new_story_can_start_with_a_handover_without_an_explicit_request_to_listen(self):
+        line = '老师把一把深蓝色的雨伞递给我。'
+        for preview in (False, True):
+            cue = self.cue(line, preview=preview)
+            self.assertIn('只轻声念一次“雨伞”', cue)
+            self.assertNotIn('物主是', cue)
+            self.assertNotIn('只轻声念一次', self.cue(line, '我有件事想告诉你。', preview=preview))
+        self.assertIn('轻声应一句', item_opening(line, can_ask=False))
+        for q in ('老师把一把雨伞递给我吗？', '他说“老师把一把雨伞递给我”。', '同桌把钱包递给了姐姐。'):
+            self.assertFalse(item_opening(q, can_ask=True))
+
     def test_one_actual_guess_at_a_time_in_both_modes(self):
         for preview in (False, True):
             self.assertIn('只猜是哪个人', self.cue(ASK, *GAME, preview=preview))

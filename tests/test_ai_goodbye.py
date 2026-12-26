@@ -22,6 +22,23 @@ STORY = (VISIT, INTENT, BEAT, ACTUAL, REPLY)
 
 
 class GoodbyeTests(Exchange):
+    def test_start_from_the_sendoff_even_without_a_preamble(self):
+        for preview in (False, True):
+            self.assertIn('刚说去送行', self.cue(VISIT, preview=preview))
+            self.assertIn('送行前想好', self.cue(INTENT, VISIT, preview=preview))
+            self.assertIn('送别时实际说的', self.cue(ACTUAL, VISIT, INTENT, preview=preview))
+            self.assertIn('送别的人回了话', self.cue(REPLY, VISIT, INTENT, ACTUAL, preview=preview))
+            self.assertNotIn('刚说去送行', self.cue('你昨天去给朋友送行了吗？', preview=preview))
+            self.assertNotIn('送行前想好', self.cue(INTENT, '我在写两句对白。', preview=preview))
+            self.assertNotIn('送别时实际说的', self.cue(ACTUAL, INTENT, preview=preview))
+            self.assertNotIn('送别的人回了话', self.cue(REPLY, ACTUAL, preview=preview))
+        for question, earlier in ((VISIT, []), (INTENT, [VISIT])):
+            self.assertNotIn('只问', goodbye_turn(question, earlier, can_ask=False)[0])
+            self.assertIn('只问一句', goodbye_turn(question, earlier, can_ask=True)[0])
+        self.assertIn('只用“我在听”', self.cue(INTENT, (VISIT, '后来呢？')))
+        self.assertIn('他对别人说的', self.cue(ACTUAL, VISIT, INTENT))
+        self.assertFalse(goodbye_turn(ACTUAL, [VISIT, INTENT, '你最近好吗？'], can_ask=True)[0])
+
     def test_the_event_is_still_unknown(self):
         for preview in (False, True):
             self.assertIn('还没说是哪种', self.cue(MOMENT, preview=preview))

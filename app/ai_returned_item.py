@@ -58,6 +58,15 @@ def handed_to_listener(text):
     return bool(_GAVE.fullmatch(text))
 
 
+def item_opening(text, *, can_ask):
+    event = _match(text)
+    if not event or event.re is not _GAVE:
+        return ''
+    if not can_ask:
+        return '听众刚说有人递给他一样东西。轻声应一句，用“嗯”开头，等他继续。'
+    return f'听众刚说{event["who"]}递给他一样东西。你有点好奇。只轻声念一次“{event["thing"]}”，等他说下去。'
+
+
 def item_question(text):
     item = _match(text)
     return bool(item and item.re not in (_GAVE, _NEXT))

@@ -24,6 +24,7 @@ from app.ai_perception import media_followup, media_turn
 from app.ai_photo_pair import photo_followup, photo_turn
 from app.ai_places import book_followup, book_turn, place_followup, place_turn
 from app.ai_rehearsal import rehearsal_followup, rehearsal_turn
+from app.ai_returned_item import item_opening
 from app.ai_sharing import ListenerFact, audience_question, detail_request, sharing_turn
 from app.ai_sound_story import sound_followup, sound_turn
 from app.ai_support import other_person_turn
@@ -50,6 +51,8 @@ def listener_context_length(question):
 
 
 def listener_turn(question, previous, *, can_ask, last_reply):
+    if not previous and (cue := item_opening(question, can_ask=can_ask)):
+        return cue, {}
     choice = book_turn(question, previous, last_reply) or rain_choice(question, previous, last_reply)
     if choice:
         return choice, {}

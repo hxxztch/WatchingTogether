@@ -58,7 +58,7 @@ def intended_farewell(plain):
 
 def goodbye_followup(text):
     hit = _beat(text)
-    return bool(hit and hit.re in (_MOMENT, _WORDS, _STUCK, _OWN, _REPEAT, _ASK, _FEW))
+    return bool(hit and hit.re in (_MOMENT, _WORDS, _STUCK, _OWN, _REPEAT, _ASK, _FEW, _SAID, _REPLIED))
 
 
 def _before(previous):
@@ -85,6 +85,20 @@ def goodbye_turn(question, previous, *, can_ask):
         return '', {}
     kind = item.re
     last = _beat(previous[-1]) if previous else None
+    if kind is _VISIT and not previous:
+        if can_ask:
+            return '听众刚说去送行。走的是对方。听众的故事还没讲完。只问一句“后来呢”，三个字。', {}
+        return '听众刚说去送行。走的是对方。只轻声告诉他你在听，四个字。', {}
+    if kind is _MEANT and last and last.re is _VISIT:
+        if can_ask:
+            return '这是他送行前想好的话。还没讲到开口的那一刻。只问一句“最后怎么说的”。', {}
+        return '这是他送行前想好的话。他还没说完。只用“我在听”起头，四个字。', {}
+    if kind is _SAID:
+        wanted, said = _before(previous)
+        if wanted and not said:
+            return '他讲到了送别时实际说的那句话。那是他对别人说的。你在听，只回一个语气词。', {}
+    if kind is _REPLIED and _before(previous)[1]:
+        return '他送别的人回了话。你听见了。用“这样”开头，轻声应几个字，不猜对方的心情。', {}
     if kind is _MOMENT and (not previous or _OPEN.fullmatch(previous[-1].strip('。！？?!呀啊呢啦吧嘛~～ '))):
         if can_ask:
             return '他还没说是哪种时候。只问是哪种时候。就问这四个字。', {}
