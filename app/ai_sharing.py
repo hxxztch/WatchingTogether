@@ -69,6 +69,17 @@ _IMPRESSION = re.compile(
     r'(?:你)?(?:有什么感[觉受]|给你什么感觉|怎么样)')
 _IMAGINE = re.compile(r'(?:那|所以|[，, ]){0,3}你(?:会|能)?(?:想到|想起|联想到)(?:什么|啥)')
 _SOUND_DETAIL = re.compile(r'声|响|静音|哗|沙沙|滴答|啪|听')
+_SHOP = r'(?:面包店|便利店|书店|花店|蛋糕店|咖啡店|小卖部|杂货店|药店|报刊亭)'
+_LIT = re.compile(
+    rf'(?:整条|这条|那条|一整条)?(?:街上?|小巷里|路上)[，, ]*(?:只有|就剩|只剩)(?:一[家间]|那家)?'
+    rf'(?P<shop>{_SHOP})(?:里)?(?:还|仍然|依然)?(?:亮着灯|开着灯|灯还亮着)')
+_SHOP_QUERY = re.compile(
+    rf'(?:(?:我(?:刚才|之前)?说的是|我提到的是|亮着灯的是)?(?P<which>哪[家种]店)|'
+    rf'(?:那|这)家店是(?P<check>{_SHOP})吗|(?:(?:那|这)家)?店(?P<name>叫什么(?:名字)?|名是什么)|'
+    rf'(?P<unknown>招牌上写的什么|(?:那|这)家店几点关门)|'
+    rf'(?P<buy>(?:那)?你(?:会)?想进去买什么)|(?P<shot>我说过我喜欢什么镜头)|'
+    rf'(?P<taste>你觉得[那这]个镜头好看吗))')
+_SIGN = re.compile(r'(?:那|这)家店叫“(?P<name>[^“”\n\r]{1,20})”')
 _DIRECTION = re.compile(
     r'(?:那|如果|假如|要是|换成|换作|是|让|由|你|来|[，, ]){0,8}(?:会)?(?:怎么)?'
     r'(?:(?:拍|剪|来拍|设计)(?:这个|个|一个)?|拿来做|用来做|用它做|做)(?P<part>片头|片尾|结尾|开头)')
@@ -196,7 +207,41 @@ def _is_sound(kind, detail):
 def detail_request(question):
     """Longer lookback is reserved for questions about a specific description."""
     text = _clean(question)
-    return bool(_followup(text) or _OWN_IDEA.fullmatch(text))
+    return bool(_followup(text) or _OWN_IDEA.fullmatch(text) or _SHOP_QUERY.fullmatch(text))
+
+
+def _shop_reply(ask, previous):
+    """A type of shop is not its name. The viewer can supply the actual name later."""
+    name = None
+    for index in range(len(previous)-1, 0, -1):
+        line = previous[index]
+        if _SHOP_QUERY.fullmatch(_clean(line)):
+            continue
+        if sign := _SIGN.fullmatch(_statement(line)):
+            name = name or sign['name']
+            continue
+        scene = _LIT.fullmatch(_statement(line))
+        if not scene or _origin(_statement(previous[index-1])) not in ('画面', '镜头'):
+            break
+        kind = scene['shop']
+        if ask['which'] or ask['check']:
+            return '他问哪家店亮着灯。只说店的种类，几个字。', {'店的种类': kind}
+        if ask['name'] and name:
+            return '听众说过店名。只说那几个字。', {'店名': name}
+        if ask['name'] or ask['unknown']:
+            return '没有讲到这个细节。只说你不知道。用“这我”开头，几个字。', {}
+        if ask['buy']:
+            if kind == '书店':
+                return '假如你走进那间书店，想买一本什么书？选一种，不编书名。', {}
+            if kind in ('面包店', '蛋糕店'):
+                return f'假如你走进那间{kind}，想买一个什么？挑一样自己喜欢的。', {}
+            return '按你的喜好想象一下。只说你想在这家店买什么。', {'店的种类': kind}
+        if ask['shot']:
+            return '他喜欢的镜头只按他自己说过的描述回想。说一句哪里还亮着灯。', {'听众的描述': line}
+        if ask['taste']:
+            return '听他形容的那片灯光，你心里什么感觉？只说自己的感受，十个字，不讲经历。', {'听众的描述': line}
+        break
+    return '', {}
 
 
 def too_many_questions(previous):
@@ -212,6 +257,10 @@ def sharing_turn(question, previous, *, can_ask=True):
     if not question or len(question) > 125:
         return '', {}
     text = _clean(question)
+    if ask := _SHOP_QUERY.fullmatch(text):
+        cue, data = _shop_reply(ask, previous)
+        if cue:
+            return cue, data
     cue, data = _audience_turn(question, previous)
     if cue:
         return cue, data
@@ -266,6 +315,8 @@ def sharing_turn(question, previous, *, can_ask=True):
         return '你现在是听众。你正在听。只对他说几个字，告诉他你在听。', {}
     if previous and (kind := _origin(last)) and _detail(question):
         if kind in ('画面', '镜头'):
+            if re.search(r'(?:灯[光火]?(?:还)?亮着|亮着灯|开着灯|一盏灯|灯火通明)', statement):
+                return '灯还亮着。你只听了他的描述。就接这个画面给你的感觉，别往里添人和动作。', {}
             return '他在告诉你自己喜欢的镜头。你只听了他的描述。说你最喜欢哪个动作。只用他提到的地点和动作。', {}
         if _is_sound(kind, text):
             return '你刚知道这段声音的特点。抓住他说的那一点变化，直接说你喜欢哪几秒，不要比喻。', {}

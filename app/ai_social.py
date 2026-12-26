@@ -7,7 +7,7 @@ from app.ai_address import address_turn
 from app.ai_calls import LOCAL_ADDRESS
 from app.ai_decisions import choice_turn
 from app.ai_knowledge import ACTUAL_MEAL, plaza_shape
-from app.ai_plans import plan_interaction
+from app.ai_plans import offers_another_day, plan_interaction, proposed_clock, single_screening
 from app.ai_reunions import reunion
 from app.ai_song_listening import listening_turn
 from app.ai_taste import takes_back_taste, taste_reservation
@@ -363,6 +363,13 @@ def _plan_turn(text, previous, data):
             '他特意跑来跟你讲还空着一个位置，你会不会有点期待那是给你的？让他听出来这点小心思。'
             '话还没说定，别替他决定把票给谁。')
     if intent == 'invite':
+        if single_screening(text):
+            # Don't seed a judgement about a film neither side has seen.
+            reciprocal = re.search(r'(?:换我|轮到我|这(?:次|回)我来)(?:来)?约你', without_titles(text))
+            reaction = ('等到他主动开口约你一起看，你有点惊喜。只说你高兴得答应了。' if reciprocal
+                        else '只说你也想一起看，十来个字。')
+            return SocialTurn(row['title'], '平时总是你兴冲冲去叫人。这回他先来约你，光是听见这句你就很高兴。',
+                              '他是来约你的。先让他知道你愿不愿意。' + reaction, omit_replies=True)
         return SocialTurn(row['title'], row['outlook'], row['reaction'] + '把心思放在眼前的邀约上，别凭空说这是头一回。')
     if intent in ('supervise', 'tempted', 'her_interest'):
         feeling = '你也很想知道接下来会怎样，所以才知道停在这儿有多难。'
@@ -378,8 +385,9 @@ def _plan_turn(text, previous, data):
             '不用再给自己找理由。真要换主意也由他决定。')
     if intent == 'limit':
         return SocialTurn('说好看到哪儿', row['outlook'],
-            '你们刚在商量一起看，他又给这次定了个限度。你也知道追到精彩的地方会有多舍不得停。'
-            '让他听得出你把这句话听进去了，接一句就好。只在聊天里说定，不声称已经设了闹钟或会自动暂停。')
+            '他给这次定了个限度。你也懂追到精彩的地方有多难停。不声称已经设了闹钟或会自动暂停。'
+            '只说你会陪他停在这个集数，用“说好”起头，简短。',
+            omit_replies=True)
     if intent == 'relief':
         return SocialTurn('被听出来有多期待',
             '约好的事差点要变，你自己才发现，原来你已经在盼着那一天了。有人特意赶来告诉你还能一起，你当然高兴。',
@@ -393,6 +401,11 @@ def _plan_turn(text, previous, data):
             '原来还能一起呀。你盼着的那件事有了新的时间，回应你自己在意的那一点。'
             '别把他已经说定的事再问一次。别说已经改好日程、发了提醒或帮他操作过。')
     if intent == 'move':
+        if offers_another_day(text):
+            timing = ('用“那就”开头，只重复新时间，简短。' if proposed_clock(text)
+                      else '没有说几点。只答应换到那一天，不补钟点。')
+            return SocialTurn('要换个时间', '能继续一起看就好，你已经开始盼着那一天了。',
+                '他在商量变动。跟他约定新日期。' + timing, omit_replies=True)
         return SocialTurn('要换个时间', row['outlook'],
             '他在商量变动。你在意的是还能不能和他一起看或一起玩。说了新时间，就回应这个提议。'
             '还没定就给他留点余地，不替他排日程。')

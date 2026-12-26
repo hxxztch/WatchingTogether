@@ -3,10 +3,13 @@ import re
 
 from app.ai_authorship import author_fact, authorship_question
 from app.ai_dialogue_examples import original_dialogue_requested
+from app.ai_credits import about_the_scene, credit_bridge, credit_reply, credit_turn, no_longer_applies
 from app.ai_experiences import event_denial
 from app.ai_knowledge import wants_sources
+from app.ai_other_screening import guest_fact, guest_question
 from app.ai_outings import outing_fact, outing_question, unclear_companion
-from app.ai_plans import mentioned_day, plan_indices, plan_question, rescheduling, unrelated_plan
+from app.ai_plans import (breaks_watch_plan, mentioned_day, other_screening_change, plan_indices, plan_question,
+                          rescheduling, screening_answer, unrelated_plan)
 from app.ai_memory_requests import memory_request, temporary_scope
 from app.ai_personal_context import personal_issue
 from app.ai_persona import CHOICE_KEPT, correction_at
@@ -176,6 +179,73 @@ def _following_pick(history, index, options, key, visible_start):
             or not _MY_PICK.search(text) or not mentioned or not mentioned.issubset(options)):
         return None
     return {'对方随后说': text, '你随后回': reply['content']}
+
+
+def credits_in_chat(history, question, adjacent, *, key='', visible=RECENT_MESSAGES, gaps=(), selected=None):
+    """Return a direction, never the wording of the old reply or an action."""
+    current = credit_turn(question)
+    if not current:
+        return ''
+    if current.explicit and current.event in ('her', 'listener', 'release'):
+        return credit_reply(current.event)
+    if not adjacent:
+        return ''
+    def resolve(turns):
+        # An implicit "who stops whom?" needs an uninterrupted exchange. A
+        # question about the credits can refer to an earlier conversation.
+        followup = None
+        for offset, (number, line) in enumerate(turns):
+            if offset >= 9 and not current.explicit:
+                break
+            part = credit_turn(line)
+            if part and part.event in ('her', 'listener', 'release'):
+                if part.explicit:
+                    role = followup[1] if followup else part.event
+                    if cue := credit_reply(current.event, role):
+                        sources = (number, followup[0]) if followup else (number,)
+                        return sources, cue
+                    break
+                # "Actually, don't stop me" must refer to this screening.
+                followup = followup or (number, part.event)
+            elif (no_longer_applies(line) or breaks_watch_plan(line)
+                  or (not offset and about_the_scene(line))
+                  or ((followup or not current.explicit) and not (part or credit_bridge(line) or rescheduling(line)))):
+                break
+        return None
+
+    return _user_fact(history, question, resolve, key, visible, gaps, selected)
+
+
+def guest_in_chat(history, question, *, key='', visible=RECENT_MESSAGES, gaps=(), selected=None):
+    if ask := guest_question(question):
+        return _user_fact(history, question, lambda turns: guest_fact(ask, question, turns),
+                          key, visible, gaps, selected) or ('', {})
+    return '', {}
+
+
+def screening_hint(history, question, visible, selected, *, key='', gaps=()):
+    """Narrow an answer using only selected old turns and visible evidence."""
+    cutoff = len(history) - min(visible, RECENT_MESSAGES)
+    positions = {(n - 1) * 2 for n, _ in selected}
+    matches = plan_indices(history, question, max(0, len(history) - _SCAN_MESSAGES), _STOP, gaps)
+    if not matches:
+        nearby = [row['content'] for row in history[max(0, cutoff):-1] if row['role'] == 'user']
+        if other_screening_change(question, nearby):
+            return '没听到这部片的改期。只说你不知道。用“这我”开头，几个字。'
+        return ''
+    exchanges = []
+    for index in matches:
+        if index < cutoff and index not in positions:
+            return ''
+        text, answer = history[index]['content'], history[index + 1]
+        if (not _usable(text, answer, key) or active_request(text) != text or wants_sources(text)
+                or rejected_reply(history, index + 1)):
+            return ''
+        # The chat reference for the episode limit is user-only. A joke in
+        # the assistant's omitted reply cannot confirm or reject a date.
+        reply = answer['content'] if not exchanges or rescheduling(text) else ''
+        exchanges.append((text, reply))
+    return screening_answer(question, exchanges)
 
 
 def _invitation(history, question, key, visible, gaps, selected):

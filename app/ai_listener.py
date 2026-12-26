@@ -1,6 +1,7 @@
 """Route a short, grounded response within the visible listener exchange."""
 
 from app.ai_achievements import achievement_turn, good_news_question
+from app.ai_alarm_story import alarm_followup, alarm_turn
 from app.ai_apology import apology_followup, apology_turn
 from app.ai_appearance import appearance_turn
 from app.ai_artwork import art_followup, artwork_turn
@@ -9,8 +10,10 @@ from app.ai_comments import comment_followup, comment_turn
 from app.ai_comment_meaning import meaning_followup, meaning_turn
 from app.ai_detour import detour_followup, detour_turn
 from app.ai_feelings import feeling_context_length, feeling_turn
+from app.ai_first_minutes import opening_followup, opening_turn
 from app.ai_lookalikes import lookalike_question, lookalike_turn
 from app.ai_movie_choice import film_followup, film_turn, pick_together
+from app.ai_other_screening import first_look, guest_offer
 from app.ai_paper_notes import note_followup, paper_note_turn
 from app.ai_parcel import parcel_followup, parcel_turn
 from app.ai_paused_frame import frame_followup, frame_turn
@@ -21,6 +24,7 @@ from app.ai_rehearsal import rehearsal_followup, rehearsal_turn
 from app.ai_sharing import ListenerFact, audience_question, detail_request, sharing_turn
 from app.ai_sound_story import sound_followup, sound_turn
 from app.ai_support import other_person_turn
+from app.ai_title_choice import title_followup, title_turn
 
 
 def listener_context_length(question):
@@ -28,11 +32,13 @@ def listener_context_length(question):
             or art_followup(question) or film_followup(question) or rehearsal_followup(question)
             or note_followup(question) or photo_followup(question) or sound_followup(question)
             or frame_followup(question) or parcel_followup(question) or comment_followup(question)
-            or meaning_followup(question) or apology_followup(question)):
+            or meaning_followup(question) or apology_followup(question) or alarm_followup(question)
+            or opening_followup(question) or title_followup(question)):
         return 9
     if book_followup(question):
         return 8
-    if detail_request(question) or place_followup(question) or detour_followup(question) or media_followup(question):
+    if (detail_request(question) or place_followup(question) or detour_followup(question) or media_followup(question)
+            or '预告' in question or '先听' in question):
         return 6
     if asks_her_view(question) or asks_choice_reason(question) or audience_question(question):
         return 3
@@ -57,11 +63,14 @@ def listener_turn(question, previous, *, can_ask, last_reply):
         if cue:
             return cue, data
     may_ask = can_ask and not last_reply.rstrip().endswith(('？', '?'))
-    for follow in (parcel_turn, comment_turn, meaning_turn):
+    for follow in (alarm_turn, opening_turn):
+        if cue := follow(question, previous, can_ask=may_ask):
+            return cue, {}
+    for follow in (parcel_turn, comment_turn, meaning_turn, title_turn):
         cue, data = follow(question, previous, can_ask=may_ask)
         if cue:
             return cue, data
-    if pick := pick_together(question, previous):
+    if pick := guest_offer(question) or first_look(question, previous) or pick_together(question, previous):
         return pick, {}
     cue, data = film_turn(question, previous, can_ask=may_ask)
     if cue:

@@ -158,7 +158,8 @@ def plan_question(text, previous=()):
     if _activity(text) and re.search(r'还算数|还作数|没忘吧|没取消吧', line) and (
             _SHARED.search(line) or _TOPICAL.search(line) or titles(text) or '一起' in line):
         return text
-    if (_SHARED.search(line) and (_activity(text) or _PACT.search(line)) and _REVISE.search(line)
+    named_change = len(titles(text)) == 1 and re.search(r'把\s*…\s*(?:改到|改在|挪到|推迟到|提前到)', line)
+    if (_SHARED.search(line) and (_activity(text) or _PACT.search(line) or named_change) and _REVISE.search(line)
             and re.search(r'哪天|哪一天|周几|星期几|几点|什么时候|几号|哪晚', line)
             and re.search(r'还记得|记不记得|之前|上次|后来|最后|来着|已经|了[呀呢吗啊？? ]*$', line)
             and not _SUGGEST.search(line) and not re.search(r'好呢|合适|该|想|准备|打算|能改|不如|应该', line)):
@@ -189,6 +190,39 @@ def _offer(text):
         return True
     return bool(_OFFER.search(plain) and (re.search(_INVITE, plain) or _SUGGEST.search(plain)
                                          or _days(text) or _ASK_JOIN.search(plain) or re.search(r'下次|等会儿?|周末', plain)))
+
+
+def breaks_watch_plan(text):
+    """A fresh shared offer or a retraction supersedes an earlier request to stop."""
+    return _offer(text) or bool(_personal(text) and _NO_PACT.search(without_titles(text)))
+
+
+def single_screening(text):
+    """A film named in this invitation, without other media or a choice of titles."""
+    return len(titles(text)) == 1 and _activity(text) == 'watch' and not clip_kind(text)
+
+
+def other_screening_change(question, turns):
+    """If the only nearby invitation is for another title, don't borrow its date."""
+    wanted = titles(question)
+    if len(wanted) != 1 or not _REVISE.search(without_titles(question)):
+        return False
+    return (not any(titles(line) & wanted for line in turns)
+            and any(single_screening(line) and _offer(line) for line in turns))
+
+
+def offers_another_day(text):
+    """For a proposed change. Asking which day works still invites a suggestion."""
+    plain = without_titles(text)
+    return bool(len(titles(text)) == 1 and _REVISE.search(plain) and _days(text)
+                and re.search(r'(?:改到|换到|挪到|改在|推迟到|提前到)(?:这|下|本)?' + _DAY.pattern, plain)
+                and not re.search(r'哪天|哪一天|几点|什么时候|哪个|或者|还是(?:明天|周|星期)', plain))
+
+
+def proposed_clock(text):
+    """Only a time given after the request to move, not the old appointment."""
+    change = _REVISE.split(without_titles(text))[-1]
+    return bool(_TIME.search(change))
 
 
 def _same_activity(question, statement):
@@ -471,6 +505,69 @@ _TEMPTED = re.compile(r'(?:想|忍不住|要是|如果).{0,9}(?:下一?集|再�
 _OTHER_TIME = re.compile(r'明天|后天|明晚|以后|下次|昨天|上回|那天|上次')
 _MOVE_ON = re.compile(r'换个话题|不说这个|算了|不聊|先别|你别管|不用|改主意|别拦|别管|不要[你管]|不需要|不许|没说|没让')
 _OPERATE = re.compile(r'搜索|搜一下|查一下|联网|定时|设置|预约|播放|怎么做|提醒功能|自动|闹钟|打开|跳到|切到|替我关')
+
+
+_SUMMARY_FIELDS = (
+    ('title', re.compile(r'哪一?部(?:动画|电影|片子|剧)?|片名|什么片')),
+    ('day', re.compile(r'哪一?天|哪晚|星期几|周几|几号')),
+    ('clock', re.compile(r'几点(?:钟)?')),
+    ('limit', re.compile(r'几集|多少集')),
+)
+_RECAP_WORDS = re.compile(r'后来|最后|那天|那次|当时|之前|上次|上回|先前|刚才|你|还|记不记得|记得|说好|约好|约定|定好|'
+                          r'一次|一回|最多|每次|一起|动画片|动画|电影|片子|把|的|了|是|先|只|要|能|就|想|看|来着|'
+                          r'咱们|咱俩|我们俩?|我俩|我和你|我跟你|改到|改在|挪到|推迟到|提前到|换到|'
+                          r'[，,。？！!?…~～啊呀吗呢 ]')
+_AGREED = re.compile(r'好[呀啊哇呢的哦啦，。！]|行[呀啊哇，。！]|没问题|就这么定|那就|说定|我愿意|可以[呀啊，。！]|约好了')
+_UNSETTLED = re.compile(r'不[行能对好]|没(?:空|时间|法)|有事|没(?:有)?(?:答应|同意)|再说|不确定|够呛|不一定|取消|不看|改天|要不|看情况|'
+                         r'不过|但是|可是|恐怕|不方便|也许|可能|没定|再商量|再想想|先等等|待定|说不准|不去')
+
+
+def screening_answer(question, exchanges):
+    """Only narrow a recap of a settled screening. Keep uncertain plans intact."""
+    plain = without_titles(question)
+    if not exchanges or len(plain) > 95:
+        return ''
+    fields = set()
+    for name, pattern in _SUMMARY_FIELDS:
+        plain, n = pattern.subn(' ', plain)
+        if n:
+            fields.add(name)
+    if not fields or _RECAP_WORDS.sub('', plain):
+        return ''
+    original = exchanges[0][0]
+    if _activity(original) != 'watch' or clip_kind(original) or len(titles(original)) != 1:
+        return ''
+    changed = limited = accepted = False
+    timed = bool(_TIME.search(without_titles(original)))
+    for i, (request, reply) in enumerate(exchanges):
+        if cancelled_plan(request):
+            return ''
+        revised = rescheduling(request)
+        if not i or revised:
+            answer = without_titles(reply)
+            accepted = (_AGREED.search(answer) and not _UNSETTLED.search(answer)
+                        and not reply.rstrip().endswith(('?', '？')))
+        if revised:
+            if titles(request) - titles(original) or not _days(request):
+                return ''
+            changed = True
+            timed = bool(_TIME.search(without_titles(request)))
+        if _LIMIT.search(without_titles(request)) and '集' in without_titles(request):
+            limited = True
+    if not accepted:
+        return ''
+    intro = '他问的是你们之前的邀约。'
+    if changed and limited and (timed or 'clock' not in fields) and {'title', 'day', 'limit'} <= fields:
+        return intro + '只报片名、双方改约后的时间和说好的集数。用书名号开头，说完集数就停。'
+    if fields == {'title'}:
+        return intro + '他只问片名。只说作品名，用书名号。'
+    if fields == {'limit'} and limited:
+        return intro + '只答说好看几集。说好看几集和实际看到哪儿也要分开。直接报出约定的集数，三个字。'
+    if fields == {'clock'} and timed:
+        return intro + '他只问几点。只说几点，几个字。'
+    if fields == {'day'} and changed:
+        return intro + '只说改后的那一天。用最后商定的日期作答，几个字。'
+    return ''
 
 
 def _ticket(plain):
