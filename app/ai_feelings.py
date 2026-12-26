@@ -20,7 +20,7 @@ _SELF = re.compile(
     _LEAD + r'我(?:自己|倒|反而|其实|倒是|反倒|现在|今天|这次|真的|才|却|还|觉得|感觉|是|突然){0,4}'
     + rf'(?P<degree>{_DEGREE})(?P<mood>{_FEELING}|松了?一?口气)(?:了|的)?')
 _DENIAL = re.compile(
-    _LEAD + r'(?:我(?:其实|也|真的|倒|自己|并|现在|反而){0,3}|也)'
+    _LEAD + r'(?:我(?:其实|也|又|真的|倒|自己|并|现在|反而){0,3}|也)'
     r'(?:没有|并不|没|不觉得|不是)(?:觉得|感到|那么|很|特别|有多|在){0,3}' + _FEELING + r'的?')
 _UNSURE = re.compile(
     r'(?:就是|只是|其实|不过|也|我|自己|有点|还|现在|这会儿|心里|[，, ]){0,8}'
@@ -216,10 +216,69 @@ def _previous_mood(previous):
     return _mood(_self_report(recent[-1]), detailed=True) if recent else ''
 
 
+_LIGHTER = re.compile(_LEAD + r'我(?:其实|也|又|真的|倒|自己|并|现在|反而){0,3}'
+                      r'(?:不是|没有|没)(?:那么|这么|很|特别|有多)(?:难过|伤心|难受|紧张|害怕|生气|失望|尴尬)')
+_EMBARRASSED = re.compile(r'(?:那|这下|这样|可是|[，, ]){0,3}我(?:就|可|也|更|有点|挺|真|太|觉得|好){0,3}'
+                          r'(?:尴尬|不好意思|难为情)了?')
+_FUNNY = re.compile(r'(?:我|快|真的|简直|就|要|都|可|真是|差点){0,5}笑(?:死|晕|翻|疯|岔气|到肚子疼)我?了')
+_CALLED = re.compile(r'(?:我|刚才|刚刚?|在(?:楼道|楼下|街上|路上|学校|走廊|电梯)里?|[，, ]){0,5}'
+                     r'(?:喊|叫)了(?:一?声)?(?:妈妈?|爸爸?|奶奶|爷爷|老师|姐姐?|哥哥?|阿姨|叔叔)')
+_WAS = re.compile(r'(?:结果|原来|其实|居然|却|[，, ]){0,3}是(?:隔壁|邻居|楼上|楼下|路过的|我的?|同学的)?'
+                  r'(?:阿姨|叔叔|邻居|老师|同学|同事|室友|朋友|陌生人|妈妈?|爸爸?)')
+_ANSWERED = re.compile(r'[她他](?:还|竟然|居然|也|真的?|倒|居然还){0,3}(?:应|答应|回)了(?:一?声|一?句)')
+_LAUGH = re.compile(
+    r'(?:(?:你|先|就){0,2}(?:别|不用|不要)(?:再)?安慰我[，,。 ]*)?'
+    r'(?:你|只要|就|跟我|陪我|一起|可以|也|尽管|放心){0,6}笑(?:一?笑|一下|出来)?'
+    r'(?:就好|就行|吧|给我听)了?')
+_ENOUGH = re.compile(r'(?:好{1,4}|够|行|可以|算|了|啦|[，,。 ]){0,6}(?:咱们|我们|你|我)?'
+                     r'(?:先|也|就)?(?:不|别|不要)(?:再)?笑了?')
+_MIX_UP = re.compile(r'(?:那|你|自己|以前|也|曾经|有没有|有没|有|过|会|[，, ]){1,6}'
+                     r'(?:认错人|叫错名字|叫错人|喊错人)(?:的经历|的时候|过)?吗?')
+_NOT_SURE = re.compile(r'(?:不记得|记不清|不知道|想不起来)(?:了)?就(?:直接|老实)?说'
+                       r'(?:不记得|记不清|不知道|想不起来)(?:嘛|好了|就好)?')
+
+
+def shared_laughter(question, previous):
+    """A direct invitation to laugh, not permission to tease or infer a mood."""
+    text = short_statement(question)
+    if _LAUGH.fullmatch(text):
+        return '他觉得这件事好笑，叫你陪他笑。只回几个“哈”字。'
+    if _ENOUGH.fullmatch(text):
+        return '他想收住了。只回答你也不笑了，十个字。'
+    if (_plain(question) in ('就这', '就这样', '就笑这一下') and previous
+            and _LAUGH.fullmatch(short_statement(previous[-1]))):
+        return '他嫌你笑得太短啦。只说自己还想再笑一会儿。十个字。'
+    if (text in ('轮到你', '换你了', '轮到你了') and len(previous) >= 2
+            and _ENOUGH.fullmatch(short_statement(previous[-1]))
+            and (_LAUGH.fullmatch(short_statement(previous[-2])) or _plain(previous[-2]) in ('就这', '就这样', '就笑这一下'))):
+        return '轮到你说自己了。你也怕哪天闹笑话，大方承认这一点。只说一句自己的担心。'
+    return ''
+
+
 def feeling_turn(question, previous, *, can_ask=True):
     """Return a cue about one disclosure. The only variable is a named feeling."""
     if len(question) > 100:
         return ''
+    if '你' in question and _MIX_UP.fullmatch(_plain(question)):
+        return '他问你有没有认错过人。你想不起来这样的事。只说想不起来，不编经历。'
+    if previous and _MIX_UP.fullmatch(_plain(previous[-1])) and _NOT_SURE.fullmatch(short_statement(question)):
+        return '他想听一句实话。只说你不知道。'
+    statement = short_statement(question)
+    if _LIGHTER.fullmatch(statement):
+        return '他在说自己的感受没有那么强烈。简单回应你明白了，别猜他的感受。'
+    if _EMBARRASSED.fullmatch(statement):
+        return '他说自己尴尬。只讲如果换成你，也会觉得不好意思，十几个字。'
+    if _FUNNY.fullmatch(statement):
+        return ('他笑得很开心，还没说发生了什么。你也好奇。只问一句什么事这么好笑。' if can_ask
+                else '他笑得好开心，你也有点想笑了。用简短的一句说自己的反应。')
+    if _CALLED.fullmatch(statement) and previous and _FUNNY.fullmatch(short_statement(previous[-1])):
+        return ('他正在讲一件他觉得好笑的事。别急着笑，先好奇地问一句后来呢。' if can_ask
+                else '他刚讲了个开头，你在听。轻轻地应一声。')
+    if _WAS.fullmatch(statement) and previous and _CALLED.fullmatch(short_statement(previous[-1])):
+        return '他还在讲事情的经过。你这才反应过来。只说你刚听到的那半句，十几个字。'
+    if (_ANSWERED.fullmatch(statement) and len(previous) >= 2 and _WAS.fullmatch(short_statement(previous[-1]))
+            and _CALLED.fullmatch(short_statement(previous[-2]))):
+        return '他告诉你对方竟然还应了。只对这件意外的事感叹一下，十几个字。'
     if _CHECK.fullmatch(_plain(question)) and (said := _previous_mood(previous)):
         return ListenerFact('刚才的心情', '自己' + said,
                             '他在问自己刚才的心情。用“你刚才说”开头，只说他表达的心情，十个字左右。')

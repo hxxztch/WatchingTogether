@@ -1,6 +1,7 @@
 """Recall a short, attributed exchange from the current window, without saving it."""
 import re
 
+from app.ai_authorship import author_fact, authorship_question
 from app.ai_dialogue_examples import original_dialogue_requested
 from app.ai_experiences import event_denial
 from app.ai_knowledge import wants_sources
@@ -222,6 +223,17 @@ def snack_in_chat(history, question, adjacent, *, key='', visible=RECENT_MESSAGE
         return ''
     cue = _user_fact(history, question, lambda turns: remaining_flavour(ask, turns), key, visible, gaps, selected)
     return cue or '还不确定剩下的口味。你也拿不准。只说自己还不知道，陈述句。'
+
+
+def authorship_in_chat(history, question, adjacent, *, key='', visible=RECENT_MESSAGES, gaps=(), selected=None):
+    kind = authorship_question(question)
+    if not kind or not adjacent:
+        return ''
+
+    def resolve(turns):
+        return author_fact(kind, turns, answer_at=lambda n: history[2 * n - 1]['content'])
+
+    return _user_fact(history, question, resolve, key, visible, gaps, selected)
 
 
 def _user_fact(history, question, resolve, key, visible, gaps, selected):

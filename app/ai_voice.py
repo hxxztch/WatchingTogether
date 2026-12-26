@@ -4,9 +4,10 @@ import re
 from app.ai_experiences import clauses, disowned
 from app.ai_habit_context import SCOPES, UNASSIGNED, scoped_clauses, voice_scopes
 from app.ai_knowledge import invited_history, wants_sources
+from app.ai_naming import shorter_name_at
 from app.ai_taste import separate_requests, work_invitation
 from app.ai_turn import (CREDIT_TERM, LIST_CREDITS, PAIRS, QUOTED_SPEECH, active_request, another_speaker, asked_back,
-                         assigned_pair, before_example, delivery_complaint, indirect_or_temporary, invites_guess,
+                         assigned_pair, before_example, chat_form, delivery_complaint, indirect_or_temporary, invites_guess,
                          length_complaint, length_request, masked_wording, mistaken_listener, requests_verbatim,
                          timed_sections, titles, without_approved_delivery, without_titles)
 
@@ -492,6 +493,7 @@ def separate_turn_habit(message):
 
 def habit_feedback(message, *, personal_clause=None):
     """Use one reading for immediate feedback and the evidence kept in the habit book."""
+    message = chat_form(message)
     if disowned(message) or wants_sources(message):
         return {}
     usual, _ = separate_turn_habit(message)
@@ -605,13 +607,15 @@ def temporary_habit(text):
     return None
 
 
-def session_changes(history):
+def session_changes(history, *, gaps=()):
     """When growth is paused, remember contextual directions only in this chat."""
     changes = {}
     for i, turn in enumerate(history):
         if turn.get('role') != 'user':
             continue
         if i + 1 < len(history) and (history[i+1].get('web_search') or history[i+1].get('local_reference')):
+            continue
+        if shorter_name_at(history, i, gaps):
             continue
         for key, enabled in feedback(turn.get('content', '')):
             scope, name = split_key(key)

@@ -56,6 +56,33 @@ def _options(text):
 _UNCLEAR = re.compile(r'[？?《》“”]|不选|没选|改选|改挑|改成|换成|换掉|换个|选错|改主意|算了|都行|都想|都好|'
                       r'都可以|都喜欢|要不还是|也行|也可以|还没决定|还没想好|逗你|骗你|开玩笑')
 
+_MEAL = rf'(?:{_TREAT}|水果|苹果|西瓜|葡萄|橘子|草莓|橙子|汤|米饭|馒头|薯条|鸡翅|炸鸡|牛奶|果冻|糖果)'
+_SHARED = re.compile(r'我(?:刚才|还|就|已经)?把(?:那|这|一)?(?:些|份|碗|杯|块)?'
+                     rf'(?P<food>{_MEAL})(?:分|送|让)给(?:了)?(?:我|我的)?(?:同桌|室友|朋友|同事|同学|哥哥|姐姐|弟弟|妹妹)了?')
+_KEPT = re.compile(rf'(?:但是?|可是|不过|至于|[，, ]){{0,3}}(?P<food>{_MEAL})[，, ]*我?'
+                   r'(?:一[点块口颗个根粒份]也?都?没(?:有)?分|没分给别人|自己留着|全留给自己)了?')
+_GUESS_KEPT = re.compile(r'(?:那|来|你|[，, ]){0,3}猜(?:一?猜|猜看|一下)?我(?:自己|最|更|其实){0,3}'
+                         r'想(?:留|留下|留给自己|吃|喝)的?(?:是)?(?:哪一?[个样种份]|什么)')
+
+
+def shared_food(question, previous):
+    """Sharing one of two things can suggest a guess, never a confirmed preference."""
+    if not previous or len(question) > 64:
+        return '', {}
+    guessing = bool(_GUESS_KEPT.fullmatch(_plain(question)))
+    if guessing and len(previous) < 2:
+        return '', {}
+    first, second = previous[-2:] if guessing else (previous[-1], question)
+    if any(_UNCLEAR.search(text) for text in (first, second)):
+        return '', {}
+    shared, kept = _SHARED.fullmatch(_plain(first)), _KEPT.fullmatch(_plain(second))
+    if not (shared and kept) or shared['food'] == kept['food']:
+        return '', {}
+    data = {'他分享给别人的': shared['food'], '他留给自己的': kept['food']}
+    if guessing:
+        return '用“我猜”开头。这次你选他刚才留下的那一种，直接说名字。', data
+    return '只说你注意到他给自己留了什么。用“你”叫他。', data
+
 
 def _picked(answer, options):
     if not options or len(answer) > 100 or _UNCLEAR.search(answer):

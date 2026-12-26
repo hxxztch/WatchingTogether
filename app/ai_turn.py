@@ -182,7 +182,7 @@ def direct_request(text):
 _TYPED_STOP = re.compile(r'(?:[\u3400-\u9fff》」”』）]|(?<![A-Za-z])(?:hi|hello|hey))\.$', re.I)
 
 
-def _chat_form(text):
+def chat_form(text):
     """A final ASCII period is common in Chinese chat. Keep literal input intact."""
     if '\n' in text or '\r' in text:
         return text
@@ -195,7 +195,7 @@ def _chat_form(text):
 
 def ends_talk(text):
     """Only an entire message can stop a pending reply without sending a new turn."""
-    clean = re.sub(r'^' + NAME + r'[，,、 \t\u3000]+', '', _chat_form(text).strip())
+    clean = re.sub(r'^' + NAME + r'[，,、 \t\u3000]+', '', chat_form(text).strip())
     return bool(_END_TALK.fullmatch(clean.rstrip(_BOUNDARY + ' ')))
 
 
@@ -919,7 +919,7 @@ def _after_clarification(text):
 
 def addressed_question(text):
     """Omit a direct address for conversational hints, keeping user content intact."""
-    plain = _chat_form(text)
+    plain = chat_form(text)
     match = _CALLING.fullmatch(plain)
     if not match:
         match = _SPACED_CALL.fullmatch(plain) or _JOINED_CALL.fullmatch(plain)

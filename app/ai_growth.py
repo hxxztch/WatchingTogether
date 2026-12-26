@@ -236,9 +236,18 @@ class GrowthTurn:
         self._kinds = frozenset()
 
     def voice(self, history, question, previous=(), *, subject=None, story_context=None, scene=None, taste=None,
-              session=None):
+              session=None, editing_name=False, gaps=()):
         # Replaying old feedback after the owner has rejected it would undo a review.
-        changes = session_changes(history if session is None else session) if self.store is None else explicit_habits(question)
+        if editing_name:
+            # Resolve a provisional “shorter” after seeing the preceding reply.
+            self.proposals = [p for p in self.proposals if not (p.kind == 'habit' and p.key == 'brief')]
+        if self.store is None:
+            window = history if session is None else session
+            if not self.previous_adjacent:
+                gaps = {*gaps, len(window) // 2}
+            changes = session_changes(window, gaps=gaps)
+        else:
+            changes = {} if editing_name else explicit_habits(question)
         _, current = separate_turn_habit(question)
         once = temporary_habit(current)
         if once:

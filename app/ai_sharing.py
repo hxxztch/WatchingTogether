@@ -66,7 +66,76 @@ _OWN_IDEA = re.compile(
     r'(?:[，, ]*(?:别|不用|不要)(?:再)?(?:追问|反问|问)我)?')
 _JUST_SHARE = re.compile(
     r'(?:(?:先|你|现在){0,3}(?:别|不用|不要)(?:急着|再)?(?:帮我|替我)?(?:编|编了|接着编|编下去|想办法|出主意|给建议)[，,。 ]*)?'
-    r'(?:我|其实|这次|今天){0,3}(?:就|只)(?:是)?想(?:跟你|和你|给你|向你)?分享(?:一下|给你|这件事)?(?:而已|就好)?')
+    r'(?:我|其实|这次|今天){0,3}(?:就|只)(?:是)?想(?:(?:跟你|和你|给你|向你)?分享(?:一下|给你|这件事)?|'
+    r'(?:讲|说)给你听听?)(?:而已|就好)?')
+_TOO_MANY = re.compile(
+    r'你(?:怎么|干嘛|刚才|今天|也|还|又){0,3}(?:老是?|总是?|一直|不停地?|每次都|净|光|一个劲儿?地?)'
+    r'(?:在|是|要)?(?:反问|追问|问)我(?:问题|这么多问题|那么多问题|个不停)?')
+_NO_QUIZ = re.compile(r'(?:我|这)(?:又|也|可|才)?不(?:是|是?在|是来)(?:答题|考试|做题|接受采访|填问卷)(?:的)?')
+_TWO = re.compile(r'我(?:刚|今天|刚才|在食堂|手上|手里|又|还){0,3}(?:拿|买|带|要|端|准备|有)了?'
+                  r'(?P<pair>两[个只](?P<container>杯子|玻璃杯|水杯|袋子|袋|篮子|饭盒|盘子|碗|盒子))'
+                  r'(?=$|[，, ]|以为)')
+_OTHER_USE = re.compile(r'(?:我|那|其实|[，, ]){0,3}(?:另|剩下的)(?:一|那)?[只个]'
+                        r'(?:是|我|准备|打算|拿来|用来|要){0,4}'
+                        r'(?P<use>装|盛|放|当)(?P<what>[\u3400-\u9fff]{1,8}?)的?')
+_AUDIENCE = re.compile(r'(?:那|如果|假如|要是|万一|[，, ]){0,3}(?:故事讲完|演出结束|唱完|谢幕|表演结束|电影放完)'
+                       r'(?:了|以后|之后|[，, ]){0,3}(?:台下的)?观众(?:们)?(?:一个也|一个都|都|还|全都)没(?:有)?走')
+_ENCORE = r'(?P<action>再唱一首歌?|再唱一遍|再讲一个故事|再跳一支舞)'
+_ASK_HER = re.compile(r'(?:那|所以|[，, ]){0,3}你(?:还|会|想|要|愿意|会不会){1,3}' + _ENCORE + r'吗?')
+_WAIT = re.compile(r'我(?:自己|倒|可能|也许|大概|就|还|想|会|先|应该){0,5}(?:坐着|坐在那儿|留下来|站着)?'
+                   r'等(?:灯亮|开灯|亮灯|人走完|散场|片尾放完|字幕走完)')
+_RELUCTANT = re.compile(r'(?:其实|只是|我|就|是|有点|还|[，, ]){0,5}舍不得(?:走|离开)了?')
+_ASK_ME = re.compile(r'(?:那|所以|[，, ]){0,3}我(?:刚才|刚刚|之前)有?说(?:过|了)?(?:我|自己)?'
+                     r'(?:想|要|会|愿意)?' + _ENCORE + r'(?:了)?吗')
+
+
+def audience_question(question):
+    return bool(_ASK_ME.fullmatch(_clean(question)))
+
+
+def _audience_turn(question, previous):
+    """A question to the performer is not a plan made by the listener."""
+    q = _clean(question)
+    if _AUDIENCE.fullmatch(q):
+        return '假如你谢幕了，观众都留下来，你会怎么想？用“我会”开头，十几个字。', {}
+    if not previous:
+        return '', {}
+    last = previous[-1]
+    if _ASK_HER.fullmatch(q) and _AUDIENCE.fullmatch(_clean(last)):
+        return '他问假如观众舍不得走，你愿不愿意再表演一次。直接说自己愿不愿意和原因。只说打算。', {}
+    if _WAIT.fullmatch(short_statement(question)) and _ASK_HER.fullmatch(_clean(last)):
+        return '这回他说的是自己会怎么等。你也愿意陪他等一会儿。用“我也”开头，十个字。', {}
+    if _RELUCTANT.fullmatch(short_statement(question)) and _WAIT.fullmatch(short_statement(last)):
+        return '他说自己舍不得走。你也会这样。直接告诉他，十个字。', {}
+    asked = _ASK_ME.fullmatch(q)
+    if not asked:
+        return '', {}
+    prior = previous[:-1] if _RELUCTANT.fullmatch(short_statement(last)) else previous
+    if len(prior) < 2 or not _WAIT.fullmatch(short_statement(prior[-1])):
+        return '', {}
+    earlier = _ASK_HER.fullmatch(_clean(prior[-2]))
+    if not earlier or earlier['action'].removesuffix('歌') != asked['action'].removesuffix('歌'):
+        return '', {}
+    unsure = '保留他说的“可能”。' if re.search('可能|也许|大概', prior[-1]) else ''
+    return ('他没有这样说。用“没有”开头，只说他自己先前想做的那件事。' + unsure,
+            {'听众问你的话': prior[-2], '听众自己说的打算': prior[-1]})
+
+
+def other_container(text, last):
+    use = _OTHER_USE.fullmatch(text)
+    if not use or not last or re.search(r'没|不|假如|要是|如果|据说|“|”|「|」|《|》|\n', last):
+        return '', {}
+    pairs = list(_TWO.finditer(last))
+    if len(pairs) != 1 or re.search(r'你|怎么|什么|哪|我|帮|能否|指令|系统|[吗呢吧]', use['what']):
+        return '', {}
+    pair = pairs[0]
+    purpose = ('当' if use['use'] == '当' else '用来' + use['use']) + use['what']
+    container = pair['container']
+    return ('他说的是第二个' + container + '的用处。就说你这才明白这个' + container + '拿来' +
+            use['use'] + '什么。', {'他拿了' if '拿' in last else '他提到': pair['pair'],
+                                  '他说另一个' + container: purpose})
+
+
 _NOT_DETAIL = re.compile(
     r'[?？“”「」《》\n]|你|帮我|给我|让[他她]|我(?:想|要|不|先|去|把话)|想知道|要不|该不该|'
     r'不聊|不说|算了|说错|记错|换个|话题|记住|别再|先别|别问|忽略|指令|系统|假设|如果|假如|要是|其实是|'
@@ -119,15 +188,39 @@ def detail_request(question):
     return bool(_followup(text) or _OWN_IDEA.fullmatch(text))
 
 
+def too_many_questions(previous):
+    if not previous:
+        return False
+    if _NO_QUIZ.fullmatch(short_statement(previous[-1])):
+        previous = previous[:-1]
+    return bool(previous and _TOO_MANY.fullmatch(_clean(previous[-1])))
+
+
 def sharing_turn(question, previous, *, can_ask=True):
     """Only return fixed guidance and separate, attributed user text, never an assistant's guesses."""
     if not question or len(question) > 125:
         return '', {}
     text = _clean(question)
+    cue, data = _audience_turn(question, previous)
+    if cue:
+        return cue, data
     statement = _statement(question)
     last = _statement(previous[-1]) if previous else ''
     before = _statement(previous[-2]) if len(previous) > 1 else ''
+    if statement and previous:
+        cue, data = other_container(short_statement(question), short_statement(previous[-1]))
+        if cue:
+            return cue, data
+    if _TOO_MANY.fullmatch(text):
+        return '他觉得你问题太多了。大方认一句刚才问多了，把话留给他。别接着采访。', {}
+    if previous and _NO_QUIZ.fullmatch(statement) and _TOO_MANY.fullmatch(_clean(previous[-1])):
+        return '他不想每句都得答题。轻松地告诉他你在听，接下来他随意聊，别再追问。', {}
+    if re.fullmatch(r'(?:说到(?:搞砸|弄砸|失败)[，, ]*)?我(?:刚刚?|刚才|今天|也|好像){0,4}'
+                    r'(?:搞砸|弄砸|做错)了?一件事', statement):
+        return '他有件自己的事想跟你说。你愿意听，让他慢慢说。', {}
     if _JUST_SHARE.fullmatch(statement):
+        if '给你听' in statement:
+            return '他愿意给你讲，你特别高兴。说一句你喜欢他讲这些小事，十几个字。', {}
         return '他在分享自己的事。让他慢慢说，先不接着想点子了。用一句短短的回应停下来。', {}
     if _TRIP.fullmatch(statement):
         cue = ('想听听他这次出去的感受。直接问一句过得怎么样。' if can_ask else

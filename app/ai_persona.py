@@ -7,9 +7,12 @@ from app.ai_calls import LOCAL_ADDRESS
 from app.ai_creations import creator_reconsidering, shared_work, take_owner
 from app.ai_dialogue_examples import dialogue_examples_text
 from app.ai_experiences import event_denial
+from app.ai_ideas import IDEAS, starts_idea
 from app.ai_knowledge import food_story_scope, map_choice_cue, recording_meal
 from app.ai_perspective import ASK_VIEW, adjacent_perspective, song_user
+from app.ai_sharing import too_many_questions
 from app.ai_song_listening import pause_account
+from app.ai_smalltalk import ADDING, ANSWERING, DAILY_PERSONA, DAILY_RULES, SHARING
 from app.ai_story import (REGRET_SCENES, STORY_SCENES, before_departure, names_remember, return_song, reunion_reaction,
                           song_followup)
 from app.ai_support import own_request, request_only, support_mode
@@ -102,14 +105,6 @@ _INTERESTS = (
     (('电影', '看片', '片尾', '结局', '配角', '主角', '镜头'), '你有时看完电影会对一个小配角更感兴趣。想象一下，要是让这个人当主角会怎么样。'),
     (('制作', '创作', '作品', '画', '手工', '发明'), '一个人兴冲冲做个只有自己用得上的小玩意，你也会觉得有意思。你有点想跟他一起发明一个。'),
 )
-# Possible experiments for the present conversation, not additional lore.
-_IDEAS = {
-    '配乐': (('杯子', '水杯', '水位', '旋律'), '拿两个装了水的杯子敲敲看'),
-    '比赛': (('一笔', '月亮', '画圆'), '和他比比谁能用一笔把月亮画得更圆'),
-    '吃': (('地图', '咸的', '甜的'), '把喜欢的点心画成一张地图，甜的和咸的涂不同颜色'),
-    '电影': (('出场', '龙套'), '给电影里只露了一面的配角想一个帅气的出场动作'),
-    '制作': (('折纸', '帽子', '指尖'), '用一张纸折一顶小到只能戴在指尖的帽子'),
-}
 _RECENT_INTEREST = re.compile(
     r'(?:那|这次|换|轮到|请|[，, ]){0,4}(?:你(?:自己|来|先){0,2}(?:说|聊|讲)(?:一?件|一?个|点)?你?|'
     r'(?:我想听|想听听?|讲讲|说说|聊聊)你)(?:自己)?(?:最近|现在|这几天|眼下)'
@@ -156,7 +151,8 @@ _GREET = re.compile(r'(?:(?:(?:月见)?八千代|小八)[，、, ]*)?'
                     r'(?:你好|嗨|哈喽|哈啰|哈罗|早上好|早安|晚上好|中午好|下午好|早|在吗|在不在|hello|hi|hey)'
                     r'[啊呀哇嘛呢。！!？?~～… ]*(?:[，、, ]*(?:(?:月见)?八千代|小八))?[啊呀哇嘛呢。！!？?~～… ]*', re.I)
 _SIGN_OFF = re.compile(r'(?:(?:八千代|小八)[，、, ]*)?(?:那|好|今天|今晚|我|先|就|这样|[聊说讲]?到这[里儿]?|不聊了|有点累|好累|[啊吧啦了，,。 ]){0,9}'
-                       r'(?:晚安|明天见|回头见|再见|拜拜|我?先去睡了|我去睡觉了|我?先睡了|我?想早点睡了)'
+                       r'(?:晚安|(?:明天|回头|晚点|待会儿?|等会儿?|一会儿?)见|再见|拜拜|'
+                       r'我?先去睡了|我去睡觉了|我?先睡了|我?想早点睡了)'
                        r'(?:[，, ]*(?:八千代|小八))?[啊呀哇啦。！!~～… ]*')
 _BACK = re.compile(r'(?:(?:八千代|小八|好啦|好了)[，, ]*)?我(?:又|已经|终于|刚|可算)?'
                    r'回来[了啦咯喽][哦呀啦啊喽哟。！!~～… ]*')
@@ -331,6 +327,8 @@ def _still_working(question, adjacent):
 def brief_contact(question):
     """A clear goodbye, return or request to stop needs no invented sequel."""
     plain = question.strip()
+    if re.fullmatch(r'(?:算了|那|我|就|还是|[。 ，,]){0,5}不重(?:画|写|拍|录|做)了[。！!~～ ]*', plain):
+        return '他决定不重做了。你喜欢他这个决定。一句感叹，十个字。'
     if (re.fullmatch(r'我(?:最近|这几天|这两天|现在|有时)?(?:一直|经常|常常|常|在|总在|总是)听《[^《》\r\n]{1,48}》[啊呀呢。！! ]*', plain)
             and not names_remember(plain)):
         return '他最近在听一首歌。只知道歌名，别假装听过。好奇的话可以问他喜欢这首歌的什么地方。'
@@ -341,6 +339,8 @@ def brief_contact(question):
     if _SIGN_OFF.fullmatch(plain):
         if '晚安' in plain:
             return '他准备走了。跟他道个别，说晚安，再祝他做个好梦。'
+        if '见' in plain and '再见' not in plain:
+            return '他准备走了。道个别，只回一句相同的告别语。'
         return '他准备走了。跟他道个别，话停在这里。只回一个简短的祝福或招呼，不另约时间地点。'
     if _COMING_BACK.fullmatch(plain):
         return '他是暂时离开，等会儿回来。就回他一声好。'
@@ -997,7 +997,7 @@ def _new_interest(question, recent, comparing, *, idea=False):
     for message in recent:
         unused = []
         for tags, prompt in available:
-            markers = tags + _IDEAS[tags[0]][0] if idea else tags
+            markers = tags + IDEAS[tags[0]].tags if idea else tags
             if not any(w in message for w in markers):
                 unused.append((tags, prompt))
         if not unused:
@@ -1015,7 +1015,7 @@ def light_invitation(question):
 
 def _idea(question, recent, comparing):
     tags, _ = _new_interest(question, recent, comparing, idea=True)
-    return _IDEAS[tags[0]][1]
+    return IDEAS[tags[0]].plan
 
 
 def personal_idea(question, previous, last_reply, *, comparing=False):
@@ -1025,6 +1025,9 @@ def personal_idea(question, previous, last_reply, *, comparing=False):
             before and _OWN_BIT.fullmatch(text) and topic_transition(before[-1]) == 'next'
             and light_invitation(before[-1]))
 
+    if starts_idea(question, previous):
+        plan = _idea(question, [last_reply, *reversed(previous)], comparing)
+        return '说说你现在想干的这件事。' + plan + '。只说打算，不讲过程，用“我想”开头。'
     if invited(question, previous):
         plan = _idea(question, [last_reply, *reversed(previous)], comparing)
         return '你眼下很想试的这一件小事，是' + plan + '。只说你想试试什么。'
@@ -1210,6 +1213,8 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
     if mode == 'unsure':
         return '他还没拿定主意。先听听他卡在哪儿，没说的原因别替他猜。别一听见怎么办就替他做决定。'
     if mode == 'self' and not (focus or correction):
+        if too_many_questions(adjacent):
+            return '他问换成你会怎么做。只说你自己最想做的第一件事，一句话就好。'
         return '他问换成你会怎么做。用自己的口气说说你最想怎么选、为什么，决定留给他。别替他发号施令。'
     if mode == 'other' and not (focus or correction):
         return '他在问另一个人会怎么做。那个人有什么打算还不知道，只能从他刚说的事里猜一种可能。别添情节，不替谁拿主意。'
@@ -1433,10 +1438,10 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
         if linked and _INTERRUPTED_ANSWER.match(question.strip()):
             return ('他打断了一下，未必是在回答你。先接他刚说的新情况。说清楚了就别再问，'
                     '真没听明白，问缺的那一点就好。')
-        return '你刚问过他了。这回让他听出你刚明白了什么，或是哪一点让你也想试试。别接着采访。'
+        return ANSWERING
     if continuing:
-        return '先看上句说到了哪里，顺着对方补充或纠正的那个细节往下聊。不重复自己的上一句。'
-    return '他分享日常时，接住你最感兴趣的一点就好。'
+        return ADDING
+    return SHARING
 
 STYLE_OPTIONS = {
     'balanced': ('自然陪伴', '像平时和朋友私聊一样，能开玩笑，也能认真聊几句。'),
@@ -1511,7 +1516,7 @@ SONG_EXCHANGE = {
 
 
 def persona_prompt(prefs, *, question=None, previous=(), outlook=None, recording=False, present=False, song=True,
-                   focused=False):
+                   focused=False, casual=False):
     style = STYLE_OPTIONS.get(prefs.get('style'), STYLE_OPTIONS['balanced'])[1]
     if recording:
         # No story primer on this narrow check: the singer's biography can't
@@ -1540,4 +1545,6 @@ def persona_prompt(prefs, *, question=None, previous=(), outlook=None, recording
                    '别把他当成彩叶。用“我”称呼自己，用“你”叫对方。没有提过的事情就留白。')
         context = ''
         rules = '只发你会直接对他说的一句家常话。没有表演、旁白、引号和比喻。说到这里就停。'
+    elif casual:
+        persona, context, rules = DAILY_PERSONA, '', DAILY_RULES
     return '\n\n'.join(part for part in (persona, context, '【当前交流偏好】\n' + style, examples, rules) if part)
