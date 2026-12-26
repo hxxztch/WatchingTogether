@@ -4,14 +4,17 @@ import re
 from app.ai_dialogue_examples import original_dialogue_requested
 from app.ai_experiences import event_denial
 from app.ai_knowledge import wants_sources
+from app.ai_outings import outing_fact, outing_question, unclear_companion
 from app.ai_plans import mentioned_day, plan_indices, plan_question, rescheduling, unrelated_plan
 from app.ai_memory_requests import memory_request, temporary_scope
 from app.ai_personal_context import personal_issue
 from app.ai_persona import CHOICE_KEPT, correction_at
 from app.ai_search import search_query, sensitive_text
+from app.ai_snacks import remaining_flavour, remaining_question
 from app.ai_story import story_moments
 from app.ai_taste import stance_for_taste, takes_back_taste, taste_reservation, taste_target
-from app.ai_turn import RECENT_MESSAGES, active_request, another_speaker, describes_someone_remembering, titles
+from app.ai_turn import (RECENT_MESSAGES, active_request, addressed_question, another_speaker,
+                         describes_someone_remembering, titles)
 
 # Only short, completed exchanges are eligible. No summarizer or second API call.
 _SCAN_MESSAGES = 160
@@ -34,7 +37,8 @@ _FILLER = re.compile('|'.join(_RETURN + (
     '记得', '你刚才', '我刚才', '我当时', '你觉得', '我觉得', '你喜欢', '我喜欢', '我不喜欢',
     '你说的', '我说的', '你知道', '我知道', '你说过', '我说过', '你还想', '我还想', '你看过',
     '怎么样', '怎么办', '怎么了', '什么时候', '什么名字', '为什么', '叫什么', '八千代', '我们一起',
-    '跟你说', '有没有', '是不是', '能不能', '要不要', '好不好', '给我讲', '今天', '昨天', '明天')))
+    '跟你说', '有没有', '是不是', '能不能', '要不要', '好不好', '给我讲', '我想听你', '我想听', '想听你',
+    '今天', '昨天', '明天')))
 # A few requests have a clear subject even when the shared name is missing.
 _NICKNAME = ('绰号', '外号', '昵称', '小名')
 _PACT = ('暗号', '接头语', '口令')
@@ -202,6 +206,55 @@ def _invitation(history, question, key, visible, gaps, selected):
     if selected is not None:
         selected.extend(positions)
     return exchange
+
+
+def outing_in_chat(history, question, adjacent, *, key='', visible=RECENT_MESSAGES, gaps=(), selected=None):
+    """Use only the listener's own statements about an outing with someone else."""
+    ask = outing_question(question, adjacent)
+    if not ask:
+        return unclear_companion(question, adjacent)
+    return _user_fact(history, question, lambda turns: outing_fact(ask, reversed(turns)), key, visible, gaps, selected)
+
+
+def snack_in_chat(history, question, adjacent, *, key='', visible=RECENT_MESSAGES, gaps=(), selected=None):
+    ask = remaining_question(question, adjacent)
+    if not ask:
+        return ''
+    cue = _user_fact(history, question, lambda turns: remaining_flavour(ask, turns), key, visible, gaps, selected)
+    return cue or '还不确定剩下的口味。你不记得另一份是什么味道了，直说不记得，别找借口。'
+
+
+def _user_fact(history, question, resolve, key, visible, gaps, selected):
+    """Validate all sources before returning even a closed-vocabulary fact."""
+    if not history or len(history) % 2 == 0 or history[-1]['role'] != 'user' or sensitive_text(question, key):
+        return ''
+    turns = []
+    for i in range(len(history) - 3, max(-1, len(history) - _SCAN_MESSAGES - 1), -2):
+        user, reply = history[i:i + 2]
+        text = user['content']
+        number = i // 2 + 1
+        if (number in gaps or user['role'] != 'user' or reply['role'] != 'assistant'
+                or reply.get('web_search') or reply.get('local_reference')
+                or any(w in text for w in _STOP) or memory_request(text) or temporary_scope(text)):
+            break
+        turns.append((number, addressed_question(text)))
+    found = resolve(turns)
+    if not found:
+        return ''
+    positions, cue = found
+    older = []
+    for number in positions:
+        i = 2 * (number - 1)
+        user, reply = history[i:i + 2]
+        text = user['content']
+        if (not _usable(text, reply, key) or active_request(text) != text or wants_sources(text)
+                or rejected_reply(history, i + 1)):
+            return ''
+        if i < len(history) - min(visible, RECENT_MESSAGES):
+            older.append((number, False))
+    if selected is not None:
+        selected.extend(older)
+    return cue
 
 
 def recall_exchange(history, question, *, key='', visible=RECENT_MESSAGES, plan='', gaps=(), selected=None):

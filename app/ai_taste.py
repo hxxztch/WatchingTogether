@@ -47,6 +47,145 @@ _SHORT_ANSWER = {
 }
 
 
+# An order made today and a usual preference often occur in reverse order.
+# Only the closed food/drink vocabulary above can supply a value here. A
+# question, a friend's words, or a correction we cannot parse ends the scan.
+_MEAL_RECALL = re.compile(
+    r'(?:对了|那|所以)?[，, ]*(?:你(?:还)?(?:记得|记不记得))?(?P<before>刚才|刚刚|之前)?我'
+    r'(?P<said>(?:刚才|刚刚|刚|之前)?说过?)?(?P<when>今天|这次|这回|刚才|刚刚|平时|平常|一般)?'
+    r'(?:说过?)?(?:最?想|更?爱|更?喜欢|要|会|决定)?(?:选|挑|点|买)?(?:了|的)?'
+    r'(?P<verb>[吃喝])?(?:的|的是|了|是)?(?P<thing>什么|啥|哪一?[种杯块份]|哪种饮料|哪种甜点)'
+    r'(?:来着|呢|呀|吗|啊)?[？?。！! ]*')
+_USUAL_MEAL = re.compile(
+    r'(?:我)?(?:平时|平常|一般)(?:更|比较|一直|还是|也)?(?:爱|喜欢|习惯|都)?(?P<verb>[喝吃])(?:的是)?(?P<value>.+)')
+_MEAL_PICK = re.compile(
+    r'(?:(?:我(?:的话)?)(?:今天|这次|这回|刚才|刚刚)?|(?:今天|这次|这回|刚才|刚刚)我?)'
+    r'(?:就|还是|会|决定|想|要)?(?:选|挑|点|买|改成|换成|来|(?=[喝吃]))(?:了|的是)?'
+    r'(?P<verb>[吃喝])?(?:一[杯块份])?(?P<value>.+)')
+_CHANGE_TASTE = re.compile(r'(?:我)?(?:今天|这次|这回)我?(?:是|只|就是)?(?:想|要)?换(?:一?个口味|换口味|换味道)')
+_REPORTED_MEAL = re.compile(
+    r'(?P<who>同桌|朋友|室友|同事|同学)(?:刚刚?|刚才)?(?:说|告诉我)[，,：: ]*'
+    r'[“「"]我?(?:今天|这次|这回)(?:想|要|决定)?(?P<verb>[吃喝])(?P<value>[^“”「」"\n]+?)[。！!]?[”」"][。！! ]*')
+
+
+def _meal_clauses(text):
+    # A missing comma can directly join a habit and “今天想换个口味”.
+    text = text.strip('。！! ')
+    parts = re.split(r'[，,。.！!\s]+', text)
+    if len(parts) == 1:
+        for split in re.finditer(r'今天|这次|这回', text):
+            if split.start() and _CHANGE_TASTE.fullmatch(text[split.start():]):
+                return [text[:split.start()], text[split.start():]]
+    return parts
+
+
+def recent_meal_choice(question, neighbours):
+    """Resolve only the speaker's explicit choice, without learning it."""
+    ask = _MEAL_RECALL.fullmatch(question.strip())
+    if not ask or not neighbours or not (ask['when'] or ask['before']):
+        return ''
+    usual = ask['when'] in ('平时', '平常', '一般')
+    if not usual and not (ask['said'] or any(w in question for w in (
+            '记得', '刚', '选', '点了', '挑', '买了', '来着'))):
+        return ''  # “我今天想吃什么？” may be an invitation to guess.
+    verb = ask['verb']
+    if not verb:
+        verb = ('喝' if '杯' in ask['thing'] or '饮料' in ask['thing'] else
+                '吃' if '块' in ask['thing'] or '甜点' in ask['thing'] else '')
+    if not verb:
+        return ''
+    allowed = _SHORT_ANSWER['drink' if verb == '喝' else 'eat']
+    # Resolve a single attributed quote without treating the quoted “我”
+    # as the speaker. Do not generalise beyond this exchange.
+    neighbours = neighbours[-2:]
+    quote = _REPORTED_MEAL.fullmatch(neighbours[-1].strip())
+    reported = quote['who'] if quote and quote['verb'] == verb and allowed.fullmatch(quote['value']) else ''
+    if reported:
+        neighbours = neighbours[:-1]
+    choices = {}
+    changed = False
+    for text in reversed(neighbours):
+        if len(text) > 96:
+            break
+        parts = _meal_clauses(text)
+        found = []
+        change = False
+        for part in parts:
+            part = re.sub(r'^(?:不过|但是|可是|但|那|其实)', '', part)
+            if _CHANGE_TASTE.fullmatch(part):
+                change = True
+                continue
+            habit = _USUAL_MEAL.fullmatch(part)
+            item = habit or _MEAL_PICK.fullmatch(part)
+            if (not item or item['verb'] not in (verb, None) or not allowed.fullmatch(item['value'])):
+                break
+            found.append((bool(habit), item['value']))
+        else:
+            changed |= change
+            for habitual, value in reversed(found):
+                choices.setdefault(habitual, value)
+            continue
+        break
+    if usual in choices:
+        fact = ('他问的是平时的口味。他自己说过平时喜欢' + verb if usual else '他问的是这一次的选择。这次他选了')
+        return fact + choices[usual] + '。你是回答他的人。只告诉他那样东西的名字，不说别的。'
+    if not usual and changed and choices.get(True):
+        return '他今天想换口味，还没说最后选了什么。只用一句陈述句告诉他你记得他想换个口味。说完就停。'
+    if not usual and reported:
+        return ('上一句他转述了' + reported + '的选择。那是他的' + reported + '想' + verb +
+                '的。只解释那是他' + reported + '的选择，不猜他自己怎么选。用“你”称呼听众。')
+    return ''
+
+
+_DRINK_NOW = re.compile(
+    r'(?:那|要是|如果|让你|请你|你|现在|此刻|今天|这次|就|来|[，, ]){0,7}'
+    r'(?:(?:选|挑|点|买)一?杯?(?:饮料|喝的)[，, ]*)?你(?:自己)?(?:今天|现在|此刻)?'
+    r'(?:会|最|更|比较|就){0,2}(?:想喝|要喝|想点|想来一杯)(?:点|杯|一杯)?(?:什么|哪一种|哪一杯|哪种)(?:饮料|喝的)?')
+_OWN_DRINK = re.compile(
+    r'(?:那|这次|现在|我|就|只|[，, ]){0,5}(?:想听听?|问的是|想知道)你自己的(?:看法|选择|意见|口味|想法)')
+_HER_DRINK = re.compile(r'我(?:啊|呢|其实|就|现在|今天|这会儿|还是|更|[，, ]){0,5}'
+                        r'(?:会选|选|想喝|想来|会挑|挑|要|来|点)(?:一?杯)?'
+                        r'((?:冰|热|冰镇|加冰的|黑糖|珍珠|焦糖|海盐|燕麦|茉莉|柠檬|蜂蜜|桃子|香草){0,3}'
+                        + _SHORT_ANSWER['drink'].pattern + r')(?=[。，！!啊呀吧呢, ]|$)')
+
+
+def drink_exchange(question, previous, reply):
+    """Take turns choosing a drink. Today's order does not overwrite a preference."""
+    def plain(text):
+        return text.strip('。！？!?~～呀啊呢吧 ')
+
+    def chosen(text):
+        item = _MEAL_PICK.fullmatch(plain(text))
+        if item and item['verb'] != '吃' and _SHORT_ANSWER['drink'].fullmatch(item['value']):
+            return item['value']
+        return ''
+
+    current = plain(question)
+    if not current or len(current) > 96:
+        return ''
+    if _DRINK_NOW.fullmatch(current):
+        return '这次轮到你自己点饮料。只选一杯你现在想喝的，说出名字和你喜欢的味道。不讲往事，不替听众选。'
+    if not previous:
+        return ''
+    last = plain(previous[-1])
+    if _OWN_DRINK.fullmatch(current) and _DRINK_NOW.fullmatch(last):
+        pick = _HER_DRINK.match(reply.strip())
+        if pick and not re.search(r'[？?]|不选|改成|改点', reply):
+            return '他在确认你自己喜欢喝什么。你刚才选了' + pick[1] + '。只说你喜欢它的哪点味道，不编经历。'
+        return '他想听你自己会选什么饮料。选一种，直接说出口味，不讲往事。'
+    if chosen(current) and (_DRINK_NOW.fullmatch(last) or (
+            len(previous) >= 2 and _OWN_DRINK.fullmatch(last) and _DRINK_NOW.fullmatch(plain(previous[-2])))):
+        return '他也挑好了自己想喝的那杯。只聊聊你觉得这杯饮料什么味道，一句口语，不用比喻。'
+    parts = _meal_clauses(current)
+    if len(parts) == 2 and _CHANGE_TASTE.fullmatch(parts[1]):
+        usual = _USUAL_MEAL.fullmatch(re.sub('^(?:但是|不过|可是|但)', '', parts[0]))
+        today = chosen(last)
+        if usual and today and usual['verb'] == '喝' and _SHORT_ANSWER['drink'].fullmatch(usual['value']):
+            return ('今天他想换换口味，选了' + today + '。平时爱喝' + usual['value'] +
+                    '。换种口味也挺好。简单应一句，不猜原因，不用问他。')
+    return ''
+
+
 @dataclass(frozen=True)
 class TasteAnswer:
     verb: str

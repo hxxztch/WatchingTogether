@@ -1,6 +1,7 @@
 """Narrow down a character name to a particular moment in the novel."""
 import re
 
+from app.ai_calls import NAME
 from app.ai_taste import REMEMBER_NAMES
 from app.ai_turn import QUOTED_SPEECH, another_speaker, titles, without_titles
 
@@ -13,6 +14,75 @@ _PAST_NICKNAME = re.compile(
     r'你(?:小时候|当时|以前|当年|刚来地球时)?给彩[叶葉](?:起|取)(?:了|过|的)?(?:个|一个|什么|那个)?(?:外号|绰号)')
 _FIRST_EXPERIMENT = re.compile(
     r'(?:能不能|可以|能)?(?:给我|跟我)?(?:讲讲|说说|聊聊)(?:你们?的?)?第一次启动实验(?:的事|的故事)?[吧吗呀？?。！! ]*')
+_SHORE_TELL = re.compile(
+    r'(?:(?:能不能|能|可以)?(?:给我|跟我)?(?:说说|讲讲|聊聊)|我想听你?(?:说说|讲讲|聊聊)?)'
+    r'(?:你在|在)?海边(?:碰见的|遇到的|见到的|认识的|的)?那(?:个|位)?(?:小?孩子|小朋友)(?:的事|的故事)?')
+_SHORE_ASK = re.compile(
+    r'(?:所以|那|当时|后来|可是|到底|[，, ]){0,3}(?:'
+    r'(?:你们(?:俩)?|你(?:和|跟)他)(?:那时(?:候)?|当时)?(?:能|可以|怎么|是怎么|会)(?:说话|聊天|交流|沟通)(?:吗|的)?|'
+    r'(?:是?谁|你|他|那孩子)(?:才是|当时|那时(?:候)?|能|是)?'
+    r'(?:听不懂|听得懂|说不出话|不能说话|发不出声音)(?:他|对方|那孩子)?(?:的话)?(?:的|吗|来)?)')
+_NICKNAME_ASK = re.compile(
+    r'(?:小时候|当时|以前|当年)?你(?:小时候|当时|以前|当年)?给彩[叶葉](?:起|取)(?:过|了|的)?'
+    r'(?:什么|哪个|怎样的)(?:外号|绰号)')
+_NAME_ASK = re.compile(
+    r'(?:反过来呢?[，, ]*)?(?:那|所以)?[辉輝]夜(?:这个|这|那)?名字(?:是)?谁(?:给你|替你|帮你)?(?:取|起|想)的')
+_MIXED_NAMES = re.compile(
+    rf'(?:{NAME}[，, ]+)?(?:(?:这|那)(?:两个|俩)(?:名字|称呼)?[，, ]*)?我(?:总是?|老是?|有点|又|容易|还是)?'
+    r'(?:分不清|搞混|弄混|记反|弄反|搞反)(?:这两个|了)?')
+_AFTER_SINGING = re.compile(
+    r'(?:说起来|那|所以|后来|[，, ]){0,3}彩[叶葉](?:把|将)(?:那首歌|这首歌|歌)唱给你听?'
+    r'了?(?:以后|之后|然后)(?:怎么样了|发生了什么|你怎么了|你做了什么)?')
+_FOREIGN_SONG = re.compile(r'朋友|同学|同桌|同事|翻唱|假如|如果|同名|我(?:自己)?(?:也|刚|刚刚|刚才)?[写做编唱]|我的歌|另一首|别的歌')
+_NEXT_BEAT = ('后来', '然后', '再后来', '接下来')
+
+
+def _which_song(before):
+    for turn in before[-2:]:
+        if (('歌' in turn and _FOREIGN_SONG.search(turn))
+                or (titles(turn) - REMEMBER_NAMES and re.search(r'歌|唱|听|曲', turn))):
+            return 'unclear_song'
+    return 'remember_story'
+
+
+def close_story_question(message, previous):
+    """Short questions with an unambiguous listener-supplied subject only."""
+    def plain(text):
+        return text.strip().rstrip('呢啊呀啦吧。!?！？~～ ')
+
+    q = plain(message)
+    if not q or len(q) > 80:
+        return ''
+    recent = [plain(text) for text in previous[-2:]]
+    if _SHORE_TELL.fullmatch(q):
+        return 'shore_child'
+    if _SHORE_ASK.fullmatch(q):
+        for turn in reversed(recent):
+            if _SHORE_TELL.fullmatch(turn):
+                return 'shore_child'
+            if re.search(r'我(?:的)?(?:朋友|同学|同桌|同事|家人).{0,10}(?:遇到|认识|碰到).{0,6}孩子', turn):
+                return 'unclear_speaker'
+            if not _SHORE_ASK.fullmatch(turn):
+                break
+    if _NICKNAME_ASK.fullmatch(q):
+        return 'old_nickname'
+    if _NAME_ASK.fullmatch(q):
+        return 'cafe_name'
+    if _MIXED_NAMES.fullmatch(q) and len(recent) == 2 and (
+            (_NICKNAME_ASK.fullmatch(recent[0]) and _NAME_ASK.fullmatch(recent[1]))
+            or (_NAME_ASK.fullmatch(recent[0]) and _NICKNAME_ASK.fullmatch(recent[1]))):
+        return 'naming_pair'
+    if _AFTER_SINGING.fullmatch(q):
+        return _which_song(previous)
+    if q in _NEXT_BEAT:
+        for offset, turn in enumerate(reversed(recent), 1):
+            if _AFTER_SINGING.fullmatch(turn):
+                return _which_song(previous[:-offset])
+            if turn not in _NEXT_BEAT:
+                break
+    return ''
+
+
 _MOMENTS = (
     ('cafe_name', ('辉夜', '輝夜'), _NAMING + ('咖啡馆', '咖啡店', '三层', '表妹')),
     ('cafe_name', ('你小时候', '你小时候的', '你当初', '你最早', '你原来'), _NAMING),

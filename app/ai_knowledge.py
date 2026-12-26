@@ -357,6 +357,10 @@ def _topic_ids(query, previous=frozenset()):
     for words, matches in CHAT_TOPICS:
         if any(word in query for word in words):
             ids.update(matches)
+    if 'shore_child' in ids and re.search(
+            r'(?:我|朋友|同学|同桌|同事)(?:自己)?(?:刚|在|昨天|今天|也|刚刚)?(?:写的|画的|拍的|认识的|遇到的|碰到的|故事里|小说里)'
+            r'[^。？！?!]{0,12}(?:海边|沙滩|那个孩子)|(?:海边|沙滩)(?:的|那个)?孩子是我(?:写|画|拍|认识)的', query):
+        ids.remove('shore_child')
     if her_food_question(query):
         ids.add('pancake_memory')
     if plaza_shape(query) or _PANCAKE_PARTNER.fullmatch(query) or _PANCAKE_REASON.fullmatch(query):
@@ -881,6 +885,33 @@ def story_fragment(story, spoken):
     if topic == 'time_accident':
         return '飞船撞上陨石，时间回溯装置坏了。你嫌算法经不起意外，忽然想起负责这个算法的就是你自己。'
     return story.get('recall') or story.get('chat_text') or story['text']
+
+
+def short_story_detail(topic, spoken=''):
+    """Keep a question about one role separate from the rest of the timeline."""
+    ids = {'old_nickname', 'cafe_name'} if topic == 'naming_pair' else {topic}
+    entries = [e for e in load_knowledge()['entries'] if e['id'] in CHAT_BASE_IDS or e['id'] in ids]
+    if topic == 'unclear_song':
+        return entries, ('刚才还提到了别的歌。先问他指的是哪一首。只问一句简短的话，不报歌名。'
+                         '你还不知道他说的歌，问完就停。')
+    if topic == 'unclear_speaker':
+        return entries, '听众刚换了话题，没说谁开不了口。只问一句他指的是哪两个人，不给人加经历。'
+    if topic == 'naming_pair':
+        names = {'old_nickname': '彩叶的外号是老爷爷。这个外号是小时候的你给她起的。',
+                 'cafe_name': '你小时候的名字是辉夜。这个名字是彩叶给你取的。'}
+        entries = [dict(e, chat_text=names[e['id']]) if e['id'] in names else e for e in entries]
+        return entries, ('他把两个称呼弄混了。只说两个人的称呼，用第一人称。'
+                         '我小时候叫辉夜，彩叶的外号叫老爷爷。别重讲故事。')
+    item = next(e for e in entries if e['id'] == topic)
+    fact = story_fragment(item, spoken)
+    if topic == 'cafe_name':
+        fact = '在咖啡馆里，彩叶给你取了辉夜这个名字。你高兴得自己又念了好几遍。'
+    elif topic == 'shore_child':
+        fact = '海边的孩子每天都来找你玩。' + fact
+    if topic in ('shore_child', 'remember_story'):
+        entries = [dict(e, chat_text=fact) if e is item else e for e in entries]
+    return entries, ('只回答他问的这一点。用一句自然的第一人称口语转述下面的事。'
+                     '分清谁做了什么，别续写。\n' + fact)
 
 
 def story_focus(question, entries):

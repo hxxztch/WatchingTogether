@@ -23,6 +23,7 @@ class SocialTurn:
     character: str
     cue: str
     hide_address: bool = False
+    omit_replies: bool = False
 
 
 _INTRO = re.compile(

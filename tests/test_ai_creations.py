@@ -32,6 +32,61 @@ class SharingWork(unittest.TestCase):
     def scene(self, *args, **options):
         return self.packet(*args, **options)[1].references.outlook
 
+    def test_title_is_not_a_recording_and_her_guess_is_not_a_theme(self):
+        start = '我自己也写了首歌，也叫《Remember》。'
+        unheard = '我还没给你听过呢。'
+        question = '所以你知道我这首歌唱的是什么吗？'
+        wrong = '是写被雨淋湿的猫，我听过小样。'
+        theme = '我写的是周末大家一起去海边的事。'
+        for text, prior, cue in (
+                (start, ['彩叶唱给你的歌呢？'], '只为名字碰巧一样'),
+                (unheard, [start], '先承认确实没听过'),
+                (question, [start, unheard], '你还不知道他这首歌写了什么'),
+                (theme, [start, unheard, question], '亲口告诉你的歌曲主题'),
+                (question, [start, theme], '照他的描述回答')):
+            with self.subTest(text=text):
+                messages, growth = self.packet(text, *prior, reply=wrong)
+                self.assertIn(cue, messages[-1]['content'])
+                self.assertNotIn(wrong, str(messages))
+                self.assertNotIn(theme, messages[0]['content'])
+                self.assertFalse(growth.proposals or growth.references.knowledge)
+                if theme in prior:
+                    self.assertIn(theme, messages[-2]['content'])
+                    self.assertEqual('user', messages[-2]['role'])
+        for prior in ([self.cover], ['我同桌自己写了一首歌。'], [start, '我们先聊聊明天的午饭。'],
+                      ['他问我“我自己也写了首歌。”'], ['假如我写了一首歌。'], ['我在写一首歌的读后感。']):
+            self.assertNotIn('你还不知道他这首歌写了什么', self.packet(question, *prior)[0][-1]['content'])
+        self.assertNotIn('照他的描述回答', self.packet(question, start, theme, gap=True)[0][-1]['content'])
+
+    def test_draft_options_are_not_two_known_movies_or_a_confirmed_title(self):
+        theme = '我写的是一起坐上夜班车。'
+        name = '你要是给它起个名字呢？'
+        options = '请你在《远岸》和《Night Bus》里面挑一个。'
+        choice = '我想听你自己的选择。'
+        recall = '这两个名字我刚才是给什么起的？'
+        start = ['我刚写了一首歌。', theme]
+        history = start + [name, options]
+        messages, _ = self.packet(name, *start)
+        self.assertIn('只提一个', messages[-1]['content'])
+        self.assertIn(theme, messages[-2]['content'])
+        messages, growth = self.packet(choice, *history, reply='我选《Night Bus》，我听到你清唱的第一句了。')
+        self.assertIn('你上一句选的歌名', messages[-2]['content'])
+        self.assertIn('Night Bus', messages[-2]['content'])
+        self.assertNotIn('清唱', str(messages))
+        self.assertNotIn('Night Bus', messages[0]['content'])
+        self.assertNotIn('Night Bus', messages[-1]['content'])
+        self.assertFalse(growth.proposals)
+        for old in ('《远岸》和《Night Bus》都行。', '我不选《远岸》。', '你说的是《远岸》？',
+                    '他选《远岸》。', '我选《车窗》。', '我还没决定。'):
+            messages, _ = self.packet(choice, *history, reply=old)
+            self.assertNotIn('你上一句选的歌名', str(messages))
+        for earlier in (history, history + [choice]):
+            self.assertIn('给自己写的歌取名字', self.packet(recall, *earlier)[0][-1]['content'])
+        for earlier in (start + [options], [self.cover, name, options], history + ['再说说电影吧。'],
+                        ['我画完了一幅画。', name, options], start + [name, '你想看《远岸》还是《Night Bus》？']):
+            self.assertNotIn('给自己写的歌取名字', self.packet(recall, *earlier)[0][-1]['content'])
+        self.assertNotIn('给自己写的歌取名字', self.packet(recall, *history, gap=True)[0][-1]['content'])
+
     def test_finished_is_different_from_starting_or_naming_a_work(self):
         for text in (self.own, '我总算把第一部动画剪好了。', '刚画完一张表情包！',
                      '八千代，我的第一首曲子终于写完啦。'):

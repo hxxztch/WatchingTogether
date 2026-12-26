@@ -32,6 +32,14 @@ def guidance(history, question):
 
 
 class ConversationTests(unittest.TestCase):
+    def test_wanting_to_hear_something_is_not_a_topic(self):
+        old = pair('我想听你自己的意见。', '我会挑乌龙茶。') + away()
+        question = '我想听你讲讲海边那个孩子的事。'
+        self.assertFalse(recall_exchange(ask(old, question), question))
+        earlier = pair('上个月我在海边捡到一枚蓝贝壳。', '长什么样呀？') + away()
+        q = '还记得那枚蓝贝壳吗？我想听你说说。'
+        self.assertTrue(recall_exchange(ask(earlier, q), q))
+
     def test_small_greetings_and_signing_off_have_room_for_a_short_reply(self):
         for q in ('嗨', '你好呀', '八千代，在吗？', '早安，八千代。'):
             self.assertIn('打招呼', guidance([], q), q)

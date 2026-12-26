@@ -8,7 +8,7 @@ from app.ai_turn import another_speaker
 # cannot tell us which part of the previous reply an “嗯” was meant for.
 _OFFER = re.compile(
     r'(?:那|所以)?(?:你)?(?:还)?'
-    r'(?:(?P<story>(?:想不想|想|要不要|要)(?:再|继续|接着)?听(?:下去|后面(?:的故事)?|我(?:接着|继续|往下)?[讲说](?:下去)?)?'
+    r'(?:(?P<story>(?:想不想|想|要不要|要)(?:再|继续|接着)?听(?:下去|这个故事(?:的下文)?|后面(?:的故事)?|我(?:接着|继续|往下)?[讲说](?:下去)?)?'
     r'|(?:要不要|要|想不想|想让)我(?:接着|继续|往下)[讲说](?:下去)?)'
     r'|(?P<company>(?:要不要|要|想不想|想让)我(?:在这儿?)?陪陪?你(?:安静地?)?(?:待|坐|呆)?(?:一?会儿?|一下)?)'
     r'|(?P<advice>(?:要不要|要|想不想|想让)我(?:帮你|替你|跟你一起)?(?:想(?:想|个|一个)?办法|出(?:个|一个)?主意|给你点建议)'
@@ -24,6 +24,7 @@ _NOT_NOW = re.compile(r'(?:我)?(?:今天|现在)?(?:先|暂时)?不(?:想|用)?
 _NO = re.compile(r'(?:嗯[，, ]*)?(?:我)?(?:现在|今天)?(?:先|暂时)?(?:不|不要|不想|不用|不必|(?:还是)?算了)'
                  r'[了啦吧呀哦啊]*' + _THANKS)
 _PUZZLED = re.compile(r'(?:嗯+|啊|诶|咦|欸)[？?]+')
+_REPEATING = re.compile(r'^(?:我是说|我(?:刚才)?是想?问(?:你(?=[，,：: ]))?)[，,：: ]*')
 _OFFER_MEANING = {
     'story': '还想不想听这个故事的下文',
     'company': '要不要你陪他待一会儿',
@@ -43,7 +44,32 @@ def short_assent(message):
     return bool(_YES.fullmatch(message.strip().rstrip('。！!~～ ')))
 
 
-def answer_to_offer(message, reply):
+def _direct_offer(reply):
+    last = reply.rstrip()
+    if not last.endswith(('？', '?', '吗', '么')):
+        return ''
+    tail = re.split(r'[。！!？?\n]', last.rstrip('？?'))[-1].strip()
+    lead, comma, question = _REPEATING.sub('', tail).replace(',', '，').rpartition('，')
+    offer = _OFFER.fullmatch(question.strip())
+    if not offer:
+        return 'reported' if another_speaker(tail) and '问你' in tail else ''
+    kind = offer.lastgroup
+    if comma and not (kind == 'story' and _STORY_LEAD.fullmatch(lead) and not another_speaker(lead)
+                      and not re.search(r'说过|问|还是|或者|转述|台词|如果|假如', lead)):
+        return ''
+    return kind
+
+
+def repeated_offer(question, previous, repeated):
+    """One clarification can repeat an invitation, never introduce a new subject."""
+    if not _PUZZLED.fullmatch(question.strip().rstrip('。！!~～ ')):
+        return False
+    simple = _REPEATING.sub('', repeated.strip()).rstrip('？? ')
+    match = _OFFER.fullmatch(simple)
+    return bool(match and match.lastgroup == _direct_offer(previous))
+
+
+def answer_to_offer(message, reply, *, explain=False):
     """Return (response type, cue). No tool, memory or preference inference."""
     if not reply or len(message) > 32:
         return '', ''
@@ -60,23 +86,17 @@ def answer_to_offer(message, reply):
         intent = 'pass'
     else:
         return '', ''
-    last = reply.rstrip()
-    if not last.endswith(('？', '?', '吗', '么')):
-        return '', ''
-    tail = re.split(r'[。！!？?\n]', last.rstrip('？?'))[-1].strip()
-    lead, comma, question = tail.replace(',', '，').rpartition('，')
-    offer = _OFFER.fullmatch(question.strip())
-    if not offer:
-        if intent == 'accept' and another_speaker(tail) and '问你' in tail:
+    kind = _direct_offer(reply)
+    if kind in ('', 'reported'):
+        if intent == 'accept' and kind == 'reported':
             return 'reported', '他只应了一声。刚才在聊别人问他的话。应一声听他往下说，别代那个人接着问或讲故事。'
-        return '', ''
-    kind = offer.lastgroup
-    if comma and not (kind == 'story' and _STORY_LEAD.fullmatch(lead) and not another_speaker(lead)
-                      and not re.search(r'说过|问|还是|或者|转述|台词|如果|假如', lead)):
         return '', ''
     if intent in ('listen', 'pass') and kind not in ('story', 'advice'):
         return '', ''
     if intent == 'puzzled':
+        if explain:
+            return 'puzzled', ('他这声带着疑问。用一句陈述句解释你刚才想知道他' + _OFFER_MEANING[kind]
+                               + '。说清楚就停，留给他决定。')
         return 'puzzled', ('他这声带着疑问。刚才没听清你问什么。只用一句简短的问句问他' +
                            _OFFER_MEANING[kind] + '。等他回答，先别往下讲。')
     if intent in ('decline', 'pass'):

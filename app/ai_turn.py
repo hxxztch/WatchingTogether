@@ -25,7 +25,8 @@ _INLINE = re.compile(r'(?:算了|不对|我改主意了)[ \t　]*(?=还是|我�
 # the instructions in the same message. Only a complete clause can do it.
 _NEXT_TOPIC = re.compile(
     r'(?:八千代[、 ]*)?(?:那就?|咱们|我们|咱|我想|要不|能不能|能|可以|先|再|来|今天|还是|你来|你|这次){0,4}'
-    r'(?:换一?个(?:新的?)?话题|下一?个话题|[聊说](?:点|些|个)别的(?:东西|事)?|聊[点些]轻松的)(?:好不好)?[吧啊呀嘛吗呢啦~～ ]*')
+    r'(?:换一?个(?:新的?)?话题|下一?个话题|[聊说](?:点|些|个)别的(?:东西|事)?|[聊说][点些](?:轻松|开心)的|'
+    r'想?换一?[个件](?:开心|轻松|高兴)(?:点|些)?的(?:话题|事儿?))(?:好不好)?[吧啊呀嘛吗呢啦~～ ]*')
 _SUBJECT = (r'(?:[这那](?:个话题|件事[情儿]?|个事儿?|事儿?|一?个|些|一?段|首歌(?:的故事)?)|'
             r'刚才(?:说的|聊的|的)(?:那件事|事|话题)|《[^《》\n]{1,64}》)')
 # Ask to wind up a conversation. A pause, a media command or “说到这里，我想起来了”
@@ -42,6 +43,10 @@ _CLOSE_TOPIC = re.compile(
     r'(?:(?:别再?|不要再?|不想再?|不再?)[说聊提讲谈]|(?:到此为止|到这[里儿]?|先放一放)))'
     r'|(?:我|今天|现在|咱们|我们|先|暂时){0,4}(?:不想再?聊天?|不聊天?|不说|别聊|不讲)了'
     r'|你?先?(?:打住|别说了|别讲了)|(?:刚才那句)?当我没说)[了吧啦啊呀哦呢~～ ]*')
+_SHORT_END = re.compile(r'(?:今天|那|好|咱们|我们|先|就){1,4}到这[里儿](?:就好|就行)?[了吧啦啊呀哦呢~～ ]*')
+_NEW_QUESTION = re.compile(r'(?:咱们|我们|先)?换一?个话题[ \t　]*'
+                           r'((?:今晚|今天|现在|接下来|这回|这次)?(?:换|轮到)?你(?:来|先|先来)?'
+                           r'问我一?个问题[吧呀啊。！!？? ]*)')
 _TITLE = re.compile(r'《([^《》\r\n]{1,64})》')
 QUOTED_SPEECH = re.compile(r'“[^”]*”|「[^」]*」|『[^』]*』|"[^"]*"|‘[^’]*’')
 _PICK = r'(?:来|负责)?(?:选|挑|点|定)(?:片子?|歌曲?|电影|视频)?'
@@ -825,6 +830,12 @@ def _redirect(text):
     stack = []
     start = cut = 0
     end = len(text.rstrip(_BOUNDARY + ' \t'))
+    # With a preceding clause this can be the end of a game or a journey.
+    # Only the stand-alone phrase is evidence of closing the conversation.
+    if _SHORT_END.fullmatch(text[:end].strip()):
+        return text, 'stop'
+    if direct and (ask := _NEW_QUESTION.fullmatch(text.strip())):
+        return ask[1], 'next'
     for i, char in enumerate(text + '\n'):
         if stack and char == stack[-1]:
             stack.pop()

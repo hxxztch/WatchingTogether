@@ -140,8 +140,16 @@ _END_LISTENING = (_ASK_ADVICE + _DROP_TOPIC + _CHANGE_SUBJECT + _CHOICE + _OPINI
 _GREET = re.compile(r'(?:(?:(?:月见)?八千代|小八)[，、, ]*)?'
                     r'(?:你好|嗨|哈喽|哈啰|哈罗|早上好|早安|晚上好|中午好|下午好|早|在吗|在不在|hello|hi|hey)'
                     r'[啊呀哇嘛呢。！!？?~～… ]*(?:[，、, ]*(?:(?:月见)?八千代|小八))?[啊呀哇嘛呢。！!？?~～… ]*', re.I)
-_SIGN_OFF = re.compile(r'(?:八千代[，、, ]*)?(?:那|好|今天|我|先|就|这样|到这儿?|不聊了|有点累|好累|[啊吧啦了，,。 ]){0,8}'
-                       r'(?:晚安|明天见|我?先去睡了|我去睡觉了|我?先睡了|我?想早点睡了)(?:[，, ]*八千代)?[啊呀哇啦。！!~～… ]*')
+_SIGN_OFF = re.compile(r'(?:(?:八千代|小八)[，、, ]*)?(?:那|好|今天|今晚|我|先|就|这样|[聊说讲]?到这[里儿]?|不聊了|有点累|好累|[啊吧啦了，,。 ]){0,9}'
+                       r'(?:晚安|明天见|回头见|再见|拜拜|我?先去睡了|我去睡觉了|我?先睡了|我?想早点睡了)'
+                       r'(?:[，, ]*(?:八千代|小八))?[啊呀哇啦。！!~～… ]*')
+_BACK = re.compile(r'(?:(?:八千代|小八|好啦|好了)[，, ]*)?我(?:又|已经|终于|刚|可算)?'
+                   r'回来[了啦咯喽][哦呀啦啊喽哟。！!~～… ]*')
+_NO_RECAP = re.compile(r'(?:(?:其实|我|刚才|也|又|并|就|真的|[，, ]){0,5}(?:没想让你|不是让你|不需要你|没说要你|没让你)|'
+                       r'你?(?:先)?(?:不用|别|不要|不必))(?:再|又|重新)?(?:从头|从一开始)(?:再|重新)?[讲说]一?[遍次]?'
+                       r'[的啊呀吧啦哦了。！!~～… ]*')
+_STEPPING_OUT = re.compile(r'我(?:准备|打算|要|得|先){0,3}去[^。.！？?!，,；;“”《》\n]{1,18}了[，,。. ]+'
+                           r'(?:你|现在|先){0,3}(?:别|不用|不要)(?:再|追)?问我[^。.！？?!，,；;“”《》\n]{0,18}[。.！!~～… ]*')
 _QUIET = re.compile(
     r'(?:小八|八千代|我|现在|今天|这会儿?|先|暂时|其实|根本|只|什么都|跟谁都|和谁都|谁也|谁都|就|有点|也|真的?|[，, ]){0,7}'
     r'(?:(?:不太?想|没心情)(?:再|继续)?(?:说话|说|聊(?:天)?|开口)|'
@@ -287,6 +295,37 @@ def _still_working(question, adjacent):
             '愿意的话，和他盼一件收工后的小事就好。别打听还有多久，别安排他现在就休息。')
 
 
+def brief_contact(question):
+    """A clear goodbye, return or request to stop needs no invented sequel."""
+    plain = question.strip()
+    if (re.fullmatch(r'我(?:最近|这几天|这两天|现在|有时)?(?:一直|经常|常常|常|在|总在|总是)听《[^《》\r\n]{1,48}》[啊呀呢。！! ]*', plain)
+            and not names_remember(plain)):
+        return '他最近在听一首歌。只知道歌名，别假装听过。好奇的话可以问他喜欢这首歌的什么地方。'
+    if re.fullmatch(r'(?:我|今天|今晚|下班|放学|终于|总算|可以|能){1,6}早一?点(?:回家|到家)了[！!。~～ ]*', plain):
+        return '他今天终于能早点回家了。替他高兴一下，多出来的时间由他自己安排。说一句就好，不用发出邀请。'
+    if _SIGN_OFF.fullmatch(plain):
+        return '他准备走了。跟他道个别，话停在这里。只回一个简短的祝福或招呼，不另约时间地点。'
+    if _BACK.fullmatch(plain):
+        return '他回来跟你打招呼了。高兴地欢迎他回来，一句就好。别猜他刚才去了哪或做完了什么。'
+    if _NO_RECAP.fullmatch(plain):
+        return '他不需要重头再听一遍。轻轻应一句就停，别讲故事、总结或另起话题。'
+    if _STEPPING_OUT.fullmatch(plain):
+        return '他要先忙自己的事，也说了先别问。只说一声知道了，让他慢慢忙。别当成要出门，也别叮嘱。'
+    return ''
+
+
+def fresh_question(question, set_aside=(), *, comparing=False):
+    """A topic-free invitation can start without claiming any earlier exchanges."""
+    if (invites_question(question) and re.fullmatch(
+            r'(?:这次|这回|现在|今晚|今天|换|轮到|你|来|请|[，, ]){0,7}问我一?个问题[呀吧啊。！!？? ]*', question)):
+        tags, _ = _new_interest(question, list(set_aside), comparing)
+        topics = {'配乐': '听什么音乐', '比赛': '玩什么游戏', '吃': '吃什么点心',
+                  '电影': '看哪种电影', '制作': '做什么手工'}
+        return ('他想换个话题。这回轮到你问他了。只问一个短问题就停。'
+                '问他今天最想' + topics.get(tags[0], '聊什么') + '，不预设答案或经历。')
+    return ''
+
+
 def _small_moment(question, previous):
     """What the listener wants right now. No canned line or lasting inference about them."""
     plain = question.strip()
@@ -296,8 +335,9 @@ def _small_moment(question, previous):
         return ('他在跟你打招呼。你见到他也很开心，顺着他的招呼明快地回一声。'
                 '英文招呼可以用同一个英文词接上，再用中文聊。愿意就顺口关心一下他今天过得怎样，不必每次都问。'
                 '别问他为什么来，不让他先选话题，也别假定他以前来过。他没问身份，不用报名字、年龄和功能。')
-    if _SIGN_OFF.fullmatch(plain):
-        return '他准备走了。跟他道个别，话停在这里。'
+    contact = brief_contact(plain)
+    if contact:
+        return contact
     if (len(plain) > 110 or QUOTED_SPEECH.search(plain) or without_titles(plain) != plain
             or any(w in plain for w in ('如果', '假如', '假设', '要是', '怎么回', '怎么办', '翻译', '我朋友', '你说过'))):
         return ''
@@ -891,6 +931,19 @@ def _take_floor(reply, direction):
     return cue
 
 
+def _new_interest(question, recent, comparing):
+    available = _INTERESTS
+    for message in recent:
+        unused = [item for item in available if not any(w in message for w in item[0])]
+        if not unused:
+            break
+        available = unused
+    # An author's two trial panes must not differ just because they rolled
+    # different topics. The isolated generator never changes everyday randomness.
+    chooser = random.Random(repr((question, recent))) if comparing else random
+    return chooser.choice(available)
+
+
 def _initiative(question, previous, replies, full_message, *, comparing=False, set_aside=()):
     """Pick a fresh interest only on an invitation, without keeping a user profile."""
     again = (question.strip().rstrip('。！？?!~～') in _AGAIN and previous
@@ -905,18 +958,12 @@ def _initiative(question, previous, replies, full_message, *, comparing=False, s
     # Recently closed topics can rule out an interest locally without sending
     # the contents to the provider or treating the last reply as a question.
     recent.extend(set_aside)
-    available = _INTERESTS
-    for message in recent:
-        unused = [item for item in available if not any(w in message for w in item[0])]
-        if not unused:
-            break
-        available = unused
-    # An author's two trial panes must not differ just because they rolled
-    # different topics. The isolated generator never changes everyday randomness.
-    chooser = random.Random(repr((question, recent))) if comparing else random
-    _, interest = chooser.choice(available)
+    tags, interest = _new_interest(question, recent, comparing)
     if _WISH_TODAY.fullmatch(question.strip()):
         return ('他想听你今天的兴致。' + interest + '只说自己眼下想做的一件小事。别替他安排，也别说已经做过。')
+    if topic_transition(question) == 'next' and re.search(r'轻松|开心|高兴', question):
+        return ('这次由你开头。换个没聊过的方向。聊聊' + tags[0] +
+                '。说一件你此刻想试的小事。只说自己的愿望，不编过去，不布置任务。')
     opener = '他觉得无聊。你有个小主意，试不试随他。' if bored else '这次由你开头。换个没聊过的方向。'
     return (opener + interest +
             '用一句话说个你想试的玩法。只是假设，没有真的听见、看见或做过什么。别编现场或往事，别列话题。')
@@ -1365,7 +1412,7 @@ SONG_EXCHANGE = {
             '你把歌一遍遍唱下去，让更早的彩叶听见了。先说彩叶记得的事，再接住属于你的那一段。'
             '别替她断定她当时就认出了你。',
     'sang': '接着上句，说你怎么把那首歌一路唱到今天。就说他在意的那一点，别重讲最初是谁写的。',
-    'own': '对方提到了自己的同名歌。接住他说的具体事，别把你的创作经历安过去，也别声称听过。',
+    'own': '对方提到了自己的同名歌。',
     'other': '先听清他说的是谁、哪一回。已经说清楚的就顺着聊，分不清再自然地问一句。别把别人的经历当成彩叶的，也别把翻唱当作写歌。',
 }
 
@@ -1393,7 +1440,7 @@ def persona_prompt(prefs, *, question=None, previous=(), outlook=None, recording
         rules = _SPOKEN_RULES + '只说此刻的反应。留在他亲口告诉你的细节里，未知的经历、人物和声音都留白。'
     examples = dialogue_examples_text(prefs, question=question, previous=previous)
     persona = YACHIYO_PERSONA
-    if focused and not outlook:
+    if focused and (not outlook or outlook.get('only_current')):
         # On a single fact, clarification or practical step, unrelated
         # anecdotes invite the model to mix people and events.
         persona = ('你是月见八千代，爱玩也好胜，碰到在乎的事反而挺直率。眼前是跟你隔着屏幕聊天的一个人。'

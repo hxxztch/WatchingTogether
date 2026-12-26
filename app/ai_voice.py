@@ -638,7 +638,7 @@ def voice_preferences(history, question, *, learned=(), defaults=None):
     return for_this_turn(applied, current)
 
 
-_INVITE_LEAD = (r'(?:八千代[，,、 ]*)?(?:(?:那|要不|好吧|嗯|就?这一次|就?这次|这回|这一回|现在|今天|接下来|'
+_INVITE_LEAD = (r'(?:八千代[，,、 ]*)?(?:(?:那|要不|好吧|嗯|就?这一次|就?这次|这回|这一回|现在|今天|今晚|接下来|'
                 r'换|轮到|我来回答|我来答)[，, ]*){0,4}')
 _INVITE_END = r'[啊呀吧吗嘛呢哦啦～~。！？!? ]*'
 _ONE_AT_A_TIME = (r'(?:[，,。 ]*(?:(?:别|不要)(?:一次|一口气|一下子?|一句话)?'

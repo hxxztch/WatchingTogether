@@ -59,6 +59,85 @@ class QuietConversation(unittest.TestCase):
         self.text = '\n'.join(line['content'] for line in packet)
         return packet[-1]['content'].partition('\n')[2]
 
+    def test_who_could_speak_uses_only_the_adjacent_story(self):
+        first = '我想听你讲讲海边那个孩子的事。'
+        second = '你们那时候能聊天吗？'
+        third = '所以，是谁说不出话？'
+        wrong = '那个孩子不会说话，我递给他一支笔。'
+        start = pair(first, wrong)
+        prior = start + pair(second, '我俩在写信。')
+        for preview in (False, True):
+            for q, history in [(first, []), (second, start), (third, prior)]:
+                with self.subTest(q=q, preview=preview):
+                    hint = self.packet(q, history, preview=preview)
+                    self.assertEqual(('每天来海边的孩子',), self.growth.references.knowledge)
+                    self.assertIn('你当时听得懂那孩子的话', hint)
+                    self.assertNotIn(wrong, self.text)
+                    self.assertFalse(self.growth.proposals)
+        for history, flags in [(prior, dict(adjacent=False)), (prior, dict(gaps=(1,))),
+                               (start + pair('我同桌也遇到了一个孩子。', '嗯。'), {}),
+                               (pair(first, '结果', web_search=True), {})]:
+            self.assertNotIn('你当时听得懂那孩子的话', self.packet(third, history, **flags))
+        for q in ('我想听你讲讲我写的海边那个孩子。', '说说我朋友认识的海边那个孩子吧。'):
+            self.packet(q, [])
+            self.assertNotIn('每天来海边的孩子', self.growth.references.knowledge)
+
+    def test_ending_a_subject_returning_and_saying_goodnight_are_not_invites(self):
+        history = pair('明天我跟同桌去看展。', '我也跟你去海边好不好？')
+        for cue, messages in (
+                ('道个别', ('今天先聊到这儿，晚安。', '那就到这里，晚安小八。', '我先睡了。')),
+                ('欢迎他回来', ('小八，我回来啦。', '我终于回来了！', '我回来咯。')),
+                ('不需要重头再听', ('我没想让你再从头讲一遍啦。', '你先别从头讲了。')),
+                ('他要先忙自己的事', ('我准备去收拾书包了。先别问我要带什么。', '我得去忙了，先别问我。')),
+                ('把他刚叫停的话题放下', ('先到这里吧。', '今天就到这儿。')),
+                ('这次由你开头', ('先说点轻松的吧。', '想换一件开心点的事。'))):
+            for q in messages:
+                with self.subTest(q=q):
+                    self.assertIn(cue, self.packet(q, history))
+                    self.assertNotIn('我也跟你去海边', self.text)
+                    self.assertFalse(self.growth.references.knowledge)
+                    self.assertFalse(self.growth.proposals)
+        for q in ('我回来了，接着讲。', '我回来了，谁还没到？', '这首歌叫《我回来了》。',
+                  '同学发来“我回来啦”。', '如果我说“先到这里吧”，你会怎样？', '你和谁说过晚安？',
+                  '我先到这里等你。', '我刚打完一局，差一分就赢了，今天就到这儿吧。'):
+            hint = self.packet(q, history)
+            self.assertNotIn('他准备走了', hint)
+            self.assertNotIn('欢迎他回来', hint)
+            self.assertNotIn('把他刚叫停的话题放下', hint)
+
+    def test_an_end_drops_the_story_but_a_pause_with_a_request_can_continue(self):
+        first = pair('我想听你讲讲海边那个孩子。', '我当时还说不出话。')
+        self.assertEqual('stop', topic_transition('先到这里吧。'))
+        self.assertEqual('', topic_transition('我先到这里等人，你们一会儿再来。'))
+        self.assertIn('别猜故事', self.packet('接着说。', first + pair('先到这里吧。', '好。')))
+        self.assertIn('他还想听你讲', self.packet('我回来了，接着讲。', first + pair('等我一下。', '好。')))
+        self.assertEqual(self.growth.references.knowledge, ('每天来海边的孩子',))
+
+    def test_only_both_name_questions_together_identify_the_pair(self):
+        nickname = pair('你小时候给彩叶起过什么外号？', '外婆。')
+        name = pair('辉夜这个名字是谁给你取的？', '我取的。')
+        for history in (nickname + name, name + nickname):
+            self.assertIn('我小时候叫辉夜，彩叶的外号叫老爷爷', self.packet('这两个我总是搞混。', history))
+            self.assertNotIn('外婆。', self.text)
+        for history in (name, nickname, nickname + pair('我新写了一首歌。', '嗯。'), nickname + nickname):
+            self.assertNotIn('两个称呼弄混', self.packet('我又记反了。', history))
+
+    def test_a_new_song_needs_clarification_before_continuing_the_flight(self):
+        ask = '说起来，彩叶把那首歌唱给你以后呢？'
+        self.assertIn('航行事故', self.packet(ask, []))
+        back = pair(ask, '出事了，我落在了八千年前的地球。')
+        self.assertIn('变奏了无数次', self.packet('后来呢？', back))
+        then = pair('后来呢？', '我把歌变奏了好多回。')
+        self.assertIn('笑着唱完了歌', self.packet('再后来呢？', back + then))
+        for other in ('我也写了首歌，也叫《Remember》。', '我朋友刚刚唱了《远岸》。'):
+            source = pair(other, '要我听听吗？')
+            for q, prev in ((ask, []), ('后来呢？', back), ('再后来呢？', back + then)):
+                self.assertIn('先问他指的是哪一首', self.packet(q, source + prev))
+                self.assertFalse(self.growth.references.knowledge)
+        for q in ('如果彩叶把那首歌唱给你以后呢？', '同桌问“彩叶把那首歌唱给你以后呢？”',
+                  '别讲彩叶把那首歌唱给你以后的事了。', '彩叶把《远岸》唱给你以后呢？'):
+            self.assertNotIn('分清谁做了什么', self.packet(q, []))
+
     def test_accepting_an_offer_uses_only_the_last_visible_question(self):
         source = '讲讲《Remember》的故事吧。'
         history = pair(source, '那时候我还是辉夜。你还想听吗？')
@@ -116,6 +195,49 @@ class QuietConversation(unittest.TestCase):
                 self.assertIn(detail, cue)
                 self.assertEqual(self.text.count(detail), 2)
                 self.assertFalse(self.growth.proposals or self.growth.ask)
+
+    def test_clarifying_the_same_question_preserves_the_story(self):
+        source = '能讲讲《Remember》的故事吗？'
+        invitation = '我听到彩叶的歌了。你还想听吗？'
+        for again in ('想听吗？', '我是问你还想听吗？', '我是说，你还想听我讲下去吗？',
+                      '我刚才是想问你，你还想听这个故事吗？'):
+            turns = pair(source, invitation) + pair('嗯？', again)
+            for q in ('嗯！', '小八，好呀。', '当然想听啦'):
+                with self.subTest(q=q, again=again):
+                    self.assertIn('返程发生了航行事故', self.packet(q, turns))
+                    self.assertFalse(self.growth.ask or self.growth.proposals)
+            self.assertIn('婉拒', self.packet('先不了，谢谢。', turns))
+            self.assertFalse(self.growth.references.knowledge)
+            cue = self.packet('嗯？', turns)
+            self.assertIn('用一句陈述句解释', cue)
+            self.assertNotIn('只用一句简短的问句', cue)
+            third = pair('想听！', '飞船出事，我到了八千年前的地球。')
+            self.assertIn('变奏了无数次', self.packet('后来呢？', turns + third))
+            for gap in (1, 2, 3):
+                self.assertNotIn('变奏了无数次', self.packet('后来呢？', turns + third, gaps=(gap,)))
+
+    def test_a_repeat_does_not_recover_an_unrelated_offer(self):
+        source = '讲讲你的八千年吧。'
+        invitation = '我会捕鱼了。还想听吗？'
+        direct = pair(source, invitation)
+        repeated = pair('嗯？', '还想听吗？')
+        for prior, opts in ((direct + repeated, dict(adjacent=False)),
+                            (direct + repeated, dict(gaps=(1,))),
+                            (direct + repeated, dict(gaps=(2,))),
+                            (pair(source, invitation, web_search=True) + repeated, {}),
+                            (pair(source, invitation, local_reference=True) + repeated, {}),
+                            (pair(source, '要我陪你坐会儿吗？') + repeated, {}),
+                            (direct + pair('我没吃饭。', '还想听吗？'), {}),
+                            (direct + pair('嗯？', '改讲另一件事。还想听吗？'), {}),
+                            (direct + pair('嗯？', '她问你还想听吗？'), {}),
+                            (direct + pair('嗯？', '要不要听听我的建议？'), {})):
+            with self.subTest(prior=prior, opts=opts):
+                self.assertNotIn('没煮就通红', self.packet('好呀！', prior, **opts))
+                self.assertFalse(self.growth.references.knowledge)
+        difficulty = pair('约好一起看电影，可我赶不上开场了。', '要不要我帮你想个办法？')
+        offer = pair('啊？', '你想听我的建议吗？')
+        self.assertIn('跟约好的人说会迟到', self.packet('你说吧。', difficulty + offer))
+        self.assertNotIn('跟约好的人说会迟到', self.packet('你说吧。', difficulty + offer, gaps=(1,)))
 
     def test_an_assent_can_bridge_the_next_followup_only_for_a_story(self):
         source = '你能给我讲讲你的八千年吗？'

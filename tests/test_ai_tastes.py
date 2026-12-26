@@ -16,7 +16,7 @@ from app.ai_learning import personal_record, proposals_for, recall
 from app.ai_memory import memory_for_chat
 from app.ai_memory_store import MemoryStore, NotebookSnapshot
 from app.ai_providers import PROVIDERS
-from app.ai_taste import separate_requests
+from app.ai_taste import recent_meal_choice, separate_requests
 from app.ai_trial import inspect_memory
 from app.ai_voice import feedback
 
@@ -44,6 +44,51 @@ class ShortTasteAnswerTests(unittest.TestCase):
         turn = GrowthTurn(answer, prefs, store=self.store(), previous_adjacent=adjacent)
         packet = messages_for(prior + [dict(role='user', content=answer)], dict(prefs, _growth=turn))
         return turn, packet
+
+    def test_an_order_is_neither_a_habit_nor_the_assistants_pick(self):
+        answers = [('我的话会挑乌龙茶。', '我今天想喝气泡水。'), ('但我平时更爱喝红茶，今天是想换个口味。', '我猜你会选咖啡。')]
+        history = [dict(role=role, content=s) for pair in answers for role, s in zip(('user', 'assistant'), pair)]
+
+        def cue(q, *, adjacent=True, gaps=(), turns=history):
+            prefs = dict(learning_mode='auto', provider='qwen', api_key='', author_notes=False)
+            growth = GrowthTurn(q, prefs, store=self.store(), previous_adjacent=adjacent)
+            packet = messages_for(turns + [dict(role='user', content=q)], dict(prefs, _growth=growth, _turn_gaps=gaps))
+            self.assertFalse(growth.proposals or growth.ask)
+            self.assertFalse(growth.references.earlier_turns)
+            return packet[-1]['content'].partition('\n')[2]
+
+        today = '我刚刚说今天想喝的是什么？'
+        for q in (today, '小八，刚才我选了哪杯？', '你还记得我今天想喝什么吗？'):
+            hint = cue(q)
+            self.assertIn('这次他选了乌龙茶', hint)
+            for other in ('红茶', '气泡水', '咖啡'):
+                self.assertNotIn(other, hint)
+        self.assertIn('平时喜欢喝红茶', cue('你还记得我平时喜欢喝什么吗？'))
+        for opts in (dict(adjacent=False), dict(gaps=(1,)), dict(gaps=(2,))):
+            self.assertNotIn('乌龙茶', cue(today, **opts))
+        for flag in ('local_reference', 'web_search'):
+            marked = history.copy()
+            marked[1] = dict(history[1], **{flag: True})
+            self.assertNotIn('乌龙茶', cue(today, turns=marked))
+
+    def test_todays_choice_is_not_inferred_from_a_guess_or_a_later_retraction(self):
+        q = '你还记得我今天想吃什么吗？'
+        pick = '我平时喜欢吃松饼，今天想吃寿司。'
+        self.assertIn('这次他选了寿司', recent_meal_choice(q, [pick]))
+        self.assertIn('这次他选了拉面', recent_meal_choice(q, [pick, '我还是换成拉面。']))
+        self.assertIn('还没说最后选了什么', recent_meal_choice(q, ['我平时爱吃松饼，今天想换个口味。']))
+        for later in ('我不想吃了。', '同桌说“今天想吃拉面”。', '不对，我说的是我妹妹。', '《我今天想吃寿司》',
+                      '改主意了。', '今天想吃寿司还是拉面？', '我今天想吃寿司，如果店开着。', '别再提这件事了。'):
+            if later.startswith('同桌说'):
+                result = recent_meal_choice(q, [later])
+                self.assertIn('转述了同桌的选择', result)
+                self.assertNotIn('拉面', result)
+                self.assertIn('这次他选了寿司', recent_meal_choice(q, [pick, later]))
+            else:
+                self.assertFalse(recent_meal_choice(q, [pick, later]), later)
+        for question in ('你今天想吃什么？', '我今天想吃什么？', '猜猜我今天想吃什么。',
+                         '他记得我今天想吃什么吗？', '我今天为什么想吃寿司？', '我刚才说今天想喝什么来着？'):
+            self.assertFalse(recent_meal_choice(question, [pick]), question)
 
     def test_an_open_question_supplies_only_the_category_and_always_requires_review(self):
         for question, answer, taste, follow in (

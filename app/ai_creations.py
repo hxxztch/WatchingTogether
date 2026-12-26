@@ -1,9 +1,10 @@
 """Small, local cues for someone sharing what they made. No claims about unseen media."""
 import re
 
+from app.ai_calls import NAME
 from app.ai_social import SocialTurn
 from app.ai_song_exchange import TITLE_INTRO, listener_song_title
-from app.ai_turn import QUOTED_SPEECH, another_speaker, quoted_translation, requests_verbatim, without_titles
+from app.ai_turn import QUOTED_SPEECH, another_speaker, quoted_translation, requests_verbatim, titles, without_titles
 
 
 # Work titles are objects. The first person inside a title, quote or forwarded story
@@ -171,6 +172,125 @@ def creator_reconsidering(question, previous):
                 and _work(_context(previous[0])))
 
 
+# A description of an original song and a choice of titles are useful
+# evidence. What the assistant claimed to have heard never is.
+_DRAFT_STEPS = {
+    'unheard': re.compile(r'(?:可是|不过|但|我|也|都|其实|可|又|还|根本|[，, ]){0,7}'
+                          r'没(?:有)?(?:给你(?:听|放)|(?:唱|放|发)给你听?)过?'),
+    'about': re.compile(r'(?:那|所以|可是|但是|那你说|[，, ]){0,4}(?:你(?:还)?(?:知道|记得|知不知道|记不记得))?'
+                        r'我(?:自己)?(?:写的|的)?(?:这|那)?首歌(?:里|到底|是)?(?:唱|写|讲|说)的?(?:是|了)?什么(?:内容|事|故事)?吗?'),
+    'theme': re.compile(r'(?:其实|不是|不对|[，, ]){0,3}(?:我(?:这首歌|写的歌)?(?:写|讲|唱)的是|'
+                        r'(?:这首歌|我这首歌)(?:是关于|讲的是|写的是|唱的是))[^。！？!?；;“”]{1,60}'),
+    'name': re.compile(rf'(?:{NAME}[，, ]+)?(?:(?:这个|这首歌的?)?(?:歌名|名字)(?:我)?还?没(?:想好|定|定好)[，,。 ]*)?'
+                       r'(?:能不能|要是|可以|帮我|请|你|来|给它|给这首歌|帮它|会|想|怎么|[，, ]){0,7}'
+                       r'(?:起|取|想)(?:一?个|个什么|什么|一个什么)?(?:名字|歌名|名)吗?'),
+    'options': re.compile(r'(?:接下来|那|请|你|来|在|从|如果|要是|[，, ]){0,6}…[和与、跟或,，]…'
+                          r'(?:之[中间]|里[面头]?)?[，, ]*(?:你|帮我|请|会|更想|来|就|只|更喜欢){0,4}'
+                          r'(?:选|挑|喜欢)(?:一|哪一?)(?:个|个名字|个歌名|个好)'),
+    'choose': re.compile(r'(?:那|我想听听?|我想知道|我说的是|我问的是|这次|[，, ]){0,4}'
+                         r'你(?:自己)?(?:的选择|的意见|会选哪个|会挑哪个|更喜欢哪一个)'),
+    'purpose': re.compile(rf'(?:{NAME}[，, ]+)?(?:这|那)(?:两个|俩)(?:名字|标题|备选名)[，, ]*'
+                          r'(?:我|刚才|刚刚|是|拿来|用来|想|要){0,5}(?:给什么(?:起|取)的|为谁(?:起|取)的|'
+                          r'给什么(?:起|取)名|打算给什么用的|做什么用的)'),
+}
+_ASK_DRAFT = re.compile(r'(?:我想听你|请你|能不能|可以|给我|你能|[，, ]){0,5}(?:讲讲|说说|谈谈|聊聊)'
+                        r'我(?:自己)?(?:刚刚?|最近|昨天)?(?:写的|画的|拍的|做的|创作的).{1,35}')
+_SONG_NAMING = re.compile(r'我(?:在|正|正在|想)?给(?:我|自己|刚刚?|写的|做的|这首){1,5}歌(?:取名|起名|想名字|想歌名)')
+
+
+def draft_step(text):
+    if (not text or len(text) > 128 or another_speaker(text) or QUOTED_SPEECH.search(text)
+            or quoted_translation(text) or requests_verbatim(text)):
+        return ''
+    plain = without_titles(text).strip().rstrip('。？！!?呢啊呀吧啦~～ ')
+    if _ASK_DRAFT.fullmatch(plain):
+        return 'unseen'
+    for step, pattern in _DRAFT_STEPS.items():
+        if pattern.fullmatch(plain):
+            return step if step != 'options' or len(titles(text)) == 2 else ''
+    return ''
+
+
+def _song_start(text):
+    line = _context(text)
+    return bool(line and (_SONG_NAMING.fullmatch(line.rstrip('。！! ')) or (
+        _work(line) == 'piece' and '首歌' in line and not re.search(r'翻唱|改编|别人|朋友|同学|同桌', line))))
+
+
+def _selected_title(options, reply):
+    """Only an explicit choice, spelled as supplied by the listener."""
+    stated = titles(reply)
+    if (len(stated) != 1 or not stated <= titles(options)
+            or not re.match(r'^(?:我(?:自己)?(?:会|想|更|还是|就|比较)?(?:选|挑|喜欢|偏爱|偏向)[了的]?|'
+                            r'(?:我)?(?:更|还是|就)?(?:选|挑))?…', without_titles(reply).strip())
+            or re.search(r'不|没|别|未|[？?]', without_titles(reply))):
+        return ''
+    return next((t for t in re.findall(r'《([^《》\r\n]{1,64})》', options) if t.strip().casefold() in stated), '')
+
+
+def draft_reply(step, previous, reply=''):
+    """Return a fixed cue and, separately, the listener's words as data.
+
+    Follow just one uninterrupted conversation about the same creation.
+    A title is never a description of the finished song.
+    """
+    if step == 'unseen':
+        if not previous:
+            return '他在问自己创作的内容，你还没读到。只说你还不知道，等他自己讲，别编作品里的事。', {}
+        return '', {}
+    if step == 'about' and previous:
+        line = _line(previous[-1])
+        other = _OTHER.match(line)
+        if other and _MADE.fullmatch(line[other.end():].rstrip('了啊呀。！! ')) and '首歌' in line:
+            return '刚才介绍的是别人的创作。他还没说自己的歌写了什么，直说不知道，不猜内容。', {}
+    if step == 'purpose' and len(previous) >= 2 and len(titles(previous[-1])) == 2 and (
+            re.fullmatch(r'我(?:想|打算|准备)看(?:一部|个)?电影[。！! ]*', previous[-2])
+            and re.fullmatch(r'…(?:和|还是|或|、)…[，, ]*你(?:会|想|要)?(?:选|挑|看)哪[个部][？?。 ]*',
+                             without_titles(previous[-1]))):
+        return ('他刚才让你帮忙选电影，那两个名字是电影的片名。直接说是两部电影就够了，不用评价。',
+                {'听众刚才提过的两部电影': previous[-1]})
+    theme = options = ''
+    naming = False
+    for text in reversed(previous):
+        if _song_start(text):
+            naming = naming or bool(_SONG_NAMING.fullmatch(text.rstrip('。！! ')))
+            break
+        earlier = draft_step(text)
+        if earlier == 'theme':
+            theme = theme or text
+        elif earlier == 'name':
+            naming = True
+        elif earlier == 'options':
+            options = options or text
+        elif earlier not in ('choose', 'about', 'unheard'):
+            return '', {}
+    else:
+        return '', {}
+    facts = {'听众描述的主题': theme} if theme else {}
+    if step == 'about':
+        if theme:
+            return '他介绍过自己写的歌。照他的描述回答，只说出他告诉过你的那件事。几个字就够了。', facts
+        return '你还不知道他这首歌写了什么。直说还不知道，只知道是他自己写的。别猜歌词、旋律或故事。', {}
+    if step == 'theme':
+        return '这是他亲口告诉你的歌曲主题。说说这件事写成歌哪里让你喜欢。只聊选材，不聊出行安排。没听过歌，不补歌词。', {}
+    if step == 'purpose' and naming and options:
+        return ('他刚才在给自己写的歌取名字。你和他说话时，称他为“你”。'
+                '只要告诉他这两个都是歌名。别替他决定用哪个。'), {'听众刚才给的备选名字': options}
+    if step == 'name':
+        return ('他请你替他写的歌想个名字。只提一个你喜欢的歌名，用一句简单的话说说缘由。'
+                '根据他说过的内容取名，不编歌词。'), facts
+    if naming and (step == 'options' or step == 'choose' and options):
+        cue = '他在为自己写的歌挑歌名。只从两个名字里选一个，直接说你自己的选择和一个理由。别编曲子、天气或未发生的事。'
+        pick = _selected_title(options, reply) if step == 'choose' else ''
+        if pick:
+            cue = '他想确认你自己喜欢哪个歌名。直接说你上一句选的那个名字，给一个简短的理由。'
+            facts['你上一句选的歌名'] = pick
+        elif step == 'choose':
+            facts['听众给的两个备选名字'] = options
+        return cue, facts
+    return '', {}
+
+
 def shared_work(question, recent=()):
     """Offer one reaction at a time. A short follow-up needs contiguous evidence."""
     if (not 3 <= len(question) <= 145 or another_speaker(question) or QUOTED_SPEECH.search(question)
@@ -193,10 +313,16 @@ def shared_work(question, recent=()):
             '你可以猜，但别讲成你早知道的事，也不用复述歌曲背景。')
     if ((current or previous_work or _LIMIT.match(previous)) and _HEARD.search(line)
             and not re.search(r'查|原版|原唱|教我|怎么改|如果|别人|他[的说]|她[的说]|你的|你唱|你写|其他人|另[一外]', line)):
+        if draft_step(question) == 'unheard':
+            return SocialTurn('还没听到的作品',
+                '你有些好奇，又不想让人误以为你已经听过了。',
+                '你只读到他的描述，他还没给你听。先承认确实没听过。刚才要是说得像听过就认错，'
+                '接一句就停，别给作品打分，也不替他回忆。', omit_replies=True)
         return SocialTurn('还没听到的作品',
             '你在意他亲手做了什么，也很想听到成品。这点喜欢还用不着他交一份满分的作品来换。',
-            '他在问你凭什么这么说。你目前只读到他的描述，没听过也没看过成品。'
-            '刚才夸过头就顺口认了，把你真正在高兴的那件事讲明白，不评价效果，也别催着他发。')
+            '你只读到他的描述。没听见也没看到成品，评价不了。夸过头就顺口认了。'
+            '只用一句话承认自己还没听过或看过，到这里就停。',
+            omit_replies=True)
     if _UNRELATED.search(line):
         return None
     owner = '' if current else take_owner(question)
