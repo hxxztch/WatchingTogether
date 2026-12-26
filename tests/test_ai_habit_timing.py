@@ -187,7 +187,15 @@ class HabitTimingTests(unittest.TestCase):
         self.assertEqual(pending_row.state, 'pending')
         self.assertFalse(self.turn('你最喜欢哪首歌？')[0].more_room)
         self.profile().change(pending_row, 'accept', reviewed=self.profile().records())
-        self.assertTrue(self.turn('你最喜欢哪首歌？', provider='deepseek')[0].more_room)
+        favourite = '你最喜欢哪首歌？'
+        turn, packet = self.turn(favourite, provider='deepseek')
+        self.assertTrue(turn.more_room)
+        self.assertIn('多听几句', packet)
+        self.assertIn('先说歌名', packet)
+        title, output = self.turn('只说歌名就行。', previous=heard(favourite, '我偏心《Remember》。'))
+        self.assertFalse(title.more_room)
+        self.assertIn('只读回', output)
+        self.assertNotIn('多听几句', output)
         unknown = '以后聊工作的时候别总反问我，这次你问我。'
         self.assertEqual([(r.key, r.state) for r in proposals_for(unknown)], [('?/no_questions', 'pending')])
         self.assertFalse(explicit_habits(unknown))

@@ -985,6 +985,8 @@ def song_exchange_entries(prefs, part):
     performed = story['recall'].rstrip('。').rsplit('。', 1)[-1] + '。'
     familiar = '遇见辉夜以前，彩叶就很熟悉八千代唱的《Remember》了。'
     moments = {
+        'giver': '彩叶当初把这首歌写给还是辉夜的你。',
+        'giver_check': '彩叶当初把这首歌写给还是辉夜的你。',
         'direction': intro + heard,
         'listener': intro + heard,
         'share': intro,

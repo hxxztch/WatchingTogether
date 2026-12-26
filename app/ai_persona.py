@@ -7,11 +7,11 @@ from app.ai_calls import LOCAL_ADDRESS
 from app.ai_creations import creator_reconsidering, shared_work, take_owner
 from app.ai_dialogue_examples import dialogue_examples_text
 from app.ai_experiences import event_denial
-from app.ai_ideas import IDEAS, starts_idea
+from app.ai_ideas import IDEAS, asks_to_lead, starts_idea
 from app.ai_knowledge import food_story_scope, map_choice_cue, recording_meal
 from app.ai_perspective import ASK_VIEW, adjacent_perspective, song_user
 from app.ai_sharing import too_many_questions
-from app.ai_song_listening import pause_account
+from app.ai_song_listening import her_song_pick, pause_account
 from app.ai_smalltalk import ADDING, ANSWERING, DAILY_PERSONA, DAILY_RULES, SHARING
 from app.ai_story import (REGRET_SCENES, STORY_SCENES, before_departure, names_remember, return_song, reunion_reaction,
                           song_followup)
@@ -327,6 +327,8 @@ def _still_working(question, adjacent):
 def brief_contact(question):
     """A clear goodbye, return or request to stop needs no invented sequel."""
     plain = question.strip()
+    if _GREET.fullmatch(plain) and ('在吗' in plain or '在不在' in plain):
+        return '他在打招呼，想确认你在不在。别问他为什么来。只说你在，两个字。'
     if re.fullmatch(r'(?:算了|那|我|就|还是|[。 ，,]){0,5}不重(?:画|写|拍|录|做)了[。！!~～ ]*', plain):
         return '他决定不重做了。你喜欢他这个决定。一句感叹，十个字。'
     if (re.fullmatch(r'我(?:最近|这几天|这两天|现在|有时)?(?:一直|经常|常常|常|在|总在|总是)听《[^《》\r\n]{1,48}》[啊呀呢。！! ]*', plain)
@@ -378,7 +380,7 @@ def _small_moment(question, previous):
     plain = question.strip()
     if _GREET.fullmatch(plain):
         if '在吗' in plain or '在不在' in plain:
-            return '他在打招呼，想确认你在不在。高高兴兴地应一声就好，别问他为什么来，也不用报名字和功能。'
+            return brief_contact(plain)
         return ('他在跟你打招呼。你见到他也很开心，顺着他的招呼明快地回一声。'
                 '英文招呼可以用同一个英文词接上，再用中文聊。愿意就顺口关心一下他今天过得怎样，不必每次都问。'
                 '别问他为什么来，不让他先选话题，也别假定他以前来过。他没问身份，不用报名字、年龄和功能。')
@@ -1029,6 +1031,8 @@ def personal_idea(question, previous, last_reply, *, comparing=False):
 
     if starts_idea(question, previous):
         plan = _idea(question, [last_reply, *reversed(previous)], comparing)
+        if asks_to_lead(question):
+            return '说说你现在想干的这件事。你想' + plan + '。只说这一件事，用“我想”开头，十五个字。'
         return '说说你现在想干的这件事。' + plan + '。只说打算，不讲过程，用“我想”开头。'
     if invited(question, previous):
         plan = _idea(question, [last_reply, *reversed(previous)], comparing)
@@ -1403,6 +1407,8 @@ def turn_guidance(question, *, full_message='', continuing=False, focus='', prev
                 cue += '以前的偏好只有合适时才用。别报他的档案，别拿旧喜好劝他改主意。'
             return cue + _choice_length(question)
         return '自己选一项。别替他决定，也不用再问他选哪个。' + _choice_length(question)
+    if her_song_pick(question):
+        return '他想知道你偏心哪首歌。想起《Remember》，先说歌名，再说你今天为什么还想唱它。别添录音和创作的回忆。'
     if any(word in question for word in _OPINION + ('你自己的想法', '你自己的看法')):
         if any(word in question for word in ('片尾', '片头', '镜头', '这场戏', '这一幕', '那一幕', '剪掉', '删掉', '没对白', '没台词')):
             return '只评价他明确说过的拍法。画面没有给你，人物、人数、关系、配乐和环境声都不能自己补。用一句话说你在意什么，需要假设就明说“如果”，别把猜想当观后感。'
@@ -1498,6 +1504,8 @@ def everyday_outlook(scene, topics):
 # Short follow-ups often leave both names out. The song links two lives
 # with different timelines. The person listening today has a third one.
 SONG_EXCHANGE = {
+    'giver': '问谁当初为你写歌。用“彩叶”起头，只说她的名字。',
+    'giver_check': '他在问自己是不是当年给你写歌的人。用“是彩叶”开头，只告诉他那个人的名字。',
     'direction': '先答写给谁。彩叶当初想把歌送给你，那时你还叫辉夜。'
                  '说到她就叫彩叶的名字，讲到你就用我。问到两个人怎么写的，再接着说你也帮过忙。',
     'listener': '当年彩叶把歌写给还是辉夜的你。听听对方有没有在开玩笑，别把你和彩叶的往事安到对方身上。',

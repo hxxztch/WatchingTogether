@@ -42,7 +42,7 @@ def own_request(text):
 _HELP_ME = r'(?:帮我|替我|给我)(?:想(?:想|个|一个)?办法|出(?:个|一个)?主意)'
 _SUGGEST = r'(?:给我?|提)(?:一?点|些|几个)?建议'
 _SUPPORT = re.compile(
-    r'(?P<wait>(?:听我|让我|等我)(?:先|把话)?[讲说]完(?:再(?:' + _SUGGEST + '|' + _HELP_ME + r'))?'
+    r'(?P<wait>(?:听我|让我|等我)(?:先|慢慢|把话)?[讲说]完(?:再(?:' + _SUGGEST + '|' + _HELP_ME + r'))?'
     r'|我(?:都|还|又)?没(?:有)?[讲说]完|(?:只要|就|先)听我[说讲](?!完)(?:说|讲)?(?:就好|就行)?)'
     r'|(?P<listen>(?<!要)(?:别|不用|不必|不要|不需要|不想听|谁(?:要|让)你|'
     r'(?:不是|没有|没)(?:想|要)?(?:来)?(?:(?:让|叫|找|要)你|问你?|听))'
@@ -60,6 +60,8 @@ _SUPPORT = re.compile(
 _DESCRIBING = re.compile(
     r'(?:(?:朋友|同事|同学|同桌|老师|室友|对方|[哥姐弟妹爸妈]{2}|[他她]们?)(?:刚刚?|又|都|也|还|自己)?|'
     r'(?<!想)问过?[你我他她](?:应该|该)?|不是|不喜欢你|喜欢听你|你是不是觉得|没人|没有人|不)$')
+_NOT_A_PAUSE = re.compile(r'(?:(?:没(?:有)?|不是|不想|不需要|不要)(?:想|要|让|叫)?你|(?:谢谢|感谢)你?)(?:先)?$')
+_INTERRUPTION = re.compile(r'(?:[，, ]*(?:被|[我你他她]们?就|对方就)|就(?!好|行)|的|了没|了吗)')
 
 
 def support_mode(own):
@@ -71,7 +73,7 @@ def support_mode(own):
         before = own[max(0, match.start() - 16):match.start()].rstrip()
         after = own[match.end():match.end() + 12].lstrip()
         if (_DESCRIBING.search(before) or after.startswith(('的时候', '这句话', '这几个字', '的意思'))
-                or (kind == 'wait' and re.match(r'(?:[，, ]*(?:他|她|对方|你)就|就(?!好|行)|的|了没)', after))):
+                or (kind == 'wait' and (_NOT_A_PAUSE.search(before) or _INTERRUPTION.match(after)))):
             continue
         # A disclosure by itself doesn't rescind “只想吐槽”. When he asks to
         # finish speaking, “别给建议” reinforces the pause.

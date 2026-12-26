@@ -2,7 +2,9 @@
 import re
 import unicodedata
 
+from app.ai_song_listening import asked_song_name, her_song_pick, named_reply, singing_aside
 from app.ai_story import names_remember, song_followup
+from app.ai_taste import REMEMBER_NAMES
 from app.ai_turn import QUOTED_SPEECH, requests_verbatim
 
 
@@ -12,12 +14,12 @@ _OTHER = re.compile(r'《(?!\s*(?:remember|リメンバー)\s*》)|remember\s+me
 TITLE_INTRO = r'[,，。.\s]*(?:名字|歌名)?(?:也|就)?(?:叫做?|取名[叫为]?|名叫|起名[叫为]?)\s*'
 _OWN = re.compile(
     r'我(?:自己|刚|以前|昨天|最近|也|还){0,3}(?:写|创作|编|有)(?:了|过|好)?一?首(?:同名的)?'
-    rf'(?:新?歌{TITLE_INTRO})?这首歌|'
+    rf'(?:新?歌)?(?:{TITLE_INTRO})?这首歌|'
     rf'我(?:自己)?写的(?:歌{TITLE_INTRO})?这首歌|我的这首歌(?:终于|刚)?写(?:完|好)了')
 _CREDIT = re.compile(r'电影里|现实|真实|制作|署名|作词|作曲|作者|填词人|原唱|声优|原著|原作|小说|出处|官方|查一|搜索|搜一|联网|网页|歌词原文|翻译|创作团队')
 _TURN_ASIDE = re.compile(r'别(?:再|总|老)?(?:提|讲|聊|说)|先不聊|不想听|不想聊|不说了|不是(?:那首|这首|你的|说)?[《〈]?(?:remember|リメンバー)|换个话题|另外一首', re.I)
 _TITLE = re.compile(r'(?:[《〈]?\s*(?:remember|リメンバー)\s*[》〉]?|(?:你|八千代)的出道曲)', re.I)
-_FILLER = re.compile(r'^(?:小八|八千代|顺便问一?下|我想问|我想知道|难道|所以说|所以|那(?!时|会儿)|其实|可是|也就是|原来|可(?!以|不可以)|请问|到底|你说|等等|明明){0,5}')
+_FILLER = re.compile(r'^(?:小八|八千代|顺便问一?下|我想问|我想知道|难道|所以说|所以|那(?!时|会儿|个人)|其实|可是|也就是|原来|可(?!以|不可以)|请问|到底|你说|等等|明明){0,5}')
 _PERSON = r'(?:彩叶|辉夜|你|我|她|谁)'
 _SEND = (r'(?:真的|真|是|不是|最初|原本|最先|最早|是不是|后来|当时){0,4}' + _PERSON + r'?'
          r'(?:才是|是|当时|后来|最早|先|特意|专门|本来|自己|又){0,3}'
@@ -116,6 +118,46 @@ def _other_performance(question, recent):
     # Exclude requests to the host and hypothetical future performances.
     return bool(re.search(r'唱|哼|录了', recent) and not re.search(
         r'你(?:给|唱|哼|录|来|也能)|彩[叶葉]|[辉輝]夜|想听|要听|如果|假如|希望', recent))
+
+
+_GIVER = re.compile(r'(?:这首歌)?(?:当初|最早|最初|一开始)?(?:写给你的(?:那个人)?是谁|谁写给你的|是谁写给你的)')
+_WAS_ME = re.compile(r'(?:那个人|写给你的那个人|给你写歌的那个人)(?:是|是不是)我')
+
+
+def asks_giver(text):
+    plain = _line(text) if len(text) <= 72 and ('谁' in text or '人' in text) else ''
+    return bool(_GIVER.fullmatch(plain) or _WAS_ME.fullmatch(plain))
+
+
+def gift_after_pick(question, prior, replies):
+    """Look through a short detour about her favourite. The listener must
+    have named her song. A title in the answer can only disqualify a link."""
+    if (not asks_giver(question) or len(prior) != len(replies)
+            or _CREDIT.search(question) or QUOTED_SPEECH.search(question) or _OTHER.search(question)):
+        return ''
+    listener = bool(_WAS_ME.fullmatch(_line(question)))
+    if listener:
+        if not prior or not _GIVER.fullmatch(_line(prior[-1])):
+            return ''
+        question = prior[-1]
+        prior, replies = prior[:-1], replies[:-1]
+    if _song(question):
+        prior, replies = (question,), ('',)
+    picked = False
+    for text, reply in reversed(list(zip(prior, replies))):
+        if asked_song_name(text) or her_song_pick(text):
+            if picked or named_reply(reply).casefold() not in REMEMBER_NAMES:
+                return ''
+            picked = her_song_pick(text)
+            continue
+        if _song(text):
+            if (_own_song(text) or _OTHER.search(text) or _CREDIT.search(text) or _someone_else(text)
+                    or QUOTED_SPEECH.search(text) or _TURN_ASIDE.search(text) or requests_verbatim(text)):
+                return ''
+            return 'giver_check' if listener else 'giver'
+        if not picked or not singing_aside(text):
+            return ''
+    return ''
 
 
 def song_link(question, previous=(), replies=(), *, carried=(), checking=False):
