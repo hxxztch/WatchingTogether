@@ -227,8 +227,19 @@ def _without_echo(text, question, messages):
             and text.translate(_QUOTES) == hint.translate(_QUOTES)):
         raise RuntimeError(_NO_SPEECH)
     copies = [TURN_REMINDER + hint]
-    if hint.endswith(_NATURAL):
-        copies.append(_NATURAL)
+    natural = _NATURAL if hint.endswith(_NATURAL) else ''
+    core = hint[:-len(natural)] if natural else hint
+    # Small models can repeat just the last clause of a length instruction.
+    # Match the whole pair sent this turn, never a bare request like 不追问.
+    for length in ('十来个字', '十几个字'):
+        rule = length + '，不追问。'
+        if (core.endswith(('，' + rule, '。' + rule)) and length not in question
+                and '不追问' not in question):
+            if natural:
+                copies.append(rule + natural)
+            copies.append(rule)
+    if natural:
+        copies.append(natural)
     for copy in copies:
         if len(text) < len(copy) or copy in question or text[-len(copy):] in question:
             continue

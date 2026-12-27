@@ -16,6 +16,29 @@ LEFT = (ART, SIDES, (PICK, FIRST))
 
 
 class PosterChoices(Exchange):
+    def test_the_shared_choice_is_not_a_length_instruction(self):
+        same = self.cue('我选的是猫那张。', *LEFT)
+        self.assertIn('眼光', same)
+        self.assertNotIn('个字', same)
+        self.assertNotIn('不追问', same)
+        for side, picture in (('左边', '船'), ('右边', '猫')):
+            cue = self.cue(side + '画的是什么？', *LEFT, '我说反了，左边是船。')
+            self.assertIn(f'只说“{side}是{picture}”', cue)
+            self.assertIn('只回答他问的那一边', cue)
+
+    def test_recall_addresses_the_listener_who_chose_the_other_one(self):
+        for reveal, aim in (('我喜欢船那张。', '你喜欢船那张'),
+                            ('我选另一张。', '你选的是船那张')):
+            with self.subTest(reveal=reveal):
+                h = (*LEFT, reveal)
+                direct = self.cue('那我喜欢哪一张？', *h)
+                self.assertIn('直接回答他', direct)
+                self.assertIn('只说“' + aim + '”', direct)
+                self.assertIn('我选的是猫那张', self.cue(THEIRS, *h))
+        unknown = self.cue(MINE, *LEFT)
+        self.assertIn('只说“我还不知道”', unknown)
+        self.assertNotIn('你喜欢', unknown)
+
     def test_agreeing_on_a_poster_is_about_shared_taste(self):
         for q in ('我选的是猫那张。', '我喜欢猫那张。'):
             cue = self.cue(q, *LEFT)

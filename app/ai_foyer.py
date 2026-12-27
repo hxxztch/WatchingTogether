@@ -102,11 +102,11 @@ def _questions(state, q, reply, can_ask):
         answer = f'我选的是{mine}那张' if mine else '我还没选好'
         return state, f'他在问你上一次的选择。只说“{answer}”。', {}
     if _ME.fullmatch(q):
-        answer = '我还不知道'
-        if posters and posters.theirs:
-            verb = '喜欢' if posters.liked else '选的是'
-            answer = f'你{verb}{posters.theirs}那张'
-        return state, f'他在问自己的选择。只说“{answer}”。', {}
+        if not posters or not posters.theirs:
+            return state, '他在问自己的选择。只说“我还不知道”。', {}
+        verb = '喜欢' if posters.liked else '选的是'
+        answer = f'你{verb}{posters.theirs}那张'
+        return state, f'他在问自己刚才挑的海报。直接回答他。只说“{answer}”。', {}
     if posters and posters.mine and _REASON.fullmatch(q):
         image = posters.images[posters.names.index(posters.mine)]
         return state, f'他只说画面上有{image}。你刚选了这一张。说说{posters.mine}让你有什么感觉，用“我觉得”开头，十来个字，不追问。', {}
@@ -160,7 +160,9 @@ def _step(state, line, reply='', *, can_ask=False):
         if not part:
             return None
         answer = ('我' if mine else '你') + '会先看' + part
-        return replace(state, on_habits=True), f'他问的是刚才看海报的习惯。只说“{answer}”。', {}
+        subject = '你' if mine else '自己'
+        cue = f'他在问{subject}刚才说的习惯。直接回答他。只说“{answer}”。'
+        return replace(state, on_habits=True), cue, {}
     if state.on_habits:
         state = replace(state, on_habits=False)
     if _LEAVING.fullmatch(s):
@@ -183,7 +185,7 @@ def _step(state, line, reply='', *, can_ask=False):
         return state, '他想聊海报。只说“嗯，咱们就聊海报”。', {}
     if fav := POSTER_HABIT.fullmatch(s):
         part = fav['part']
-        cue = f'他说起看海报的习惯。你想试试他的看法。用“下回我也”起头，只说下次先看{part}，不追问。'
+        cue = f'他说起看海报的习惯。你想试试他的看法。用“下回我也”起头，只说下次先看{part}。到这里就停。'
         return replace(state, focus=part, on_habits=True), cue, {}
     q = line.strip().rstrip('？?。.!！呢呀啊吧啦~～ ')
     if found := poster_update(state.posters, s, q):

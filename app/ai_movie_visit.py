@@ -204,8 +204,10 @@ class Visit:
             if tears:
                 who = '你' if facts['你'] else self.peer
                 return _say(('你刚说' if checking else '哦，是') + who + '哭了')
-            prefix = '你刚说' if checking else '哦，'
-            return _say(prefix + '你' + facts['你'] + '，' + self.peer + facts[self.peer])
+            reviews = '你' + facts['你'] + '，' + self.peer + facts[self.peer]
+            if checking:
+                return f'他想让你复述刚才的两种感想。只说“你刚说{reviews}”。'
+            return _say('哦，' + reviews)
         change = _CORRECT.fullmatch(text)
         if not change or change['what'] or len(reported) != 1:
             return ''
@@ -240,7 +242,8 @@ class Visit:
         if (m := _CRYING.fullmatch(q)) or (self.focus == 'tears' and (m := other)):
             self.focus = 'tears'
             if (who := self.actor(m['who'])) in self.tears:
-                return _say(who + ('哭了' if self.tears[who] else '没哭'))
+                answer = who + ('哭了' if self.tears[who] else '没哭')
+                return f'这是他刚才讲过的事。直接回答他。只说“{answer}”。用陈述句。'
             return _say('你还没说呢') if who else ''
         if (m := _STAYED.fullmatch(text)) and self.actor(m['who']):
             self.focus = ''
@@ -264,7 +267,9 @@ class Visit:
                 return ''
             self.focus = 'opinion'
             if actor in self.opinions:
-                return f'他在确认刚才说过的评价。只说“{actor}{self.opinions[actor]}”。用陈述句，说到这儿就停。'
+                answer = actor + self.opinions[actor]
+                viewer = '自己' if actor == '你' else actor
+                return f'这是对方{viewer}对电影的评价。直接回答他。只说“{answer}”。用陈述句。'
             if actor == '你':
                 return _say('你还没说呢')
             return '对方喜不喜欢，你拿不准。只说“这个得问问本人呀”。'

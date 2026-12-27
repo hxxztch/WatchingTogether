@@ -23,6 +23,22 @@ FIRST = '我选左边那只猫。'
 
 
 class AtTheDoor(Exchange):
+    def test_whose_habit_when_he_asks_again(self):
+        history = (WAIT, ('你会看海报的哪里？', '我先看画面，感觉氛围对了再找片名。'))
+        share = '我会先看导演的名字。'
+        reaction = self.cue(share, *history)
+        self.assertIn('下回我也', reaction)
+        self.assertIn('到这里就停', reaction)
+        for q in ('你刚才说你先看什么？', '那你呢？'):
+            hers = self.cue(q, *history, share)
+            self.assertIn('问你刚才说的习惯', hers)
+            self.assertIn('“我会先看画面”', hers)
+            for other in ('我刚才说我先看哪儿？', '那我呢？'):
+                his = self.cue(other, *history, share, q)
+                self.assertIn('问自己刚才说的习惯', his)
+                self.assertIn('“你会先看导演”', his)
+                self.assertNotIn('“我会先看导演”', his)
+
     def test_the_first_credit_on_the_poster_is_not_a_lookup(self):
         for line in ('我先找导演。', '小八，谁先找导演？', '我先找主演，然后看画面。'):
             self.assertFalse(wants_sources(line), line)

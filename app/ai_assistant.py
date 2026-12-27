@@ -1079,6 +1079,11 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         # Only a topic exception gives extra room. Cancelling the general
         # one-sentence preference returns to ordinary chat.
         growth.more_room = expand and allow_more
+        # A fixed factual reply already ends the turn. After two questions the
+        # automatic cue requests a personal reaction, which can invent a scene.
+        # Preserve the listener's own settings and earlier question routing.
+        if fact and '只说“' in fact and 'no_questions' not in growth.applied:
+            voice.discard('no_questions')
         manner, refs.habits = describe_turn(growth.applied, voice, refined, expand=expand)
         if not preview and not sourced:
             growth.explain_habits(lookup, recent_chat, expand=expand, opinion=opinion)

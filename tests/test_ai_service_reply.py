@@ -91,6 +91,52 @@ class ServiceEnvelope(unittest.TestCase):
 
 
 class ExactEcho(unittest.TestCase):
+    def test_length_and_question_rule_requires_an_exact_sent_tail(self):
+        for rule in ('十来个字，不追问。', '十几个字，不追问。'):
+            for natural in ('', NATURAL):
+                tail = TURN_REMINDER + '只感叹眼光真像，' + rule + natural
+                last = dict(LAST, content=Q + '\n' + tail)
+                for join in ('，', ',', '\n'):
+                    for copy in (rule, rule + natural):
+                        raw = '咱俩眼光真像' + join + copy
+                        self.assertEqual(spoken_text(raw, Q, messages=[last]), '咱俩眼光真像')
+                for copy in (rule, rule + natural):
+                    with self.assertRaisesRegex(RuntimeError, '对白'):
+                        spoken_text(copy, Q, messages=[last])
+
+    def test_keep_their_words_and_unrelated_or_partial_tails(self):
+        rule = '十来个字，不追问。'
+        tail = TURN_REMINDER + '感叹一句。' + rule + NATURAL
+        last = dict(LAST, content=Q + '\n' + tail)
+        raw = ANSWER + rule
+        for msg in ('你说的是十来个字吗？', '我说的是不追问。', '请逐字复述', rule):
+            self.assertEqual(spoken_text(raw, msg, messages=[last]), raw)
+        for turns in ([], [LAST], [dict(last, role='assistant')],
+                      [dict(last, content=last['content'] + '多聊聊。')]):
+            self.assertEqual(spoken_text(raw, Q, messages=turns), raw)
+        for text in (ANSWER + '不追问。', ANSWER + '十来个字。', '我想只写' + rule,
+                     ANSWER + '“' + rule + '”', raw + '你会怎么写？', ANSWER + '十几个字，不追问。'):
+            self.assertEqual(spoken_text(text, Q, messages=[last]), text)
+
+    def test_complete_only_removes_the_length_rule_actually_sent(self):
+        def respond(req, *args, **kwargs):
+            actual = json.loads(req.data)['messages'][-1]['content']
+            self.assertIn('十几个字，不追问。', actual)
+            return _response('我喜欢听片尾的配乐，十几个字，不追问。')
+        turns = [{'role': 'user', 'content': '我在等字幕走完。'}]
+        with patch('app.ai_assistant._open_chat', side_effect=respond) as op:
+            self.assertEqual(complete(turns, PREFS), '我喜欢听片尾的配乐')
+        self.assertEqual(op.call_count, 1)
+
+    def test_only_a_length_instruction_is_not_a_turn_or_a_retry(self):
+        turns = [{'role': 'user', 'content': '我在等字幕走完。'}]
+        with patch('app.ai_assistant._open_chat', return_value=_response('十几个字，不追问。')) as op, \
+                patch.object(GrowthTurn, 'commit') as commit:
+            with self.assertRaisesRegex(RuntimeError, '对白'):
+                complete(turns, PREFS)
+            self.assertEqual(op.call_count, 1)
+            commit.assert_not_called()
+
     def test_only_copy_of_sent_suffix_at_a_break(self):
         for separator in ('', ' ', '\n', '\r\n'):
             for copy in (TURN_REMINDER + HINT, NATURAL):

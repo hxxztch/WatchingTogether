@@ -109,6 +109,71 @@ class FilmCompanions(Exchange):
         self.assertIn('“妈妈陪你”', self.cue(WHO, MUM, NAP, '不是她，是我。', '所以谁睡着了？'))
         self.assertIn('拿不准', self.cue('你觉得她喜欢吗？', MUM, NAP, '她一直看到最后。'))
 
+    def test_speaker_perspective_on_film_ratings(self):
+        family = self.cue('你知道我妹妹觉得好看吗？', SIS, '她说很好看。')
+        self.assertIn('对方妹妹对电影的评价', family)
+        self.assertIn('只说“妹妹觉得好看”', family)
+        mine = self.cue('我觉得好看吗？', DAD, '他说不好看。', '不是他，是我。')
+        self.assertIn('对方自己对电影的评价', mine)
+        self.assertIn('只说“你觉得不好看”', mine)
+        self.assertNotIn('爸爸对电影的评价', mine)
+
+    def test_recall_does_not_turn_a_correction_into_a_guess(self):
+        visit = '我今天跟外婆一起看完了一场电影。'
+        opinion = '她说挺好看，可我觉得这部电影不太好看。'
+        tears = '我没有哭，但她却哭了。'
+        correction = '刚才我说反了。'
+        for preview in (True, False):
+            fixed = self.cue('那她呢？', visit, opinion, tears, correction, '谁哭了？', preview=preview)
+            self.assertIn('他刚才讲过的事', fixed)
+            self.assertIn('只说“外婆没哭”', fixed)
+            echo = self.cue('不对，我说反了？', visit, tears, opinion, preview=preview)
+            self.assertIn('复述刚才的两种感想', echo)
+            self.assertIn('你刚说你觉得不太好看，外婆觉得好看', echo)
+            self.assertNotIn('复述刚才的两种感想',
+                             self.cue(correction, visit, tears, opinion, preview=preview))
+            self.assertNotIn('他刚才讲过的事', self.cue('她哭了吗？', visit, opinion, preview=preview))
+
+    def test_recall_the_father_and_the_listeners_poster(self):
+        movie = ('昨晚我跟爸爸一起看了一部电影。', '我哭了，他没哭。',
+                 '我不喜欢，他很喜欢。', '刚才我说反了。', '刚才谁哭了？')
+        posters = ('我在看电影海报。', '右边是吉他，左边是星星。',
+                   ('你选左边还是右边？', '我选右边的吉他。'), '我喜欢左边那张。')
+        father = self.cue('那他呢？', *movie)
+        self.assertIn('直接回答他。只说“爸爸没哭”', father)
+        self.assertIn('用陈述句', father)
+        chosen = self.cue('那我喜欢哪一张？', *posters)
+        self.assertIn('自己刚才挑的海报', chosen)
+        self.assertIn('直接回答他。只说“你喜欢星星那张”', chosen)
+        self.assertNotIn('自己刚才挑的海报', self.cue('那我喜欢哪一张？', *posters[:-1]))
+
+    def test_a_false_start_must_be_followed_by_an_actual_reversal(self):
+        visit = '昨天我陪母亲看完了一部电影。'
+        h = (visit, '她说很喜欢。', '她哭了，我没哭。')
+        check = '我说错了，刚才我说反了？'
+        for line in ('我说错了，刚才我说反了。', '我说错了,刚才我说反了!', '我说错了 刚才我说反了',
+                     '我说错了刚才我说反了', '我说错了。我把两个人说颠倒了。'):
+            with self.subTest(line=line):
+                self.assertIn('哦，是你哭了', self.cue(line, *h))
+                self.assertIn('“母亲没哭”', self.cue('那她呢？', *h, line, '谁哭了？'))
+                self.assertIn('“母亲很喜欢”', self.cue('她喜欢它吗？', *h, line))
+        self.assertIn('你刚说母亲哭了', self.cue(check, *h))
+        self.assertIn('“母亲哭了”', self.cue(ASK, *h, check))
+        for line in ('我说错了。', '她说错了，刚才我说反了。', '我说错了，换个话题。',
+                     '我说错了？刚才我说反了。', '“我说错了，刚才我说反了。”', '我说错了，我没说反。'):
+            self.assertNotIn('哦，是你哭了', self.cue(line, *h))
+        self.assertNotIn('哦，是你哭了', self.cue('我说错了，刚才我说反了。', visit, '她哭了。'))
+
+    def test_two_previous_questions_do_not_add_a_reaction_to_a_fact(self):
+        prior = ('昨天我陪母亲看完了一部电影。', '她说很喜欢。', '她哭了，我没哭。',
+                 '我说错了，刚才我说反了。', '谁哭了？')
+        for preview in (True, False):
+            history = [(q, '哦，接着呢？') for q in prior]
+            cue = self.cue('那她呢？', *history, preview=preview)
+            self.assertIn('只说“母亲没哭”', cue)
+            self.assertNotIn('把自己的反应说出来', cue)
+            self.assertIn('别接问题', self.cue('后来我去散步了。', *history, preview=preview))
+
     def test_a_two_character_kinship_answer_is_not_a_new_speaker(self):
         for base, who, what in ((MUM, '谁陪我看的电影？', '妈妈'),
                                 (DAD, '我陪谁看电影了？', '爸爸'),

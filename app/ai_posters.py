@@ -108,7 +108,7 @@ def poster_update(posters, statement, question):
     if match := _SIDE.fullmatch(question):
         side = match['side']
         if name := posters.name_at(side):
-            return posters, f'他描述过海报。只说“{side}是{name}”。'
+            return posters, f'只回答他问的那一边。只说“{side}是{name}”。'
     if match := _FLIP.fullmatch(statement):
         side, name = match['side'], match['name']
         if name in posters.names and posters.name_at(side) == posters.other(name):
@@ -123,6 +123,6 @@ def poster_update(posters, statement, question):
             if posters.mine and posters.mine != name:
                 return now, '他选了另一张海报。只说“这下正好，一人一张”。'
             if posters.mine:
-                return now, '他和你看中了同一张海报。你开心的是两人有默契。用“咱俩”起头，只感叹眼光真像，十来个字，不追问。'
+                return now, '他和你挑了同一张海报。用“嘿”起头，只感叹咱俩眼光还挺像。'
             return now, f'他中意{name}那张海报。只说“原来是{name}那张呀”。'
     return None

@@ -24,7 +24,7 @@ _INLINE = re.compile(r'(?:算了|不对|我改主意了)[ \t　]*(?=还是|我�
 SELF_CORRECTION = r'(?:我|刚才|刚刚|又){0,3}[说讲记弄搞][反错]了'
 _INITIAL_CORRECTION = re.compile(SELF_CORRECTION + r'(?=$|[，,。.！! ]|(?:其实|应该)?是[我他她])')
 _PAIR_REVERSAL = re.compile(
-    r'(?:不对[，,。 ]*)?(?:我(?:刚才|刚刚?)?|(?:刚才|刚刚?)我?)?(?:把(?:我俩|我们俩|两个人))?'
+    r'(?:(?:不对|我说错了)[，,。 ]*)?(?:我(?:刚才|刚刚?)?|(?:刚才|刚刚?)我?)?(?:把(?:我俩|我们俩|两个人))?'
     r'说(?:反|颠倒)[了啦](?P<ask>[吗么吧])?')
 # Closing the subject is stronger than correcting one detail or changing
 # the instructions in the same message. Only a complete clause can do it.
