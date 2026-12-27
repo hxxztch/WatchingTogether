@@ -3,6 +3,9 @@ import re
 
 from app.ai_comment_meaning import explained_mark, surprise_at_mark
 from app.ai_goodbye import farewell_reaction, intended_farewell, leaving_person
+from app.ai_handoffs import (
+    exchange_now, exchange_reaction, handoff_answer, in_script, single_handoff, story_gestures,
+)
 from app.ai_returned_item import handed_to_listener
 from app.ai_support import own_request, support_mode
 from app.ai_turn import QUOTED_SPEECH, another_speaker, topic_transition, without_titles
@@ -51,15 +54,9 @@ _FELL_QUIET = re.compile(
 _ARRIVAL = re.compile(r'(?:(?:火车|列车|车|公交车|高铁)(?:来|到|进站)|车门开)了')
 _HOLDING = re.compile(r'[我他她](?:手里|怀里)?(?:还|就|只)?(?:拿|捧|抱|带|拎|提)(?:了|着)'
                       r'一[大小]?[束捧袋把盒箱支件本杯罐瓶包串条][一-龥]{1,9}')
-# Don't praise handing over an arbitrary object. Recognize a small everyday
-# gesture with explicit endpoints. An onlooker is never one of the two people.
-_OBJECT = r'(?:那|这|一)?[件条束把本杯袋顶双个]?(?P<item>外套|围巾|大衣|帽子|手套|雨伞|伞|花|热茶|面包|书|水杯)'
-_PASS = re.compile(rf'(?P<giver>[我他她])(?:就|悄悄|赶紧)?把{_OBJECT}'
-                   r'(?P<all>全|都)?(?P<verb>塞|递|交|留|送)给了?(?P<receiver>[我他她])')
-_DIRECTION = re.compile(
-    rf'(?:那|所以|刚才|你还记得|你记得|[，, ]){{0,4}}(?:{_OBJECT})?'
-    r'是?谁(?:把东西)?(?:递|塞|交|留|送)?给了?谁(?:的|来着|的来着)?吗?')
 _NO_ADVICE = re.compile(r'我(?:并|也|又)?不是来问(?:你)?(?:该|要)?怎么办的')
+_NO_JOKE = re.compile(r'你?先?(?:别|不要)(?:拿(?:我|这件事|这事儿?))?开玩笑了?')
+_SERIOUS = '他想让你认真听。只用“好”开头，答应他你在听，几个字。'
 _REPORTED_DETAIL = re.compile(r'(?:他|她)(?:又|还|后来|后来又)?说(?:是|想把|想留|那是|因为).{1,48}')
 _ASK_LATER = re.compile(r'(?:好[啦了]|好|嗯|那|[，, ]){0,4}我[说讲]完了?[，,。 ]*'
                         r'(?:现在|接下来|这回|该|就|那|[，, ]){0,4}(?:换|轮到|该)你(?:来?[说讲]了?|了|啦)?')
@@ -81,8 +78,11 @@ _SHORT_NOD = re.compile(r'[嗯唔哦]+[。…~～!！ ]*')
 _LISTENING = re.compile(r'(?:嗯|好|[，, ]){0,3}我?(?:在?听着?|在这儿?|在)(?:的|呢|呀|啊)?[。…~～!！ ]*')
 _END = re.compile(r'(?:好啦?|好了|好吧|嗯|行啦?|这下|现在|就|那|这回|[，, ]){0,5}'
                   r'(?:我(?:已经|终于|都|算是)?[说讲]完了?|我想[说讲]的就是这些|我要[说讲]的就这么多)')
-_HAND_BACK = re.compile(r'(?:那|所以|这次|这回|现在|换我|想|我想|轮到|也|听听?|[，, ]){0,7}'
+_HAND_BACK = re.compile(r'(?:(?:换|该|轮到)你(?:了|说|讲)[，, ]*)?'
+                        r'(?:那|所以|这次|这回|现在|换我|想|我想|轮到|也|听听?|[，, ]){0,7}'
                         r'你(?:自己|会|来)?(?:怎么想的?|怎么看|觉得呢?|的(?:看法|想法)|有什么感觉)')
+_YOUR_TURN = re.compile(r'(?:好|那|现在|这次|这回|[，, ]){0,4}'
+                        r'(?:(?:换|该|轮到)你(?:来?[说讲]{1,2})?了?|你来?[讲说]{1,2})')
 _PAUSE = re.compile(r'(?:…{1,8}|\.{2,9}|嗯{1,2}[.… ]*|呃[.… ]*|唔[.… ]*)[。~～ ]*')
 _FRAGMENT = re.compile(r'.+(?:的?时候|那一刻|以后|之后|以前|之前|那会儿?|一半|刚要|结果|然后|后来|可是|但是|没想到)$')
 _REVEAL = re.compile(r'(?:(?:其实|没错|对|然后|[，, ]){0,3}(?:那个人|那个家伙|那家伙|另一个人)(?:就|正|居然)?是我)')
@@ -133,6 +133,8 @@ def hearing_request(question):
         return '原来他半途笑场了。你觉得自己说不定更早就会笑场。用“我可能”开头，十个字。'
     if _SECRET.fullmatch(text):
         return '他请你保密。用“我”开头，悄悄答应他。'
+    if _NO_JOKE.fullmatch(text) and not re.search(r'[?？]', question):
+        return _SERIOUS
     if _HESITATE.fullmatch(text) and not re.search('[?？]', question):
         return '他还在找词。轻声说你不着急，用“我”开头。'
     if _waiting(text):
@@ -145,7 +147,7 @@ def _report(raw):
     if not text or re.search(r'[?？\r\n]', raw) or _URGENT.search(raw):
         return False
     if intended_farewell(text) or leaving_person(text) or any(p.fullmatch(text) for p in (
-            _BRIEF_QUOTE, _FAREWELL, _FELL_QUIET, _COUNT, _NO_ADVICE, _ARRIVAL)):
+            _BRIEF_QUOTE, _FAREWELL, _FELL_QUIET, _COUNT, _NO_ADVICE, _NO_JOKE, _ARRIVAL)):
         return True
     if _MID_SENTENCE.fullmatch(raw.strip().rstrip('。！!~～ ')):
         return True
@@ -171,10 +173,17 @@ def _from_her_side(raw):
 
 def _account(previous):
     parts = []
-    for raw in reversed(previous[-8:]):
+    tone = []
+    for offset, raw in enumerate(reversed(previous[-8:]), 1):
         text = _plain(raw)
         if _waiting(text):
-            return list(reversed(parts))
+            # The remark just before “let me finish” can set the tone.
+            # It isn't part of the story or the data supplied to the model.
+            tone.extend(previous[-offset - 1:-offset])
+            return list(reversed(parts)), tone
+        if _NO_JOKE.fullmatch(text) and not re.search(r'[?？]', raw):
+            tone.append(raw)
+            continue
         if _PAUSE.fullmatch(raw.strip()) or _HESITATE.fullmatch(text):
             continue
         if not _report(raw) or _END.fullmatch(text) or _REVEAL.fullmatch(text):
@@ -195,31 +204,28 @@ def _passing_turn(text):
     if _ASK_LATER.fullmatch(text):
         return True
     finished = _END.match(text)
-    handoff = text[finished.end():].lstrip('，,。!！ ') if finished else text
+    handoff = text[finished.end():].lstrip('，,。.!！ ') if finished else text
     return bool(_HAND_BACK.fullmatch(handoff))
 
 
-def _direction(text, previous):
-    """Only follow one explicit handover, possibly across a single invitation."""
-    ask = _DIRECTION.fullmatch(text)
-    if not ask or not previous:
-        return ''
-    last = _plain(previous[-1])
-    if _passing_turn(last) or _END.fullmatch(last):
-        previous = previous[:-1]
-    if not previous or re.search(r'[?？\r\n]', previous[-1]):
-        return ''
-    event = _PASS.fullmatch(_plain(previous[-1]))
-    if not event or ask['item'] not in (None, event['item']):
-        return ''
-    roles = event['giver'] + event['receiver']
-    if roles.count('我') != 1:
-        return ''
-    giver, receiver = roles.replace('我', '你')
-    return f'他只问递给了谁。答案是“{giver}给{receiver}的”。只答这四个字。'
+def _story_end(raw):
+    text = _plain(raw)
+    if _passing_turn(text):
+        return 'back'
+    if not re.search(r'[?？]', raw):
+        if _END.fullmatch(text):
+            return 'end'
+        if _YOUR_TURN.fullmatch(text):
+            return 'invite'
+    return ''
 
 
-def _hand_back(parts):
+def _hand_back(account):
+    if not account:
+        return '', {}
+    parts, tone = account
+    if in_script(tone) or in_script(parts[:1]):
+        return '', {}
     detail = _plain(parts[-1]) if parts else ''
     cue, words = farewell_reaction(parts)
     if cue:
@@ -229,17 +235,24 @@ def _hand_back(parts):
         return '他讲完了，轮到你了。你刚听到结尾。' + cue, {'听众转述的解释': detail}
     # An explicit invitation ends the pause. If the story is unclear the
     # ordinary conversation, with its full history, is more useful.
-    details = [_from_her_side(line) for line in parts[-2:]]
+    gestures, revised = story_gestures(parts)
+    reaction = exchange_reaction(gestures, [*tone, *parts])
+    details = ([event.describe() for event in gestures] if reaction or revised or len(gestures) == 2
+               else [_from_her_side(line) for line in parts[-2:]])
     if not details or not all(details):
         return '', {}
     cue = '你没有在场。说给他听，你最在意他说的哪件事。用“你说”开头，十五个字。'
-    event = _PASS.fullmatch(detail)
-    if event and event['giver'] != event['receiver']:
-        if event['giver'] == '我':
-            cue = '听众把东西递给了别人。你最喜欢他把东西递给对方的那一刻。只说你喜欢的这一幕，用“我喜欢你把”开头，十五个字。'
-        elif event['receiver'] == '我':
-            cue = (f'听众从别人手里接到东西。只说你喜欢{event["giver"]}做的那件事，'
-                   f'用“我喜欢{event["giver"]}把”起头，说到“{event["verb"]}给你”就停。')
+    event = gestures[0] if len(gestures) == 1 else None
+    if reaction:
+        cue = reaction
+    elif (revised and len(gestures) == 2 and gestures[0].giver == gestures[1].giver
+          and gestures[0].receiver == gestures[1].receiver):
+        cue = '他刚改口，你这才明白两样东西都是同一个人给的。用“原来两样”起头，只感叹这一点。'
+    elif event and event.giver == '我':
+        cue = '听众把东西递给了别人。你最喜欢他把东西递给对方的那一刻。只说你喜欢的这一幕，用“我喜欢你把”开头，十五个字。'
+    elif event:
+        cue = (f'听众从别人手里接到东西。只说你喜欢{event.giver}做的那件事，'
+               f'用“我喜欢{event.giver}把”起头，说到“{event.verb or ""}给你”就停。')
     return '他刚讲的是他自己的事。' + cue, {'他刚讲的事': details}
 
 
@@ -249,8 +262,10 @@ def while_telling(question, previous, last_reply=''):
     if not text or not previous or _waiting(text):
         return '', {}
     pause = _PAUSE.fullmatch(question.strip())
-    if _ASK_LATER.fullmatch(text):
-        return _hand_back(_account(previous) or [])
+    if _YOUR_TURN.fullmatch(text) and _story_end(previous[-1]) == 'end' and not re.search(r'[?？]', question):
+        return _hand_back(_account(previous[:-1]))
+    if _ASK_LATER.fullmatch(text) or (_END.match(text) and _passing_turn(text)):
+        return _hand_back(_account(previous))
     if not (pause or _report(question)) or _END.fullmatch(text) or _REVEAL.fullmatch(text):
         return '', {}
     if re.search(r'(?:以为|觉得|认为)我|(?:给|提)建议|求助|教教|可不可以|是不是|好不好|对不对', text):
@@ -286,23 +301,25 @@ def listening_reply(question, previous, last_reply=''):
         return '', {}
     text = _plain(question)
     last = _plain(previous[-1])
-    if direction := _direction(text, previous):
-        return direction, {}
+    if answer := handoff_answer(question, previous, _story_end, requests_time_to_finish):
+        return answer, {}
     if cue := _impression(text, previous):
         return cue, {}
     pause = bool(_PAUSE.fullmatch(question.strip()))
     if pause and (_HESITATE.fullmatch(last) or _TELL.fullmatch(last)):
         return '他安静了一会儿。只说你在，轻轻的几个字。', {}
     end = not re.search(r'[?？]', question) and _END.fullmatch(text)
-    back = _passing_turn(text)
+    back = _passing_turn(text) or (_YOUR_TURN.fullmatch(text) and _story_end(previous[-1]) == 'end'
+                                   and not re.search(r'[?？]', question))
     if not (end or back or pause or _report(question)):
         return '', {}
     prior = previous[:-1] if back and _END.fullmatch(last) else previous
-    parts = _account(prior)
-    if parts is None:
+    account = _account(prior)
+    if account is None:
         return '', {}
     if back:
-        return _hand_back(parts)
+        return _hand_back(account)
+    parts, _ = account
     if end:
         return '他讲完了。你很珍惜他跟你说这些。用“谢谢你”开头，只谢他愿意说。', {}
     if pause:
@@ -315,6 +332,8 @@ def listening_reply(question, previous, last_reply=''):
         return '', {}
     if _NO_ADVICE.fullmatch(text):
         return '他不想听安慰或建议。你不急着想办法，用“好”开头，就说你听他讲。', {}
+    if _NO_JOKE.fullmatch(text):
+        return _SERIOUS, {}
     if _FELL_QUIET.fullmatch(text):
         return '故事里的人安静了。他还没讲完，你在听。说到突然停下，你也无声停了一下。只回一个带省略号的语气词。', {}
     if peer := leaving_person(text):
@@ -322,8 +341,10 @@ def listening_reply(question, previous, last_reply=''):
                 f'只轻声跟着念一遍“{peer}”，用“啊”收尾。'), {}
     if _ARRIVAL.fullmatch(text):
         return '他还没说完。你在听。轻声应下这句话。只用一个语气词，句号收尾。', {}
-    event = _PASS.fullmatch(text)
-    if event and event['all'] and event['giver'] != '我' and event['receiver'] == '我':
+    if exchange_now(question, parts):
+        return '他还没讲完。你听出了这点小小的意外。轻轻应下，只有一个语气词，句号收尾。', {}
+    event = single_handoff(text)
+    if event and event.all_items and event.receiver == '我':
         return '他还没说完。你在听。全给他了，你对这个数量有点意外。只念“全部”加一个语气词，三个字。', {}
     if _HOLDING.fullmatch(text) or (event and _FELL_QUIET.fullmatch(last)):
         return '他还没说完。你在听。只轻声念他刚刚说的一个名词，后面带一个“啊”。', {}

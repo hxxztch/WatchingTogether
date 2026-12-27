@@ -21,6 +21,8 @@ _CHANGE = re.compile(
     r'刚才那句算了|当我没说|先放一放|(?:先)?(?:别讲了|别说了|打住|不聊了|不说了|不讲了|不聊这个)|'
     r'(?:先)?(?:不聊|不说|别聊|不讲|别讲|别说(?!太|这[么种]|那[么种]|得|原文|原话|台词))[^“”「」『』\n]{1,16}了)[吧啦呀]*')
 _INLINE = re.compile(r'(?:算了|不对|我改主意了)[ \t　]*(?=还是|我还是|换个话题|你先|先别|反正)')
+SELF_CORRECTION = r'(?:我|刚才|刚刚|又){0,3}[说讲记弄搞][反错]了'
+_INITIAL_CORRECTION = re.compile(SELF_CORRECTION + r'(?=$|[，,。.！! ]|(?:其实|应该)?是[我他她])')
 # Closing the subject is stronger than correcting one detail or changing
 # the instructions in the same message. Only a complete clause can do it.
 LIGHT_TOPIC = re.compile(r'(?:轻松|开心|高兴|有趣|好玩)')
@@ -883,8 +885,9 @@ def _redirect(text):
                 if _NEXT_TOPIC.fullmatch(clause[inline.end():].lstrip()) and direct_request(text):
                     transition = 'next'
             elif (direct and clause == '不对' and not text[:start].strip()
-                  and text[i + 1:].lstrip().startswith(('是', '我画的是', '我说的是'))):
-                # A listener correcting our guess at the start of a turn
+                  and (text[i + 1:].lstrip().startswith(('是', '我画的是', '我说的是'))
+                       or _INITIAL_CORRECTION.match(text[i + 1:].lstrip()))):
+                # A listener correcting our guess or their own account
                 # still needs the subject. A later redirect can still win.
                 pass
             elif shift or (direct and _CHANGE.fullmatch(clause)):

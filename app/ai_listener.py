@@ -14,6 +14,7 @@ from app.ai_dialogue_draft import dialogue_followup, dialogue_turn
 from app.ai_feelings import feeling_context_length, feeling_turn
 from app.ai_first_minutes import opening_followup, opening_turn
 from app.ai_goodbye import goodbye_followup, goodbye_turn
+from app.ai_handoffs import exchange_in_chat, handoffs
 from app.ai_lookalikes import lookalike_question, lookalike_turn
 from app.ai_movie_choice import film_followup, film_turn, pick_together
 from app.ai_other_screening import first_look, guest_offer
@@ -45,7 +46,7 @@ def listener_context_length(question):
     if (detail_request(question) or place_followup(question) or detour_followup(question) or media_followup(question)
             or '预告' in question or '先听' in question):
         return 6
-    if asks_her_view(question) or asks_choice_reason(question) or audience_question(question):
+    if asks_her_view(question) or asks_choice_reason(question) or audience_question(question) or handoffs(question):
         return 3
     return feeling_context_length(question)
 
@@ -94,4 +95,6 @@ def listener_turn(question, previous, *, can_ask, last_reply):
     cue, data = lookalike_turn(question, previous)
     if not cue:
         cue, data = appearance_turn(question, previous, can_ask=can_ask, last_reply=last_reply)
+    if not cue:
+        cue, data = exchange_in_chat(question, previous)
     return (cue, data) if cue else sharing_turn(question, previous, can_ask=can_ask)

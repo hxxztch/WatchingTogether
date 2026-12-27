@@ -12,8 +12,10 @@ _PEER = r'(?:同桌|朋友|室友|同事|同学|姐姐|哥哥|妹妹|弟弟|队�
 _TIME = r'(?:刚才|刚刚?|昨天|今天|昨晚|后来|前天|刚刚才)'
 _WHEN = r'(?:(?:今天|明天)(?:早上|上午|中午|下午|晚上)?|明早|明晚|晚点|晚上|(?:放学|下课|[早午晚]饭)以?后|(?:星期|周)[一二三四五六日天])'
 _START = re.compile(
-    rf'(?:{_TIME}[，, ]*)?我(?:{_TIME})?(?:就|又)?(?:和|跟|对)(?:我)?(?P<peer>{_PEER})'
-    r'(?:(?P<fight>吵了一架|吵架了|拌嘴了|闹了?别扭了?)|(?:说了?重话|(?:把)?话说重了|说重了|说话太重了))')
+    rf'(?:{_TIME}[，, ]*)?我(?:{_TIME})?(?:就|又)?(?:和|跟|对)'
+    rf'(?:(?:我)?(?P<peer>{_PEER}|[哥姐弟妹])|(?P<pronoun>[他她]))(?:{_TIME}|又)?'
+    r'(?:(?P<fight>吵了一架|吵架了|吵了两句|拌嘴了|闹了?点?(?:别扭|矛盾)了?)|'
+    r'(?:说了?重话|(?:把)?话说重了|说重了|说话太重了))')
 _WAIT_ADVICE = re.compile(r'(?:你)?(?:先|现在)?(?:别|不用|不要)劝我(?:现在|先)?(?:去)?道歉')
 _APOLOGY = re.compile(
     rf'(?:{_TIME}[，, ]*)?(?:我(?:{_TIME})?(?:已经|也|先)?(?:(?:向|跟|和|给)(?P<to>[他她]|{_PEER}))?'
@@ -21,6 +23,8 @@ _APOLOGY = re.compile(
     r'道(?:(?:过|完|了)歉了?|歉了)')
 _ROLES = re.compile(r'(?:那|所以|刚才)?是?谁[跟向和给]谁道的?歉(?:来着)?')
 _FORGIVE = re.compile(r'(?:那|所以)?(?P<who>[她他])(?:是不是|会不会)(?:已经)?原谅我了?')
+_RESULT = re.compile(r'(?:那|所以|你说|你觉得){0,2}(?:我们俩?(?:算是|是不是|已经){0,2}和好|'
+                     r'(?P<who>[她他])(?:已经)?原谅我)了?')
 _QUIET = re.compile(rf'(?P<who>[他她]|{_PEER})(?:到现在|到现在为止|现在|一直|都|还|也){{0,3}}'
                     r'没(?:有)?(?:回|回复|理)我(?:的?消息)?')
 _TINY = re.compile(r'(?P<who>[她他])(?:只|就|刚才|刚刚){0,2}(?:回了?|回复了|发了)(?:一?[个句字])?'
@@ -51,6 +55,9 @@ def _parse(raw):
     text = raw.strip().rstrip('。.!！…~～ ')
     question = text.endswith(('?', '？', '吗', '呢', '么'))
     plain = text.rstrip('？?吗呢呀啊 ')
+    # “我们和好了” is a new fact, never a request for a verdict.
+    if question and (outcome := _RESULT.fullmatch(plain)):
+        return outcome
     for pattern in _QUESTIONS if question else _QUESTIONS + _STATEMENTS:
         if match := pattern.fullmatch(plain):
             return match
@@ -132,12 +139,21 @@ def _advance(pair, event):
             return False
         pair.reply = 'brief'
     elif kind is _FORGIVE:
-        return pair.mine and pair.reply == 'brief'
+        return pair.mine and pair.reply in ('', 'brief', 'silent')
+    elif kind is _RESULT:
+        return not who or pair.mine
     elif kind in (_CORRECT, _UNKNOWN):
         return pair.asked
     else:
         return False
     return True
+
+
+def _participant(event):
+    if event['pronoun']:
+        return event['pronoun']
+    peer = event['peer']
+    return peer * 2 if len(peer) == 1 else peer
 
 
 def _exchange(previous):
@@ -147,7 +163,7 @@ def _exchange(previous):
         if not event:
             pair = None
         elif event.re is _START:
-            pair = _Exchange(event['peer'])
+            pair = _Exchange(_participant(event), pronoun=event['pronoun'] or '')
         else:
             if not pair and event.re in (_APOLOGY, _REPORT):
                 pair = _Exchange()
@@ -218,9 +234,11 @@ def apology_turn(question, previous):
         return '', {}
     kind = event.re
     if kind is _START:
+        peer = '对方' if event['pronoun'] else _participant(event)
         if event['fight']:
-            return f'他和{event["peer"]}吵架了。只说你在听，用“嗯”开头，等他继续讲。', {}
-        return f'他对{event["peer"]}说话重了。你在听。用“嗯”开头，只说让他慢慢讲。', {}
+            opening = '他刚跟人有了点争执。' if event['pronoun'] else f'他和{peer}有了点争执。'
+            return opening + '先听他讲经过。用“我在”起头，只说让他慢慢讲，十个字。', {}
+        return f'他对{peer}说话重了。你在听。用“嗯”开头，只说让他慢慢讲。', {}
     if kind is _WAIT_ADVICE:
         return '他希望你先不劝他。答应他，先听他说。只说几个字。', {}
     if kind is _APOLOGY:
@@ -235,6 +253,8 @@ def apology_turn(question, previous):
         return '', {}
     if kind is _ROLES:
         action = f'你向{pair.peer}道歉' if pair.mine else f'{pair.peer}向你道歉'
+        if pair.peer in ('他', '她'):
+            return f'他在问道歉的方向。直接对他回答“{action}了”。', {'道歉的经过': action}
         cue = (f'他问道歉的方向。用“你向”起头，只说他向{pair.peer}道歉。' if pair.mine else
                f'他在确认道歉的方向。是他的{pair.peer}向他道歉了。只说谁道歉，用“你”开头。')
         return cue, {'道歉的经过': action}
@@ -246,7 +266,9 @@ def apology_turn(question, previous):
         return '对方终于回消息了。你跟着松了口气，听他说下去。', {}
     if kind is _TINY:
         return '对方只回了一句，心情还不知道。先听他往下说，用“我”开头，说你在听。', {}
-    if kind is _FORGIVE:
+    if kind in (_FORGIVE, _RESULT):
+        if kind is _RESULT or pair.reply != 'brief':
+            return '只知道道歉的经过。你也不能替他们下结论。只说“这我还不知道”。', {}
         return f'只凭那句简短的回复，不能确定{pair.pronoun}原谅了他。只说还看不出来，用“这”开头。', {}
     if kind in (_FEELING, _ASK_SAID, _CORRECT):
         who = pair.pronoun
