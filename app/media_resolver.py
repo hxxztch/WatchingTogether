@@ -2,7 +2,7 @@
 import json
 import re
 import urllib.request
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Optional
 from urllib.parse import parse_qs, unquote, urlsplit
 
@@ -11,10 +11,18 @@ from app.bilibili import BilibiliClient, BilibiliError, DEFAULT_HEADERS
 
 @dataclass
 class MediaSource:
-    url: str
+    url: str = field(repr=False)
     title: str
-    audio: str = ""
-    bili: Optional[dict] = None
+    audio: str = field(default="", repr=False)
+    bili: Optional[dict] = field(default=None, repr=False)
+
+    @classmethod
+    def from_catalog(cls, gateway, title):
+        # Catalog addresses cannot be submitted to yt-dlp or the direct URL path.
+        from app.sources.stream import Gateway
+        if not isinstance(gateway, Gateway) or gateway.cancel.event.is_set():
+            raise ValueError("影视库播放任务已失效")
+        return cls(gateway.url, title)
 
 
 def url_title(url):

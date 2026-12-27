@@ -12,7 +12,9 @@ from app.media_task import MediaTask
 
 
 class MediaSession(QObject):
+    stopped = Signal()
     opened = Signal()
+    manual_requested = Signal()
 
     def __init__(self, player, controls, status, parent):
         super().__init__(parent)
@@ -20,6 +22,7 @@ class MediaSession(QObject):
         self.controls = controls
         self.status = status
         self.bili = None
+        self.gateway = None
         self._request = None
         self._loading_web = False
         self.task = MediaTask(self)
@@ -74,6 +77,7 @@ class MediaSession(QObject):
 
     def stop(self):
         self.cancel()
+        self._close_gateway()
         self._loading_web = False
         self.player.stop()
         self.bili = None
@@ -82,14 +86,17 @@ class MediaSession(QObject):
         self.controls.set_position(0, 0)
         self.controls.set_playing(False)
         self.controls.set_media_title("尚未打开视频")
+        self.stopped.emit()
 
     def shutdown(self):
         self.info_timer.stop()
+        self._close_gateway()
         self._request = None
         return self.task.shutdown()
 
     def open_file(self, path):
         record_action("media.open", source="local")
+        self.manual_requested.emit()
         self.cancel()
         name = os.path.basename(path.replace("\\", "/"))
         self._load(MediaSource(path, name), "本地视频")
@@ -106,6 +113,7 @@ class MediaSession(QObject):
             self.status("请输入有效的视频网址。", "#b36b4a")
             return
         record_action("media.open", source="url")
+        self.manual_requested.emit()
         if is_direct(url) or parts.scheme in ("rtsp", "rtmp"):
             self.cancel()
             self._load(MediaSource(url, url_title(url)), "网页视频")
@@ -157,13 +165,32 @@ class MediaSession(QObject):
             return
         self._load(source, "bilibili" if source.bili else "网页视频")
 
-    def _load(self, source, kind):
+    def _close_gateway(self):
+        if self.gateway:
+            self.gateway.close()
+            self.gateway = None
+
+    def open_catalog(self, prepared, title, position=0, playing=True):
+        from app.sources.stream import Gateway
+        self.cancel()
+        gateway = Gateway(prepared)
+        try:
+            source = MediaSource.from_catalog(gateway, title)
+            self._load(source, "影视库", gateway=gateway, position=position, playing=playing)
+        finally:
+            if self.gateway is not gateway:
+                gateway.close()
+        return self.gateway is gateway
+
+    def _load(self, source, kind, *, gateway=None, position=0, playing=True):
         switching = self._request == "quality"
         try:
             # Capture position and pause state after resolution, including room corrections.
-            position = self.player.position if switching else 0
-            playing = self.player.is_playing if switching else True
-            if source.audio:
+            position = self.player.position if switching else position
+            playing = self.player.is_playing if switching else playing
+            if gateway:
+                self.player.load_catalog(gateway, position, playing)
+            elif source.audio:
                 self.player.load_dash(source.url, source.audio, playing, position)
             elif source.bili:
                 self.player.replace_flv(source.url, position, playing)
@@ -172,6 +199,8 @@ class MediaSession(QObject):
         except Exception as exc:
             self._failed("视频加载失败：" + type(exc).__name__)
             return
+        self._close_gateway()
+        self.gateway = gateway
         self._request = None
         self.bili = source.bili
         self.controls.set_audio_tracks([])

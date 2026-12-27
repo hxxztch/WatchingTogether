@@ -77,6 +77,14 @@ def line_icon(kind, color="#987a63"):
         painter.drawLine(10, 8, 15, 11)
         painter.drawLine(15, 11, 10, 14)
         painter.drawLine(10, 14, 10, 8)
+    elif kind == "library":
+        painter.drawRoundedRect(3, 4, 18, 16, 2, 2)
+        for x in (7, 17):
+            painter.drawLine(x, 4, x, 20)
+        for y in (9, 15):
+            painter.drawLine(3, y, 7, y)
+            painter.drawLine(17, y, 21, y)
+        painter.drawLine(7, 12, 17, 12)
     elif kind == "profile":
         painter.drawEllipse(3, 3, 18, 18)
         painter.drawEllipse(9, 6, 6, 6)
@@ -146,7 +154,8 @@ class DesktopShell(QWidget):
         side.addLayout(brand_row)
         side.addSpacing(28)
         self.nav_buttons = []
-        for index, (text, icon) in enumerate((("首页", "home"), ("播放影厅", "cinema"), ("房间", "room"), ("个人中心", "profile"))):
+        for index, text, icon in ((0, "首页", "home"), (1, "播放影厅", "cinema"),
+                                  (5, "影视库", "library"), (2, "房间", "room"), (3, "个人中心", "profile")):
             button = QToolButton()
             button.setObjectName("nav")
             button.setText(text)
@@ -159,7 +168,10 @@ class DesktopShell(QWidget):
             button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             button.clicked.connect(lambda checked=False, page=index: self.page_requested.emit(page))
             side.addWidget(button)
-            self.nav_buttons.append(button)
+            if index == 5:
+                self.library_button = button
+            else:
+                self.nav_buttons.append(button)
         side.addStretch()
         self.settings_button = QToolButton()
         self.settings_button.setObjectName("nav")
@@ -173,6 +185,7 @@ class DesktopShell(QWidget):
         self.settings_button.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.settings_button.clicked.connect(lambda: self.page_requested.emit(4))
         self.nav_buttons.append(self.settings_button)
+        self.nav_buttons.append(self.library_button)
         self.collapse_button = QToolButton(self.sidebar)
         self.collapse_button.setObjectName("collapse")
         self.collapse_button.setFixedSize(28, 52)
@@ -251,6 +264,7 @@ class DesktopShell(QWidget):
         settings_scroll.setWidgetResizable(True)
         settings_scroll.setWidget(self.settings)
         self.pages.addWidget(settings_scroll)
+        self.pages.addWidget(owner._catalog.panel)
         self.settings.update_available.connect(self._show_update_badge)
         root.addWidget(self.pages, 1)
         self._theatre_layout = theatre_layout
@@ -449,7 +463,8 @@ class DesktopShell(QWidget):
             str(int(player.position // 60)).zfill(2) + ":" + str(int(player.position % 60)).zfill(2)
             if player.duration > 0 else "等待一部好影片")
         if hasattr(owner, "_empty_stage"):
-            owner._empty_stage.setVisible(not player.is_loading and player.duration <= 0 and
+            owner._empty_stage.setVisible(not player.is_loading and not owner._catalog.playback.busy
+                                          and not player.has_media and
                                           not owner._pip.isVisible())
             if owner._empty_stage.isVisible():
                 owner._empty_stage.raise_()

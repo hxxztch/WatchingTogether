@@ -1,4 +1,4 @@
-"""Room lifecycle glue; playback and the existing sync protocol stay unchanged."""
+"""Room lifecycle and optional joint catalog selection."""
 from PySide6.QtCore import QObject, QTimer
 from PySide6.QtNetwork import QNetworkInterface, QAbstractSocket
 from app.hosting import EmbeddedHost, make_invitation, parse_invitation
@@ -96,7 +96,14 @@ class RoomController(QObject):
 
     def message(self, message):
         kind = message.get('type')
-        if kind in ('room_created', 'room_joined'):
+        if kind == 'catalog_state':
+            self.owner._catalog.room.update(message)
+        elif kind == 'error' and message.get('catalog'):
+            self.owner._catalog.queue.clear_command()
+            self.owner._catalog.queue.changed.emit()
+            self.owner._catalog.room.withdraw_offer()
+            self.owner._catalog.panel.message(message.get('message', '共同选片未完成'))
+        elif kind in ('room_created', 'room_joined'):
             self.timer.stop()
             if isinstance(self.host, CloudHost):
                 self._finish_loading()

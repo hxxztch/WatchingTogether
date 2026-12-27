@@ -233,6 +233,8 @@ class ControlsBar(QWidget):
 
     def _on_seek_release(self):
         self._dragging_seek = False
+        if self._duration <= 0:
+            return
         pos = self._seek_bar.value() / 1000.0 * self._duration
         self.seek_requested.emit(pos)
 
@@ -347,9 +349,14 @@ class ControlsBar(QWidget):
     def set_position(self, pos: float, duration: float):
         self._duration = duration
         self._position = pos
-        if not self._dragging_seek and duration > 0:
+        if duration <= 0 or not self._dragging_seek:
             self._seek_bar.blockSignals(True)
-            self._seek_bar.setValue(int(pos / duration * 1000))
+            if duration <= 0:
+                self._dragging_seek = False
+                self._seek_bar.setSliderDown(False)
+                if self.is_editing_time:
+                    self._cancel_time()
+            self._seek_bar.setValue(int(pos / duration * 1000) if duration > 0 else 0)
             self._seek_bar.blockSignals(False)
         self._time_label.setText(format_timecode(pos) + " / " + format_timecode(duration))
         self._time_stack.setFixedWidth(175 if max(pos, duration) >= 3600 else 125)

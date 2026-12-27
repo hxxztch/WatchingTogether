@@ -12,6 +12,7 @@ from app.player import MpvWidget
 from app.network import NetworkClient
 from app.playback import PlaybackController
 from app.ui.media_session import MediaSession
+from app.ui.catalog import CatalogController
 from app.ui.chat_upload import ChatUpload, chat_payload
 from app.ui.room_panel import RoomPanel
 from app.ui.controls import ControlsBar
@@ -80,18 +81,25 @@ class MainWindow(QMainWindow):
 
         self._player = MpvWidget()
         self._playback = PlaybackController(
-            self._player, lambda message: self._network.send(message), self._room_panel.set_status)
+            self._player, lambda message: self._catalog.room.send_control(message), self._room_panel.set_status)
         self._player.media_ready.connect(self._sync_loaded_media)
         self._player.duration_changed.connect(self._sync_loaded_media)
         self._media = MediaSession(self._player, self._controls, self._room_panel.set_status, self)
+        self._catalog = CatalogController(self)
         self._media.opened.connect(self._media_opened)
+        self._media.stopped.connect(self._clear_surface)
         self._player.subtitles_changed.connect(self._controls._subtitle_undo.setEnabled)
         self.setAcceptDrops(True)
+        self._progress_timer = QTimer(self, interval=50, singleShot=True)
+        self._progress_timer.timeout.connect(self._paint_progress)
         self._player.position_changed.connect(self._on_position)
-        self._player.playback_started.connect(lambda: self._controls.set_playing(True))
+        self._player.playback_started.connect(lambda: self._controls.set_playing(
+            self._player.has_media or self._player.is_loading))
         self._player.playback_paused.connect(lambda: self._controls.set_playing(False))
 
         self._danmaku = DanmakuOverlay(self)
+        self._catalog.playback.indicator_changed.connect(
+            lambda text: self._danmaku.show_buffer(text, cover=not self._catalog.playback.stalled))
         self._controls.danmaku_visibility_changed.connect(self._danmaku.set_enabled)
         self._chat_images_supported = False
         self._chat_gifs_supported = False
@@ -177,17 +185,31 @@ class MainWindow(QMainWindow):
         self._empty_open.clicked.connect(self._controls._on_open_file)
         self._empty_url = QPushButton("粘贴视频链接")
         self._empty_url.clicked.connect(self._controls._on_url_dialog)
+        self._empty_catalog = QPushButton("打开影视库")
+        self._empty_catalog.clicked.connect(lambda: self._catalog_button.setChecked(True))
         open_row.addWidget(self._empty_open)
         open_row.addWidget(self._empty_url)
+        open_row.addWidget(self._empty_catalog)
         open_row.addStretch()
         empty_layout.addLayout(open_row)
         empty_layout.addStretch()
         self._shell = DesktopShell(self, center)
+        self._catalog.playback.changed.connect(self._shell.refresh_status)
+        self._catalog_button = QPushButton("影视库")
+        self._catalog_button.setCheckable(True)
+        self._catalog_button.toggled.connect(self._show_catalog)
+        self._catalog.panel.collapse.clicked.connect(lambda: self._catalog_button.setChecked(False))
+        self._shell.theatre_header.layout().insertWidget(2, self._catalog_button)
+        self._queue_button = QPushButton(self._catalog.queue_view.caption())
+        self._queue_button.clicked.connect(lambda: self._switch_page(5, queue=True))
+        self._shell.theatre_header.layout().insertWidget(3, self._queue_button)
         self._shell.settings.exit_requested.connect(self._exit_for_update)
         self._room_panel.sticker_added.connect(self._refresh_sticker_library)
         self._shell.page_requested.connect(self._switch_page)
         self.setCentralWidget(self._shell)
 
+        self._surface_timer = QTimer(self, interval=0, singleShot=True)
+        self._surface_timer.timeout.connect(self._position_controls)
         self._fs_timer = QTimer(self)
         self._fs_timer.setSingleShot(True)
         self._fs_timer.timeout.connect(self._hide_fs_controls)
@@ -229,7 +251,39 @@ class MainWindow(QMainWindow):
             self._player.set_volume(vol)
 
     def _on_stop(self):
+        self._catalog.queue.stop()
+        self._catalog.room.detach()
+        self._catalog.playback.reset()
         self._media.stop()
+
+    def _return_surface(self):
+        self._danmaku.track(None)
+        self._pip.hide()
+        self._pip.body.removeWidget(self._player)
+        self._video_layout.insertWidget(0, self._player, 1)
+        self._player.setUpdatesEnabled(True)
+        self._player.show()
+        self._player_container.update()
+
+    def _clear_surface(self):
+        if self._closing:
+            return
+        self._progress_timer.stop()
+        self._danmaku.show_buffer("")
+        self._danmaku.clear()
+        self._controls.hide()
+        self._controls._vol_popup.hide()
+        if self._player.parentWidget() is self._pip:
+            self._return_surface()
+        self._danmaku.track(self._player)
+        self._empty_stage.setGeometry(self._player_container.rect())
+        self._empty_stage.show()
+        self._empty_stage.raise_()
+        self._empty_stage.update()
+        self._shell.refresh_status()
+
+    def _show_catalog(self, visible):
+        self._switch_page(5 if visible else 1)
 
     def _on_connected(self):
         if not self._current_network_event() or self._network._stopping.is_set():
@@ -245,6 +299,7 @@ class MainWindow(QMainWindow):
             return
         self._room_ready = False
         self._playback.reset()
+        self._catalog.room.disconnected()
         self._room_panel.set_latency(None)
         self._room_panel.set_status("连接中断，正在自动重连...", "#FFD54F")
 
@@ -256,6 +311,7 @@ class MainWindow(QMainWindow):
 
     def _clear_room(self):
         """Discard room-owned UI only on leaving, never on a temporary disconnect."""
+        self._catalog.room.reset()
         self._room_code = ""
         self._room_ready = False
         self._playback.reset()
@@ -268,7 +324,14 @@ class MainWindow(QMainWindow):
 
     def _apply_room_state(self, state, force=False):
         if self._room_ready:
-            self._playback.apply(state, force=force)
+            state = self._catalog.room.filter_state(state)
+            # While the decoder is starved, chasing each periodic snapshot
+            # discards data on the way in. Still accept pause and explicit seeks.
+            if (self._catalog.room.bound and state and state.get("playing") and not force
+                    and self._catalog.playback.stalled and state.get("version") == self._playback.sync.version):
+                return
+            if not self._media.gateway or self._catalog.room.bound:
+                self._playback.apply(state, force=force)
 
     def _current_network_event(self):
         source = self.sender()
@@ -286,6 +349,8 @@ class MainWindow(QMainWindow):
             return
         self._rooms.message(msg)
         mtype = msg.get("type", "")
+        if (self._catalog.room.number or self._media.gateway) and mtype in ("play", "pause", "seek", "seek_rel"):
+            return  # An active catalog timeline is driven only by numbered snapshots.
         if mtype in ("room_created", "room_joined"):
             self._chat_images_supported = bool(msg.get('chat_images'))
             self._chat_gifs_supported = bool(msg.get('chat_gifs'))
@@ -301,6 +366,7 @@ class MainWindow(QMainWindow):
             self._room_panel.set_status(
                 ("已恢复房间 " if msg.get("resumed") else "已加入房间 ") + self._room_code,
                 "#4CAF50")
+            self._catalog.room.joined(msg)
             self._apply_room_state(msg.get("state", {}), force=True)
         elif mtype == "left_room":
             self._clear_room()
@@ -341,7 +407,7 @@ class MainWindow(QMainWindow):
         elif mtype == "sync_state":
             if msg.get("room", self._room_code) == self._room_code:
                 self._apply_room_state(msg.get("state", {}))
-        elif mtype == "error":
+        elif mtype == "error" and not msg.get("catalog"):
             QMessageBox.warning(self, "错误", msg.get("message", ""))
 
     def _on_create_room(self, name):
@@ -477,7 +543,12 @@ class MainWindow(QMainWindow):
         self._danmaku.show_danmaku('我', '[图片]', image)
 
     def _control_playback(self, action, value=None):
-        self._playback.control(action, value, in_room=bool(self._room_code), ready=self._room_ready)
+        catalog = self._catalog.room
+        if catalog.following and not (catalog.bound and catalog.started):
+            self._catalog.panel.message("请等待影片就绪并由房主确认开始。")
+            return
+        shared = bool(self._room_code) and (catalog.bound or not (catalog.number or self._media.gateway))
+        self._playback.control(action, value, in_room=shared, ready=self._room_ready)
 
     def _on_toggle_play(self):
         self._control_playback("toggle")
@@ -486,12 +557,20 @@ class MainWindow(QMainWindow):
         self._control_playback("seek", pos)
 
     def _sync_loaded_media(self):
-        if self._room_ready and not self._closing:
+        if not self._closing and self._player.has_media:
+            self._on_position(self._player.position)
+        if (self._room_ready and not self._closing
+                and (not self._media.gateway or self._catalog.room.bound)):
             self._playback.media_ready()
 
     def _media_opened(self):
+        self._progress_timer.stop()
+        self._controls.set_position(0, 0)
+        self._danmaku.clear()
         self._empty_stage.hide()
-        if self._room_ready:
+        if self._media.gateway:
+            self._playback.reset()
+        elif self._room_ready and not self._catalog.room.number:
             self._network.send({"type": "load"})
 
     def _on_load_file(self, path):
@@ -501,9 +580,16 @@ class MainWindow(QMainWindow):
         self._media.open_url(url, quality)
 
     def _on_position(self, pos):
-        if self._closing:
+        if self._closing or not self._player.has_media:
             return
-        self._controls.set_position(pos, self._player.duration)
+        # If Qt fell behind, draw only the newest progress value on the next tick.
+        self._latest_position = pos
+        if not self._progress_timer.isActive():
+            self._progress_timer.start()
+
+    def _paint_progress(self):
+        if not self._closing and self._player.has_media:
+            self._controls.set_position(self._latest_position, self._player.duration)
 
     def _on_hotkey(self, action):
         if action in ("left", "right"):
@@ -524,7 +610,7 @@ class MainWindow(QMainWindow):
         if obj is self and event.type() in (QEvent.Move, QEvent.Resize, QEvent.Show, QEvent.WindowStateChange):
             if event.type() == QEvent.WindowStateChange:
                 QTimer.singleShot(0, self._sync_minimized_player)
-            QTimer.singleShot(0, self._position_controls)
+            self._surface_timer.start()
         if event.type() == QEvent.KeyPress:
             # Navigation on Home must not issue playback commands to the room.
             in_pip = hasattr(self, '_pip') and isinstance(obj, QWidget) and obj.window() is self._pip
@@ -533,6 +619,8 @@ class MainWindow(QMainWindow):
             # Don't steal keys from text input widgets
             from PySide6.QtWidgets import QLineEdit
             if isinstance(obj, QLineEdit) or isinstance(QApplication.focusWidget(), QLineEdit):
+                return super().eventFilter(obj, event)
+            if isinstance(obj, QWidget) and self._catalog.panel.isAncestorOf(obj):
                 return super().eventFilter(obj, event)
             # A global filter must not process another window's keys or steal
             # navigation from an open dialog/menu.
@@ -554,9 +642,9 @@ class MainWindow(QMainWindow):
                 return True
         if obj is self._player and event.type() == QEvent.Resize:
             self._danmaku.track(self._player)
-            self._position_controls()
+            self._surface_timer.start()
         if hasattr(self, '_player_container') and obj is self._player_container and event.type() == QEvent.Resize:
-            self._position_controls()
+            self._surface_timer.start()
         return super().eventFilter(obj, event)
 
     def _on_fullscreen(self):
@@ -595,11 +683,13 @@ class MainWindow(QMainWindow):
 
     def _position_controls(self):
         """Follow the native video surface with a genuinely transparent overlay."""
+        if self._closing:
+            return
         if hasattr(self, '_empty_stage'):
             self._empty_stage.setGeometry(self._player.geometry())
         if not hasattr(self, '_shell'):
             return
-        if self._shell.pages.currentIndex() != 1 or not self.isVisible() or self.isMinimized():
+        if self._shell.pages.currentIndex() != 1 or not self.isVisible() or self.isMinimized() or self._pip.isVisible():
             self._controls.hide()
             self._controls._vol_popup.hide()
             return
@@ -617,6 +707,8 @@ class MainWindow(QMainWindow):
         ch = self._controls.sizeHint().height()
         self._controls.setGeometry(origin.x(), origin.y() + self._player.height() - ch,
                                    self._player.width(), ch)
+        if self._controls._vol_popup.isVisible():
+            self._controls._show_vol_popup()
 
     def _controls_hovered(self):
         from PySide6.QtGui import QCursor
@@ -641,7 +733,12 @@ class MainWindow(QMainWindow):
                 self._controls._vol_popup.isVisible())
 
     def _show_mini_player(self):
+        self._danmaku.track(None)
         if self._player.parentWidget() is not self._pip:
+            # mpv paints into its own native child. A pending Qt backing-store
+            # update for this widget can outlive the floating window on Windows.
+            # Keep Qt painting the toolbar and overlay, never the PiP video HWND.
+            self._player.setUpdatesEnabled(False)
             self._video_layout.removeWidget(self._player)
             self._pip.body.insertWidget(0, self._player, 1)
             self._player.show()
@@ -662,7 +759,10 @@ class MainWindow(QMainWindow):
         elif self._shell.pages.currentIndex() == 1 and self._player.parentWidget() is self._pip:
             self._switch_page(1)
 
-    def _switch_page(self, index):
+    def _switch_page(self, index, *, queue=False):
+        if self._shell.pages.currentIndex() == 5 and index != 5:
+            self._catalog.leave()
+        self._danmaku.track(None)
         if index == 1 and self.isMinimized():
             self.showNormal()
             self.raise_()
@@ -672,16 +772,21 @@ class MainWindow(QMainWindow):
         if index != 1 and self._player.is_playing and self._player.duration > 0:
             self._show_mini_player()
         elif index == 1 and self._player.parentWidget() is self._pip:
-            self._pip.body.removeWidget(self._player)
-            self._video_layout.insertWidget(0, self._player, 1)
-            self._pip.hide()
-            self._player.show()
+            self._return_surface()
         self._shell.set_page(index)
+        self._catalog_button.blockSignals(True)
+        self._catalog_button.setChecked(index == 5)
+        self._catalog_button.blockSignals(False)
+        if index == 5:
+            self._catalog.enter(queue)
+        self._shell.pages.currentWidget().update()
         if index != 1:
             self._controls.hide()
             self._controls._vol_popup.hide()
+            if self._emoji_popup is not None:
+                self._emoji_popup.close()
         self._shell.refresh_status()
-        QTimer.singleShot(0, self._position_controls)
+        self._surface_timer.start()
         self._danmaku.track(self._player)
         if index == 1:
             self._player.setFocus()
@@ -692,7 +797,7 @@ class MainWindow(QMainWindow):
         self._controls.hide()
 
     def _check_fs_mouse(self):
-        if QApplication.activeModalWidget():
+        if self._closing or QApplication.activeModalWidget():
             self._controls.hide()
             self._controls._vol_popup.hide()
             return
@@ -767,8 +872,11 @@ class MainWindow(QMainWindow):
             return
         if not self._closing:
             self._closing = True
+            self._progress_timer.stop()
+            self._surface_timer.stop()
             record_action("client.close")
             self._sharing.stop()
+            self._catalog.close()
             self._rooms.cancel(closing=True)
             self._shell.timer.stop()
             self._pip.timer.stop()
@@ -794,6 +902,12 @@ class MainWindow(QMainWindow):
         self._danmaku._timer.stop()
         self._player.stop()
         self._player.shutdown()
+        # These are independent native windows while playing. The mini player
+        # can still own mpv's widget at exit. Give both a deterministic lifetime
+        # after libmpv stops, before Qt tears down its windowing backend.
+        self._danmaku.track(None)
+        self._danmaku.setParent(self)
+        self._pip.setParent(self)
         self._shutdown_complete = True
         super().closeEvent(event)
         if event.isAccepted() and self._quit_after_close:

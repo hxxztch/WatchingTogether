@@ -14,7 +14,8 @@ WHEEL = "websockets-13.1-py3-none-any.whl"
 WHEEL_URL = ("https://files.pythonhosted.org/packages/56/27/"
              "96a5cd2626d11c8280656c6c71d8ab50fe006490ef9971ccd154e0c42cd2/" + WHEEL)
 WHEEL_HASH = "a9a396a6ad26130cdae92ae10c36af09d9bfe6cafe69670fd3b6da9b07b4044f"
-SOURCES = ("server.py", "app/__init__.py", "app/chat_media.py", "app/cloud.py", "app/version.py")
+SOURCES = ("server.py", "app/__init__.py", "app/chat_media.py", "app/cloud.py", "app/version.py",
+           "app/catalog_protocol.py")
 
 
 def wheel_data():

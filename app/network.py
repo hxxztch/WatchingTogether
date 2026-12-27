@@ -11,6 +11,7 @@ import uuid
 from PySide6.QtCore import QThread, Signal, QObject
 from websockets.asyncio.client import connect
 from app.chat_media import MAX_MESSAGE_BYTES, MAX_HISTORY_BYTES, wire_size
+from app.catalog_protocol import CAPABILITIES, COMMANDS, command
 
 log = logging.getLogger(__name__)
 
@@ -46,6 +47,7 @@ class NetworkClient(QThread):
         self._pending_chats = OrderedDict()
         self._pending_controls = {}
         self._sync_requests = {}
+        self.buffering_at = None
         self._clock_offset = None
         self._best_rtt = None
         self._protocol = 1
@@ -110,10 +112,9 @@ class NetworkClient(QThread):
                     self.signals.connected.emit()
                     if self._session:
                         self._membership_pending = True
-                        if self._session.get("token"):
-                            self._put({"type": "resume_room", "protocol": 2, **self._session, 'chat_media_bytes': MAX_MESSAGE_BYTES})
-                        else:
-                            self._put({"type": "join_room", "protocol": 2, **self._session, 'chat_media_bytes': MAX_MESSAGE_BYTES})
+                        kind = "resume_room" if self._session.get("token") else "join_room"
+                        self._put({"type": kind, "protocol": 2, **self._session,
+                                   "capabilities": CAPABILITIES, "chat_media_bytes": MAX_MESSAGE_BYTES})
                     tasks = [asyncio.create_task(self._receive_loop(ws)),
                              asyncio.create_task(self._send_loop(ws)),
                              asyncio.create_task(self._sync_loop())]
@@ -184,6 +185,7 @@ class NetworkClient(QThread):
         self.signals.message_received.emit({"type": "delivery_failed", "message": text})
 
     def _forget_session(self):
+        self.buffering_at = None
         if self._pending_chats:
             self._delivery_failed("部分聊天未获服务器确认，已停止补发")
         self._session = None
@@ -197,6 +199,14 @@ class NetworkClient(QThread):
         if mtype == "load":
             # Media paths and resolved URLs belong on this device only.
             message = {"type": "load"}
+        if mtype in COMMANDS:
+            try:
+                message = command(message)
+            except ValueError:
+                self.signals.error_occurred.emit("选片信息无效，未发送")
+                return
+            if not self._session or message["room"] != self._session["room"]:
+                return
         if mtype == "leave_room":
             self._forget_session()
             self._membership_pending = False
@@ -230,6 +240,7 @@ class NetworkClient(QThread):
                 self.signals.error_occurred.emit("请先离开当前房间或等待连接完成")
                 return
             message["protocol"] = 2
+            message["capabilities"] = CAPABILITIES
             message['chat_media_bytes'] = MAX_MESSAGE_BYTES
             self._membership_pending = self._put(message)
             return
@@ -237,7 +248,9 @@ class NetworkClient(QThread):
             self.signals.error_occurred.emit("正在恢复房间，播放操作未发送")
             return
         message["id"] = uuid.uuid4().hex
-        if self._put(message) and self._protocol >= 2:
+        # A list edit or readiness report does not change the local playback
+        # clock optimistically. Never let its ACK block an incoming pause/seek.
+        if self._put(message) and self._protocol >= 2 and mtype not in COMMANDS:
             self._pending_controls[message["id"]] = time.monotonic()
 
     def _expire_chats(self):
@@ -256,7 +269,9 @@ class NetworkClient(QThread):
         self._sync_requests[request_id] = time.monotonic()
         while len(self._sync_requests) > 8:
             del self._sync_requests[next(iter(self._sync_requests))]
-        self._put({"type": "sync_request", "request_id": request_id})
+        buffering = self.buffering_at
+        self._put({"type": "sync_request", "request_id": request_id,
+                   **({"buffering_at": buffering} if buffering else {})})
 
     async def _sync_loop(self):
         while True:
@@ -349,6 +364,8 @@ class NetworkClient(QThread):
             state["local_time"] = (state["server_time"] + self._clock_offset
                                    if self._clock_offset is not None and "server_time" in state else now)
             self._pending_controls.pop(msg.get("applied_id"), None)
+            if mtype == "sync_receipt":
+                return
             if mtype == "sync_state" and self._pending_controls:
                 return  # Don't undo an optimistic local control with an older snapshot.
         self.signals.message_received.emit(msg)

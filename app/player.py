@@ -22,6 +22,8 @@ class MpvWidget(QWidget):
     media_ready = Signal()
     media_load_failed = Signal()
     subtitles_changed = Signal(bool)
+    _file_loaded = Signal(object, object)
+    _file_ended = Signal(object, int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -33,6 +35,10 @@ class MpvWidget(QWidget):
         self._setup_done = False
         self._loading = False
         self._loading_path = None
+        self._entry_id = None
+        self.seek_to_end = False
+        self._file_loaded.connect(self._accept_load, Qt.QueuedConnection)
+        self._file_ended.connect(self._accept_end, Qt.QueuedConnection)
         self._has_media = False
         self._volume = 80
         self._subtitle_history = []
@@ -83,12 +89,18 @@ class MpvWidget(QWidget):
             else:
                 self.playback_started.emit()
 
+        # libmpv delivers start-file and file-loaded in order on its event thread.
+        # Compare them on the GUI thread, after loadfile has returned the new ID.
+        active_entry = None
+
+        @self._player.event_callback("start-file")
+        def _on_start(event):
+            nonlocal active_entry
+            active_entry = getattr(event.data, "playlist_entry_id", None)
+
         @self._player.event_callback("file-loaded")
         def _on_file_loaded(event):
-            if self._same_path(self._player.path, self._loading_path):
-                self._loading = False
-                self._has_media = True
-                self.media_ready.emit()
+            self._file_loaded.emit(active_entry, self._player.path)
 
         @self._player.event_callback("end-file")
         def _on_end(event):
@@ -97,15 +109,28 @@ class MpvWidget(QWidget):
                 reason = (d or {}).get('reason', 0) if isinstance(d, dict) else getattr(d, 'reason', 0)
             except Exception:
                 reason = 0
-            if reason == 0:
-                self._has_media = False
-                self.playback_ended.emit()
-            elif reason == 4:
-                logging.getLogger('player').warning(
-                    'MPV playback failed source=%s loading=%s', self._media_source, self._loading)
-                self._loading = False
-                self._has_media = False
-                self.media_load_failed.emit()
+            self._file_ended.emit(getattr(event.data, "playlist_entry_id", active_entry), reason)
+
+    def _accept_load(self, entry, path):
+        if self._entry_id is not None and self._entry_id != entry:
+            return
+        if self._loading and self._same_path(path, self._loading_path):
+            self._loading = False
+            self._has_media = True
+            self.media_ready.emit()
+
+    def _accept_end(self, entry, reason):
+        if not self._loading_path or (self._entry_id is not None and self._entry_id != entry):
+            return
+        if reason == 0:
+            self._has_media = False
+            self.playback_ended.emit()
+        elif reason == 4:
+            logging.getLogger('player').warning(
+                'MPV playback failed source=%s loading=%s', self._media_source, self._loading)
+            self._loading = False
+            self._has_media = False
+            self.media_load_failed.emit()
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -131,6 +156,24 @@ class MpvWidget(QWidget):
     def is_loading(self) -> bool:
         return self._loading
 
+    @property
+    def seekable(self):
+        return bool(self._player and self._player.seekable)
+
+    @property
+    def at_end(self):
+        # keep-open holds the last frame instead of sending end-file on EOF.
+        return bool(self._player and self.has_media and self._player.eof_reached)
+
+    @property
+    def buffering(self):
+        return bool(self._player and self.has_media and self.is_playing
+                    and self._player.paused_for_cache)
+
+    @property
+    def buffer_percent(self):
+        return max(0, min(100, int(self._player.cache_buffering_state or 0))) if self._player else 0
+
     @staticmethod
     def _same_path(actual, requested):
         if not actual or not requested:
@@ -142,6 +185,9 @@ class MpvWidget(QWidget):
 
     def load(self, path: str, start_pos: float = 0.0, resume_play=False):
         self._replace_stream(path, "", start_pos, resume_play)
+
+    def load_catalog(self, gateway, position, playing):
+        self._replace_stream(gateway.url, "", position, playing, catalog=gateway.plan.format)
 
     def replace(self, path: str):
         """Replace current file (for quality switching). Unlike load(), this stops old video."""
@@ -163,11 +209,25 @@ class MpvWidget(QWidget):
         if self._player:
             self._player.pause = not self._player.pause
 
-    def _replace_stream(self, path, audio, position, playing, bilibili=False):
+    def _replace_stream(self, path, audio, position, playing, bilibili=False, catalog=None):
         self._media_source = 'bilibili' if bilibili else ('remote' if '://' in path else 'local')
         self._mpv_warning_count = 0
         self._ensure_player()
         options = {"start": str(max(0, position or 0)), "pause": "no" if playing else "yes"}
+        if catalog:
+            # HLS requires references. Its playlist is generated locally from
+            # numbered, capability-scoped paths, never from remote text.
+            hls = catalog == "hls"
+            options.update({
+                "demuxer": "lavf", "demuxer-lavf-format": catalog,
+                "cache": "yes", "cache-pause": "yes", "cache-pause-wait": "2",
+                "demuxer-readahead-secs": "45",
+                "autoload-files": "no", "ytdl": "no", "load-unsafe-playlists": "no",
+                "access-references": "yes" if hls else "no",
+                "stream-lavf-o": "protocol_whitelist=[http,tcp]",
+                "demuxer-lavf-o": ("protocol_whitelist=[http,tcp],format_whitelist=[hls,mpegts,mov]"
+                                    if hls else "protocol_whitelist=none,format_whitelist=mov"),
+            })
         if audio:
             # File-local options expire at replacement. An empty path makes
             # mpv try to open an external audio file named "" on every load.
@@ -186,7 +246,10 @@ class MpvWidget(QWidget):
         previous = self._loading, self._loading_path
         self._loading, self._loading_path = True, path
         try:
-            self._player.command(*args, encoded_options)
+            result = self._player.command(*args, encoded_options)
+            self._entry_id = result.get("playlist_entry_id") if isinstance(result, dict) else None
+            self.seek_to_end = False
+            self._has_media = False
         except Exception:
             self._loading, self._loading_path = previous
             raise
@@ -204,10 +267,12 @@ class MpvWidget(QWidget):
 
     def seek(self, position: float):
         if self._player and not self.is_loading and self.duration > 0:
+            self.seek_to_end = position >= self.duration - .05
             self._player.seek(position, "absolute", "exact")
 
     def seek_relative(self, seconds: float):
         if self._player and not self.is_loading and self.duration > 0:
+            self.seek_to_end = self.position + seconds >= self.duration - .05
             self._player.seek(seconds, "relative", "exact")
 
     def set_speed(self, speed: float):
