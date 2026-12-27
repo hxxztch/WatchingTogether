@@ -7,6 +7,7 @@ import sys
 from app.ai_baseline import author_workspace, local_root
 from app.ai_knowledge import select_knowledge_entries
 from app.ai_memory_store import StoreError
+from app.ai_phone_call import call_quote
 from app.ai_story import REGRET_SCENES, after_reaction, reunion_reaction
 from app.ai_turn import RECENT_MESSAGES, QUOTED_SPEECH, active_request, current_topic, reference_scope, without_titles
 
@@ -305,7 +306,10 @@ def explains_last_quote(question, cited):
 
 def local_quote_reply(question, history=(), *, public_only=False):
     """Resolve direct, unambiguous novel lookups without a generative rewrite."""
-    previous = [m['content'] for m in current_topic(history)[1-RECENT_MESSAGES:] if m['role'] == 'user']
+    recent = current_topic(history)[1-RECENT_MESSAGES:]
+    if reply := call_quote(question, recent):
+        return reply
+    previous = [m['content'] for m in recent if m['role'] == 'user']
     public_only = public_only or getattr(sys, 'frozen', False)
     if (not original_dialogue_requested(question, previous=previous, check_archive=not public_only)
             or any(w in reference_scope(question) for w in _MIXED)):

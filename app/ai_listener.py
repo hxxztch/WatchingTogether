@@ -16,12 +16,14 @@ from app.ai_first_minutes import opening_followup, opening_turn
 from app.ai_goodbye import goodbye_followup, goodbye_turn
 from app.ai_handoffs import exchange_in_chat, handoffs
 from app.ai_lookalikes import lookalike_question, lookalike_turn
+from app.ai_meeting import meeting_followup, meeting_turn
 from app.ai_movie_choice import film_followup, film_turn, pick_together
 from app.ai_other_screening import first_look, guest_offer
 from app.ai_paper_notes import note_followup, paper_note_turn
 from app.ai_parcel import parcel_followup, parcel_turn
 from app.ai_paused_frame import frame_followup, frame_turn
 from app.ai_perception import media_followup, media_turn
+from app.ai_phone_call import call_followup, call_turn
 from app.ai_photo_pair import photo_followup, photo_turn
 from app.ai_places import book_followup, book_turn, place_followup, place_turn
 from app.ai_rehearsal import rehearsal_followup, rehearsal_turn
@@ -41,7 +43,7 @@ def listener_context_length(question):
             or opening_followup(question) or title_followup(question) or company_followup(question)
             or goodbye_followup(question) or dialogue_followup(question)):
         return 9
-    if book_followup(question):
+    if book_followup(question) or meeting_followup(question) or call_followup(question):
         return 8
     if (detail_request(question) or place_followup(question) or detour_followup(question) or media_followup(question)
             or '预告' in question or '先听' in question):
@@ -51,7 +53,7 @@ def listener_context_length(question):
     return feeling_context_length(question)
 
 
-def listener_turn(question, previous, *, can_ask, last_reply):
+def listener_turn(question, previous, *, can_ask, last_reply, replies):
     if not previous and (cue := item_opening(question, can_ask=can_ask)):
         return cue, {}
     choice = book_turn(question, previous, last_reply) or rain_choice(question, previous, last_reply)
@@ -97,4 +99,8 @@ def listener_turn(question, previous, *, can_ask, last_reply):
         cue, data = appearance_turn(question, previous, can_ask=can_ask, last_reply=last_reply)
     if not cue:
         cue, data = exchange_in_chat(question, previous)
+    if not cue:
+        cue, data = meeting_turn(question, previous, replies, can_ask=may_ask, last_reply=last_reply)
+    if not cue:
+        cue = call_turn(question, previous, can_ask=may_ask)
     return (cue, data) if cue else sharing_turn(question, previous, can_ask=can_ask)

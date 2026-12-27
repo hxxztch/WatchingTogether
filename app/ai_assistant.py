@@ -44,6 +44,8 @@ from app.ai_private import FIELDS as PRIVATE_FIELDS, private_changes, read_profi
 from app.ai_returned_item import item_question, item_turn
 from app.ai_reply import continue_reply, recording_reply, spoken_text
 from app.ai_first_minutes import opening_guess
+from app.ai_meeting import greeting_guess, meeting_turn
+from app.ai_phone_call import call_guess, call_turn
 from app.ai_song_draft import unfinished_followup, unfinished_turn
 from app.ai_snacks import flavour_reveal, her_snack_choice, shared_food, snack_followup, snack_turn
 from app.ai_song_exchange import asks_giver, gift_after_pick, listener_song_title, song_link
@@ -629,6 +631,13 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                 fact = media_turn(question, neighbours, can_ask='no_questions' not in voice)
             elif sound_guess(question, neighbours):
                 fact, data = sound_turn(question, neighbours)
+            elif call_guess(question):
+                previous = _neighbours(session, previous_questions, prefs, growth, retry, limit=8)
+                fact = call_turn(question, previous, can_ask=False)
+            elif greeting_guess(question):
+                previous = _neighbours(session, previous_questions, prefs, growth, retry, limit=8)
+                fact, data = meeting_turn(question, previous, _paired_replies(session, previous),
+                                          can_ask=False, last_reply=last_reply)
             elif guessing_comment(question):
                 previous = _neighbours(session, previous_questions, prefs, growth, retry, limit=9)
                 fact, data = comment_turn(question, previous, can_ask=False)
@@ -710,7 +719,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                 previous = (_neighbours(session, previous_questions, prefs, growth, retry, limit=limit)
                             if limit > 2 else neighbours)
                 fact, data = listener_turn(question, previous, can_ask='no_questions' not in voice,
-                                           last_reply=last_reply)
+                                           last_reply=last_reply, replies=_paired_replies(session, previous))
                 if not fact and neighbours:
                     prior = _neighbours(session, previous_questions, prefs, growth, retry, limit=8)
                     fact, data = listening_reply(question, prior, last_reply)
