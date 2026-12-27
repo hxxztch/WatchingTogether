@@ -16,6 +16,27 @@ from tools.yachiyo_prompt_scores import BLOCKERS, WEIGHTS, blank_review, evaluat
 
 
 class LabTests(unittest.TestCase):
+    def test_only_different_meanings_in_the_same_setting_protect_a_question_mark(self):
+        prior = [['我还在等彩蛋。', '嗯。']]
+        def row(ask, cue, **kwargs):
+            return dict(ask=ask, check={'cue': cue}, **dict({'prior': prior}, **kwargs))
+
+        question = row('有彩蛋？', '还不知道')
+        plain = row('有彩蛋！', '等到啦')
+        rows = dict(q=question, p=plain)
+        saved = deepcopy(rows)
+        self.assertEqual(lab.paired_questions(rows), {'q'})
+        variants = {v['ask'] for _, v in lab.typing_variants(question, paired=True)}
+        self.assertTrue({'有彩蛋?', '有彩蛋？？'} <= variants)
+        self.assertNotIn('有彩蛋', variants)
+        self.assertIn('有彩蛋', {v['ask'] for _, v in lab.typing_variants(plain)})
+        self.assertEqual(rows, saved)
+        for other in (dict(plain, prior=[]), dict(plain, check=question['check']), dict(plain, rounds=2),
+                      dict(plain, check={'cue': '等到啦', 'route': 'web'}), dict(plain, ask='没有彩蛋。'),
+                      dict(plain, records=['different']), dict(plain, ask='有彩蛋吗？')):
+            self.assertFalse(lab.paired_questions(dict(q=question, p=other)))
+        self.assertIn('有彩蛋', {v['ask'] for _, v in lab.typing_variants(question)})
+
     def test_an_interjection_without_the_question_mark_is_a_different_answer(self):
         rows, _ = lab.read_suite()
         self.assertEqual(rows['X495']['prior'], rows['X496']['prior'])

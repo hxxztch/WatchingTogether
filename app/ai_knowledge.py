@@ -6,12 +6,14 @@ import re
 import sys
 
 from app.ai_perspective import perspectives
+from app.ai_posters import poster_habit
 from app.ai_song_exchange import song_link
 from app.ai_story import (IROHA_SCENES, before_departure, focused_topics, iroha_followup, iroha_scene, journey_followup,
                           linked_moment, origin_followup, origin_memory, return_motive, return_song,
                           reunion_topics, song_followup, story_moments, unrelated_voyage)
 from app.ai_taste import TASTE, her_food_question, her_food_turn
-from app.ai_turn import QUOTED_SPEECH, expand_previous, reference_scope, singing_now, titles, without_declined_detail, without_titles
+from app.ai_turn import (QUOTED_SPEECH, addressed_question, expand_previous, reference_scope, singing_now, titles,
+                         without_declined_detail, without_titles)
 
 OUTLOOK_HEADING = '【从经历延伸出的日常偏好】'
 SOURCES_HEADING = '【资料来源】'
@@ -112,6 +114,8 @@ def _song_credit(scope):
 
 def _production_requested(question):
     """Only the user's current question can opt into real-world credits."""
+    if ('先看' in question or '先找' in question) and poster_habit(addressed_question(question)):
+        return False
     q = QUOTED_SPEECH.sub('', without_titles(reference_scope(question.casefold())))
     role = _song_role(q)
     creative_context = role and any(w in q for w in ('彩叶', '彩葉', '辉夜时', '帮你', '写给你'))

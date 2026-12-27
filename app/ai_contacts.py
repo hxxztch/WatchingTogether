@@ -7,7 +7,7 @@ from app.ai_handoffs import in_script
 from app.ai_sharing import refers_to_contact, short_statement
 
 
-CONTACT = r'(?:我的?)?(?:姐姐?|哥哥?|妹妹?|弟弟?|妈妈?|爸爸?|奶奶|爷爷|外公|外婆|姥姥|朋友|同学|同桌|室友|同事|老师)'
+CONTACT = r'(?:我的?)?(?:姐姐?|哥哥?|妹妹?|弟弟?|妈妈?|爸爸?|母亲|父亲|奶奶|爷爷|外公|外婆|姥姥|姥爷|朋友|同学|同桌|室友|同事|老师)'
 _WHO = rf'(?P<who>{CONTACT}|[他她])'
 _WEAR = r'(?:穿|戴)(?:了|着|上了?)?(?:一?[件条顶])?'
 _SHADE = rf'(?P<shade>{COLOUR})'
@@ -57,6 +57,13 @@ _QUERIES = tuple((kind, re.compile(_PREFIX + pattern + '吗?')) for kind, patter
 def contact_name(text):
     name = re.sub('^我的?', '', text)
     return name * 2 if len(name) == 1 and name in '姐哥妹弟妈爸' else name
+
+
+def person_answer(name):
+    """A short kinship term identifies the person. It is not a cue to speak in their voice."""
+    if len(name) == 2:
+        return f'他正问自己刚提到的人。用两个字回答。只说“{name}”。'
+    return f'只回答他刚刚提到的人。只说“{name}”。'
 
 
 @dataclass(frozen=True)

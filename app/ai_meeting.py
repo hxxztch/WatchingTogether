@@ -4,7 +4,7 @@ import re
 from typing import Optional, Tuple
 
 from app.ai_contacts import (CONTACT, Contact, contact_followup, contact_name, contact_step,
-                             contact_turn, described_contact)
+                             contact_turn, described_contact, person_answer)
 from app.ai_handoffs import in_script
 from app.ai_sharing import short_statement
 from app.ai_spotting import Pick, Sighting, spotting_question, spotting_turn
@@ -100,7 +100,7 @@ def _opening(event, can_ask):
         return intro + '说说自己见到熟人时会怎么招手，不追问。'
     intro = '他说要去接人。' if event.pickup else ('他还在等人。' if event.state == 'waiting' else '他说要去等人。')
     if event.place in ('电影院门口', '影院门口'):
-        return intro + '你想到自己在电影院等人时肯定会去研究海报。只说“换成我”会做的这件事，十几个字，不追问。'
+        return intro + '顺口说起自己的小习惯。只说“我等人时能把海报看个遍”，不追问。'
     if can_ask and event.place in ('机场', '车站', '火车站', '高铁站', '地铁站', '地铁口', '出站口'):
         return intro + '他还没说见到人。只问他要不要赌赌谁先看见谁。用“要不要”开头，十来个字。'
     if can_ask and not event.place:
@@ -351,6 +351,15 @@ def recent_meeting(previous, replies):
     return event
 
 
+def waiting_at_cinema(line):
+    """A short detour about posters can happen while waiting for somebody."""
+    if '院门口' in line:
+        start, _ = _start(line)
+        if start and not (start.incoming or start.pickup or start.met) and start.state == 'waiting':
+            return start.person
+    return None
+
+
 def meeting_followup(question):
     return bool(_query(question) or _detail(question) or spotting_question(question) or greeting_guess(question)
                 or _IDENTIFY.fullmatch(short_statement(question)) or contact_followup(question))
@@ -370,9 +379,7 @@ def meeting_turn(question, previous, replies, *, can_ask, last_reply):
             if query[0] == 'place' and answer == before.place:
                 return f'只回答他刚才说过的地点。只说“{answer}”。', {}
             if answer == before.peer:
-                if len(answer) == 2:
-                    return f'他正问自己刚提到的人。用两个字回答。只说“{answer}”。', {}
-                return f'只回答他刚刚提到的人。只说“{answer}”。', {}
+                return person_answer(answer), {}
             return f'你在听他讲这次见面。直接回答听众的问题。只说“{answer}”。', {}
     if before and (now := _identify(before, question, last_reply)):
         return f'他刚说清那个人是谁了。轻声应一句“原来是{now.peer}呀”，不追问。', {}

@@ -17,7 +17,7 @@ from app.ai_dialogue_examples import explains_last_quote, local_quote_reply, ori
 from app.ai_edition import NoteTrial, public_text, released_notes, select_notes
 from app.ai_plans import mentioned_day, plan_question, rescheduling
 from app.ai_dialogue_draft import first_person_pause
-from app.ai_listener import listener_context_length, listener_turn
+from app.ai_listener import cinema_exchange, cinema_turn, listener_context_length, listener_turn
 from app.ai_listening import (hearing_request, listening_reply, possible_account, requests_time_to_finish,
                               while_telling)
 from app.ai_perception import media_turn, recording_offer
@@ -56,8 +56,9 @@ from app.ai_taste import (drink_exchange, paired_tastes, recent_meal_choice, ret
 from app.ai_turn import (RECENT_MESSAGES, active_request, addressed_question, correction_subject, current_topic,
                          length_request, mistaken_listener, repeated_opening, requests_verbatim, topic_transition)
 from app.ai_voice import current_habits, describe_turn, keep_style, separate_turn_habit, vague_manner
-from app.ai_conversation import (authorship_in_chat, credits_in_chat, guest_in_chat, outing_in_chat, recall_exchange,
-                                 rejected_reply, revisit_search, screening_hint, snack_in_chat, taste_recall_hint)
+from app.ai_conversation import (authorship_in_chat, credits_in_chat, earlier_cinema, guest_in_chat, outing_in_chat,
+                                 recall_exchange, rejected_reply, revisit_search, screening_hint, snack_in_chat,
+                                 taste_recall_hint)
 from app.ai_providers import PROVIDERS, profile, profile_changes, service_for, valid_endpoint
 from app.ai_http import open_api_request as _open_chat
 from app.ai_search import search, search_query
@@ -616,6 +617,15 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                 and (post := returns_to_post(question))):
             previous = _neighbours(session, previous_questions, prefs, growth, retry, limit=9)
             shared_moment = postscript(post, previous)
+        if (not (shared_moment or taste or moving_on or redirected or growth.ask or growth.proposals or (scene and scene[0]))
+                and cinema_exchange(question, history)):
+            prior = _neighbours(session, previous_questions, prefs, growth, retry, limit=9)
+            may_ask = not listening and 'no_questions' not in voice
+            shared_moment, data = cinema_turn(question, prior, _paired_replies(session, prior), can_ask=may_ask)
+            if not shared_moment:
+                shared_moment, data = earlier_cinema(session, question, prior, key=growth.key, visible=len(history),
+                                                     gaps=prefs.get('_turn_gaps', ()), selected=refs.earlier_turns,
+                                                     can_ask=may_ask)
         fact = shared_moment or flavour_reveal(question, neighbours) or topping_guess(question, neighbours)
         if (not (fact or listening or growth.ask or growth.proposals) and redirected
                 and film_invitation(addressed) and film_invitation(question)):

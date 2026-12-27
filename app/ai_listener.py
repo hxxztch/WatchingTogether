@@ -11,13 +11,16 @@ from app.ai_comment_meaning import meaning_followup, meaning_turn
 from app.ai_company import company_followup, company_turn
 from app.ai_detour import detour_followup, detour_turn
 from app.ai_dialogue_draft import dialogue_followup, dialogue_turn
+from app.ai_end_credits import ending_followup
 from app.ai_feelings import feeling_context_length, feeling_turn
 from app.ai_first_minutes import opening_followup, opening_turn
+from app.ai_foyer import foyer_followup, foyer_turn
 from app.ai_goodbye import goodbye_followup, goodbye_turn
 from app.ai_handoffs import exchange_in_chat, handoffs
 from app.ai_lookalikes import lookalike_question, lookalike_turn
 from app.ai_meeting import meeting_followup, meeting_turn
 from app.ai_movie_choice import film_followup, film_turn, pick_together
+from app.ai_movie_visit import screening_turn, visit_followup
 from app.ai_other_screening import first_look, guest_offer
 from app.ai_paper_notes import note_followup, paper_note_turn
 from app.ai_parcel import parcel_followup, parcel_turn
@@ -32,6 +35,29 @@ from app.ai_sharing import ListenerFact, audience_question, detail_request, shar
 from app.ai_sound_story import sound_followup, sound_turn
 from app.ai_support import other_person_turn
 from app.ai_title_choice import title_followup, title_turn
+
+
+CINEMA_TURNS = 18
+
+
+def cinema_setting(line):
+    return any(word in line for word in ('电影', '影院', '彩蛋', '等字幕', '等片尾', '片子'))
+
+
+def cinema_exchange(question, history):
+    """A quick gate only. The caller still needs a contiguous, safe history."""
+    if not (ending_followup(question) or foyer_followup(question) or visit_followup(question)):
+        return False
+    return cinema_setting(question) or any(item['role'] == 'user' and cinema_setting(item['content'])
+                                           for item in history[-2 * CINEMA_TURNS - 1:-1])
+
+
+def cinema_turn(question, previous, replies, *, can_ask):
+    if replies and replies[-1].rstrip().endswith(('？', '?')):
+        can_ask = False
+    if cue := screening_turn(question, previous, can_ask=can_ask):
+        return cue, {}
+    return foyer_turn(question, previous, replies, can_ask=can_ask)
 
 
 def listener_context_length(question):

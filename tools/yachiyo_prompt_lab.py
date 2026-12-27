@@ -282,16 +282,32 @@ def _casual_commas(text, gap):
     return ''.join(result) if not stack else text
 
 
-def typing_variants(row):
+def paired_questions(rows):
+    """Find questions whose plain form has a different expectation in the same dialogue."""
+    statements, questions = {}, {}
+    for key, row in rows.items():
+        cue = row['check'].get('cue')
+        if not cue or not _chat_case(row) or row.get('records'):
+            continue
+        ask = row['ask']
+        context = (ask.rstrip('。！？!?'), tuple(map(tuple, row.get('prior', ()))))
+        if ask.endswith(('?', '？')):
+            questions[key] = (context, cue)
+        else:
+            statements.setdefault(context, set()).add(cue)
+    return {key for key, (context, cue) in questions.items() if statements.get(context, set()) - {cue}}
+
+
+def typing_variants(row, *, paired=False):
     """Vary only the current public question. Preserve assertions on the exact typed words."""
     if not _chat_case(row):
         return
     ask = row['ask']
     yield '首尾空格', dict(row, ask=' ' + ask + ' ')
     bare = ask.rstrip('。！？!?')
-    # In a one-syllable reply the question mark can be the whole distinction
-    # between asking for clarification and accepting the previous offer.
-    if re.fullmatch(r'(?:嗯+|啊|诶|咦|欸)[？?]+', ask):
+    # The plain member of a pair is already tested without punctuation.
+    # Deleting the question mark here would assert both meanings for the same input.
+    if paired or re.fullmatch(r'(?:嗯+|啊|诶|咦|欸)[？?]+', ask):
         yield '重复问号', dict(row, ask=ask + ask[-1])
     elif bare and bare != ask:
         yield '省略末尾标点', dict(row, ask=bare)
@@ -316,11 +332,12 @@ def check_typing(report, folder=DATA):
     scenes = {'': '', **{p['id']: p['title'] for p in load_knowledge()['perspectives']}}
     tested = Counter()
     failures = {}
+    paired = paired_questions(rows)
     for result in report['cases']:
         key = result['id']
         if result['errors']:
             failures.setdefault('原题', []).append(key)
-        for kind, variant in typing_variants(rows[key]):
+        for kind, variant in typing_variants(rows[key], paired=key in paired):
             tested[kind] += 1
             if _run_case(variant, prefs, scenes)['errors']:
                 failures.setdefault(kind, []).append(key)

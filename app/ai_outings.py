@@ -7,6 +7,7 @@ from dataclasses import dataclass
 import re
 
 from app.ai_listening import requests_time_to_finish
+from app.ai_movie_visit import movie_visit
 from app.ai_support import ACTION_QUERY, own_request, support_mode
 
 
@@ -127,6 +128,8 @@ def outing_step(text):
         for pattern in (_START, _CORRECT_PERSON, _BUSY, _TICKETS, _FREE_AFTER, _DISTINCTION, ACTION_QUERY,
                         _MEET, _RELIEF, _SETTLED):
             if match := pattern.fullmatch(text.strip()):
+                if pattern is _START and movie_visit(text):
+                    return None
                 return match
     return None
 

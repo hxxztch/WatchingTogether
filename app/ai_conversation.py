@@ -5,7 +5,10 @@ from app.ai_authorship import author_fact, authorship_question
 from app.ai_dialogue_examples import original_dialogue_requested
 from app.ai_credits import about_the_scene, credit_bridge, credit_reply, credit_turn, no_longer_applies
 from app.ai_experiences import event_denial
+from app.ai_foyer import poster_reply_used
+from app.ai_handoffs import in_script
 from app.ai_knowledge import wants_sources
+from app.ai_listener import CINEMA_TURNS, cinema_setting, cinema_turn
 from app.ai_other_screening import guest_fact, guest_question
 from app.ai_outings import outing_fact, outing_question, unclear_companion
 from app.ai_plans import (breaks_watch_plan, mentioned_day, other_screening_change, plan_indices, plan_question,
@@ -304,6 +307,38 @@ def authorship_in_chat(history, question, adjacent, *, key='', visible=RECENT_ME
         return author_fact(kind, turns, answer_at=lambda n: history[2 * n - 1]['content'])
 
     return _user_fact(history, question, resolve, key, visible, gaps, selected)
+
+
+def earlier_cinema(history, question, recent, *, key, visible, gaps, selected, can_ask):
+    """Continue one uninterrupted scene, without extending the outgoing chat window."""
+    if len(recent) != (RECENT_MESSAGES - 1) // 2 or visible <= RECENT_MESSAGES:
+        return '', {}
+
+    def resolve(turns):
+        if tuple(line for _, line in reversed(turns[:len(recent)])) != recent:
+            return None
+        # Try the closest setting first. A scene only survives when every
+        # intervening line is understood in that same setting.
+        for i in range(len(recent), min(len(turns), CINEMA_TURNS, (visible - 1) // 2)):
+            if not cinema_setting(turns[i][1]):
+                continue
+            if i + 1 < len(turns) and in_script((turns[i + 1][1],)):
+                break
+            numbers, lines = zip(*reversed(turns[:i + 1]))
+            answers = [history[n * 2 - 1]['content'] for n in numbers]
+            cue, data = cinema_turn(question, lines, answers, can_ask=can_ask)
+            if cue:
+                return numbers, (cue, data)
+        return None
+
+    earlier = []
+    result = _user_fact(history, question, resolve, key, visible, gaps, earlier)
+    if not result:
+        return '', {}
+    for n, _ in earlier:
+        user, reply = history[2 * n - 2:2 * n]
+        selected.append((n, poster_reply_used(addressed_question(user['content']), reply['content'])))
+    return result
 
 
 def _user_fact(history, question, resolve, key, visible, gaps, selected):
