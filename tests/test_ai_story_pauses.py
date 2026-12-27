@@ -28,6 +28,104 @@ TOGETHER = (NO_WORDS, STAY, IDEAS, '嗯。', '……', HERE, '我也没走。', 
 
 
 class FinishFirst(Exchange):
+    def test_asking_who_passed_what_after_the_story(self):
+        setup = (HOLD, '我去车站送朋友。', '她忽然不说了。')
+        ask = '你还记得是谁把东西递给谁的吗？'
+        for action, outgoing, incoming in (
+                ('我把外套塞给了她。', '你', '她'),
+                ('他把那条围巾递给了我。', '他', '你'),
+                ('她把书留给了我。', '她', '你')):
+            with self.subTest(action=action):
+                for preview in (True, False):
+                    self.assertIn('只问递给了谁', self.cue(ask, *setup, action, '我说完了，换你了。', preview=preview))
+                    self.assertIn(outgoing + '给' + incoming, self.packet[-1]['content'])
+                    self.short()
+        self.assertIn('你给她', self.cue('那件外套是谁给谁的？', *setup, '我把外套塞给了她。'))
+        self.assertIn('她给你', self.cue('刚才谁递给谁来着？', *setup, '她把伞递给了我。'))
+        for q in ('那本书是谁给谁的？', '你记得那件外套是谁的吗？', '那件外套是谁买的？', '谁还给谁的？',
+                  '我问你，谁把这句话说给谁的？', '她问“刚才谁递给谁来着？”', '刚才谁递给谁来着？帮我改得更自然。'):
+            self.assertNotIn('只问递给了谁', self.cue(q, *setup, '我把外套塞给了她。'))
+        for ending in ('她说“我把外套塞给了她”。', '他把那件外套交给了她。', '我想把围巾递给她。', '我把帽子递给她了吗？'):
+            self.assertNotIn('只问递给了谁', self.cue(ask, *setup, ending))
+        self.assertNotIn('只问递给了谁', self.cue(ask, *setup, '她把书递给了我。', '我们先聊聊电影。'))
+        self.assertNotIn('只问递给了谁', self.cue(ask, *setup, '她把书递给了我。', adjacent=False))
+        for opts in (dict(gaps=(4,)), dict(gaps=(5,)), dict(flag=(3, 'web_search')), dict(flag=(4, 'local_reference'))):
+            self.assertNotIn('只问递给了谁', self.cue(ask, *setup, '她把书递给了我。', '我说完了。', **opts))
+
+    def test_another_person_falling_quiet_does_not_end_the_listeners_story(self):
+        beginning = (HOLD, '我去车站送弟弟。', '他一直在跟我说话。', '车来了。')
+        for pause in ('他突然就不说了。', '她一下子不讲了。', '同桌说着说着就不说了。',
+                      '我姐忽然不说话了。', '他没再说话。'):
+            with self.subTest(pause=pause):
+                self.assertIn('故事里的人安静了', self.cue(pause, *beginning))
+                self.short()
+                self.assertIn('你在听', self.cue('我把外套塞给了他。', *beginning, pause))
+                self.short()
+        story = (*beginning, '他突然就不说了。', '我把外套塞给了他。')
+        for preview in (True, False):
+            self.assertIn('他自己的事', self.cue('我讲完了，换你了。', *story, preview=preview))
+            self.assertEqual(self.data(), {'他刚讲的事': ['他突然就不说了。', '你把外套塞给了他。']})
+
+    def test_stopping_now_and_talking_about_a_stop_are_different(self):
+        previous = [HOLD, '我去车站送弟弟。']
+        for line in ('我不说了。', '他不说了，我也先不说了。', '我突然就不讲了。', '我也先不讲了。',
+                     '他不说了？', '他不说了你接着讲吧。', '她不说了怎么办', '刚才你怎么不说了？',
+                     '如果他突然不说了呢？', '他不说了。先别聊这件事。'):
+            with self.subTest(line=line):
+                self.assertFalse(while_telling(line, previous)[0])
+                self.assertFalse(while_telling('我把外套塞给了他。', [*previous, line])[0])
+        for opts in (dict(adjacent=False), dict(gaps=(2,)), dict(flag=(0, 'local_reference'))):
+            self.assertNotIn('故事里的人安静了', self.cue('她忽然不说了。', *previous, **opts))
+        self.assertNotIn('故事里的人安静了', self.cue('他不说了。'))
+        self.assertNotIn('故事里的人安静了', self.cue('她说“他不说了”。', *previous))
+
+    def test_too_late_to_say_thanks_is_a_detail_not_a_new_speaker(self):
+        story = (HOLD, '下台以后。', '我看见老师站在门口。', '她拿了一大束向日葵。',
+                 '她把花全递给了我。', '我还没来得及说谢谢。', '她就走了。')
+        self.assertIn('全给他了', self.cue(story[4], *story[:4]))
+        self.assertIn('还没来得及开口', self.cue(story[5], *story[:5]))
+        self.assertNotIn('全给他了', self.cue('我把花全递给了她。', *story[:4]))
+        self.assertNotIn('全给他了', self.cue('她把花全递给了同学。', *story[:4]))
+        self.assertNotIn('还没来得及开口', self.cue('谢谢你听我讲完。', *story[:5]))
+        self.assertIn('他自己的事', self.cue('我讲完了，你怎么想？', *story))
+        self.assertEqual(self.data(), {'他刚讲的事': ['你还没来得及说谢谢。', '她就走了。']})
+        for line in ('我还没来得及说“谢谢”。', '她没来得及说谢谢。', '我跟她说谢谢。', '我本来想说谢谢。'):
+            self.assertFalse(while_telling('我说完了，换你了。', [HOLD, line])[1])
+
+    def test_notice_a_detail_then_let_the_narrator_keep_the_floor(self):
+        for line in ('她拿了一大束向日葵。', '他手里捧着一杯热茶。', '我拎着一小袋橘子。'):
+            with self.subTest(line=line):
+                cue = self.cue(line, HOLD, (PICTURE, '我在听。'))
+                self.assertIn('名词', cue)
+                self.assertNotIn('只说你愿意等', cue)
+                self.short()
+        for q in ('我拿了一个主意。', '她拿了一束花吗？', '我手里拿着一本《你好吗》。',
+                  '你拿了一束花。', '他拿了一束花，帮我写首诗。', '她说“他拿了一束花”。'):
+            self.assertNotIn('名词', while_telling(q, [HOLD, PICTURE])[0], q)
+        self.assertNotIn('名词', self.cue('她拿了一束花。', PICTURE))
+        self.assertNotIn('名词', self.cue('她拿了一束花。', HOLD, PICTURE, adjacent=False))
+        for event in ('车来了。', '火车进站了。', '车门开了。'):
+            self.assertIn('一个语气词', self.cue(event, HOLD, '我送同学到车站。'), event)
+            self.short()
+        self.assertFalse(while_telling('车来了吗？', [HOLD, '我去车站了。'])[0])
+
+    def test_handing_something_over_in_the_story_does_not_make_yachiyo_the_recipient(self):
+        before = [HOLD, '我到机场送朋友。', '她突然不说了。']
+        ask = '我说完了，换你了。'
+        for line, direction in (('我把外套塞给了她。', '听众把东西递给了别人'),
+                                ('我把那条围巾递给了他。', '听众把东西递给了别人'),
+                                ('她把围巾递给了我。', '听众从别人手里接到东西'),
+                                ('他把那件大衣塞给了我。', '听众从别人手里接到东西')):
+            with self.subTest(line=line):
+                self.assertIn('你在听', self.cue(line, *before))
+                self.short()
+                self.assertIn(direction, self.cue(ask, *before, line))
+                self.assertEqual(self.data()['他刚讲的事'][-1], line.replace('我', '你'))
+        for line in ('我想把外套递给她。', '他把围巾塞给了她。', '她说“我把外套递给他”。',
+                     '我没把外套给她。', '我把外套塞给她了吗？', '我把他写的信递给了她。'):
+            self.assertNotIn('听众把东西递给了别人', self.cue(ask, *before, line))
+        self.assertNotIn('听众把东西递给了别人', self.cue(ask, *before, '我把外套递给她。', gaps=(2,)))
+
     def test_the_opinion_is_requested_later(self):
         for q in (HOLD, '这次先让我从头讲完。', '你听我说完，再说说你的感受。', '能不能等我讲完再说你的看法？',
                   '我先讲，你别急着替我接。', '这回先不要猜，让我从头讲完。', '让我把这件事讲完。', POSTPONE):

@@ -22,6 +22,73 @@ STORY = (VISIT, INTENT, BEAT, ACTUAL, REPLY)
 
 
 class GoodbyeTests(Exchange):
+    def test_ask_about_the_goodbye_without_assuming_their_last_words(self):
+        for line in (VISIT, '我昨天到机场送我姐。', '我去火车站送我妹妹。', '今天去送同学上了车。',
+                     '我今天送我哥去坐火车。', '我刚去送朋友回来。', '我昨晚送室友去了车站。'):
+            with self.subTest(line=line):
+                cue = self.cue(line)
+                self.assertIn('刚说去送行', cue)
+                self.assertIn('临别', cue)
+                self.assertIn('只问一句', cue)
+                self.assertNotIn('后来呢', cue)
+                self.short()
+                self.assertNotIn('只问', goodbye_turn(line, [], can_ask=False)[0])
+                self.assertIn('送行前想好', self.cue(INTENT, line))
+                self.assertIn('问的是本来想说的', self.cue(PLANNED, line, INTENT))
+                self.assertEqual(self.data(), {'本来想说的': '路上小心'})
+        self.assertIn('怎么道别', self.cue(VISIT))
+        self.assertIn('说上话', self.cue('我刚送朋友上车。'))
+        for line in ('我要去送同学上车。', '我想送一个朋友去机场。', '昨天去机场接朋友。', '我去车站送快递。',
+                     '我送我姐一张车票。', '我明天去给弟弟送行。', '她今天去送我同学上车。',
+                     '我送朋友去了车站吗？', '我去车站送我姐，还是去机场接她？', '我送朋友去上班。'):
+            self.assertEqual(goodbye_turn(line, [], can_ask=True), ('', {}), line)
+            self.assertNotIn('问的是本来想说的', self.cue(PLANNED, line, INTENT))
+
+    def test_hold_back_until_a_reaction_is_invited(self):
+        visit = '我今天去送姐姐上车。'
+        wanted = '我原来想说“别太累了”。'
+        real = '最后我只说了句“别忘了吃饭”。'
+        told = (START, visit, wanted, real, '她只说了句“嗯”。')
+        for preview in (True, False):
+            cue = self.cue(visit, (START, '好，我在听。'), preview=preview)
+            self.assertIn('不想打岔', cue)
+            self.assertIn('送的那个人', cue)
+            self.assertNotIn('只问', cue)
+            self.short()
+            self.assertNotIn('轮到你了', self.cue(real, *told[:3], preview=preview))
+            self.short()
+            self.assertIn('轮到你了', self.cue('我讲完了，换你了。', *told, preview=preview))
+            self.assertEqual(self.data(), {'听众告别时说的': '别忘了吃饭'})
+            self.assertNotIn('别太累了', str(self.packet))
+            self.assertNotIn('别忘了吃饭', self.packet[-1]['content'])
+        self.assertIn('关心', self.cue(real, visit, wanted))
+        self.assertNotIn('关心', self.cue('最后只说了句“你走吧”。', visit, wanted))
+        for ending in ('我只说了句“你别联系我了”。', '她说“别忘了吃饭”。', '我说“我没给他送行”。',
+                       '她说“好”。', '我说“你先听我说完”。', '我说“别忘了吃饭”。她笑了。'):
+            self.cue('我讲完了，换你了。', *told[:3], ending)
+            self.assertNotIn('听众告别时说的', str(self.packet), ending)
+        for opts in (dict(gaps=(2,)), dict(adjacent=False), dict(flag=(1, 'web_search'))):
+            self.cue('我讲完了，换你了。', *told, **opts)
+            self.assertNotIn('听众告别时说的', str(self.packet))
+
+    def test_the_empty_station_is_the_listeners_observation(self):
+        for line in ('送走我姐以后，站台一下就空了。', '我送走了朋友，车站忽然安静下来了。',
+                     '刚送走同桌，候车室突然就空了。'):
+            self.assertIn('人走之后', self.cue(line))
+            self.short()
+        for line in ('你送走朋友以后，站台一下就空了。', '送走我姐以后，站台一下就空了吗？',
+                     '她说“送走我姐以后，站台一下就空了”。', '我送走同桌，车站一下就空了。帮我改改这句话。',
+                     '我送走姐姐，车站还是人山人海。', '送走我姐以后，我心里一下就空了。'):
+            self.assertFalse(goodbye_turn(line, [], can_ask=True)[0], line)
+
+    def test_an_abbreviated_family_role_is_still_the_person_being_seen_off(self):
+        for name in ('哥', '姐', '弟', '妹'):
+            visit = f'我去车站送我{name}。'
+            cue = self.cue(ACTUAL, visit, INTENT)
+            self.assertIn('他对' + name * 2 + '的关心', cue)
+            self.assertIn('叮嘱了' + name * 2, self.cue('我讲完了，换你了。', START, visit, INTENT, ACTUAL))
+        self.assertIn('人走之后', self.cue('送走朋友以后站台一下就空了'))
+
     def test_start_from_the_sendoff_even_without_a_preamble(self):
         for preview in (False, True):
             self.assertIn('刚说去送行', self.cue(VISIT, preview=preview))

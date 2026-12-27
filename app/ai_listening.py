@@ -2,7 +2,7 @@
 import re
 
 from app.ai_comment_meaning import explained_mark, surprise_at_mark
-from app.ai_goodbye import intended_farewell
+from app.ai_goodbye import farewell_reaction, intended_farewell, leaving_person
 from app.ai_returned_item import handed_to_listener
 from app.ai_support import own_request, support_mode
 from app.ai_turn import QUOTED_SPEECH, another_speaker, topic_transition, without_titles
@@ -42,6 +42,23 @@ _BRIEF_QUOTE = re.compile(
 _SINGLE_REPLY = re.compile(r'(?:他|她|对方|我朋友)(?:就|只)?(?:说|回)(?:了句?|了一句)?[，,：: ]*'
                            r'(?:“[好行嗯]”|「[好行嗯]」|"[好行嗯]")')
 _FAREWELL = re.compile(r'我?(?:还|都|刚)?没来得及说(?:谢谢|再见|话)|我?(?:本来|原本)想说谢谢')
+# A character in the account can stop speaking while the narrator still
+# has the floor. Keep this narrower than the narrator's own stop signal.
+_FELL_QUIET = re.compile(
+    r'(?:他|她|(?:我的?)?(?:同桌|同学|朋友|室友|老师|姐姐?|妹妹?|哥哥?|弟弟?))'
+    r'(?:(?:说着说着|讲着讲着|话说到一半|后来|突然|忽然|一下子?)[，, ]*)?'
+    r'(?:就|也|却)?(?:不[讲说]话?了|安静了|沉默了|没再[讲说]话)')
+_ARRIVAL = re.compile(r'(?:(?:火车|列车|车|公交车|高铁)(?:来|到|进站)|车门开)了')
+_HOLDING = re.compile(r'[我他她](?:手里|怀里)?(?:还|就|只)?(?:拿|捧|抱|带|拎|提)(?:了|着)'
+                      r'一[大小]?[束捧袋把盒箱支件本杯罐瓶包串条][一-龥]{1,9}')
+# Don't praise handing over an arbitrary object. Recognize a small everyday
+# gesture with explicit endpoints. An onlooker is never one of the two people.
+_OBJECT = r'(?:那|这|一)?[件条束把本杯袋顶双个]?(?P<item>外套|围巾|大衣|帽子|手套|雨伞|伞|花|热茶|面包|书|水杯)'
+_PASS = re.compile(rf'(?P<giver>[我他她])(?:就|悄悄|赶紧)?把{_OBJECT}'
+                   r'(?P<all>全|都)?(?P<verb>塞|递|交|留|送)给了?(?P<receiver>[我他她])')
+_DIRECTION = re.compile(
+    rf'(?:那|所以|刚才|你还记得|你记得|[，, ]){{0,4}}(?:{_OBJECT})?'
+    r'是?谁(?:把东西)?(?:递|塞|交|留|送)?给了?谁(?:的|来着|的来着)?吗?')
 _NO_ADVICE = re.compile(r'我(?:并|也|又)?不是来问(?:你)?(?:该|要)?怎么办的')
 _REPORTED_DETAIL = re.compile(r'(?:他|她)(?:又|还|后来|后来又)?说(?:是|想把|想留|那是|因为).{1,48}')
 _ASK_LATER = re.compile(r'(?:好[啦了]|好|嗯|那|[，, ]){0,4}我[说讲]完了?[，,。 ]*'
@@ -127,7 +144,8 @@ def _report(raw):
     text = _plain(raw)
     if not text or re.search(r'[?？\r\n]', raw) or _URGENT.search(raw):
         return False
-    if intended_farewell(text) or any(p.fullmatch(text) for p in (_BRIEF_QUOTE, _FAREWELL, _COUNT, _NO_ADVICE)):
+    if intended_farewell(text) or leaving_person(text) or any(p.fullmatch(text) for p in (
+            _BRIEF_QUOTE, _FAREWELL, _FELL_QUIET, _COUNT, _NO_ADVICE, _ARRIVAL)):
         return True
     if _MID_SENTENCE.fullmatch(raw.strip().rstrip('。！!~～ ')):
         return True
@@ -143,6 +161,9 @@ def _from_her_side(raw):
     # messages are never changed and the result stays in a separate data field.
     if QUOTED_SPEECH.search(raw):
         return ''
+    text = _plain(raw)
+    if _FELL_QUIET.fullmatch(text) or (_FAREWELL.fullmatch(text) and text.startswith('我') and '没来得及' in text):
+        return raw.replace('我', '你', 1)
     if re.search(r'我们|咱|自我|忘我|无我|小我|大我|非我|故我|你|您|说(?!完)|告诉|写着|问|喊|叫我|台词', raw):
         return ''
     return raw.replace('我', '你')
@@ -178,8 +199,31 @@ def _passing_turn(text):
     return bool(_HAND_BACK.fullmatch(handoff))
 
 
+def _direction(text, previous):
+    """Only follow one explicit handover, possibly across a single invitation."""
+    ask = _DIRECTION.fullmatch(text)
+    if not ask or not previous:
+        return ''
+    last = _plain(previous[-1])
+    if _passing_turn(last) or _END.fullmatch(last):
+        previous = previous[:-1]
+    if not previous or re.search(r'[?？\r\n]', previous[-1]):
+        return ''
+    event = _PASS.fullmatch(_plain(previous[-1]))
+    if not event or ask['item'] not in (None, event['item']):
+        return ''
+    roles = event['giver'] + event['receiver']
+    if roles.count('我') != 1:
+        return ''
+    giver, receiver = roles.replace('我', '你')
+    return f'他只问递给了谁。答案是“{giver}给{receiver}的”。只答这四个字。'
+
+
 def _hand_back(parts):
     detail = _plain(parts[-1]) if parts else ''
+    cue, words = farewell_reaction(parts)
+    if cue:
+        return cue, words
     if _REPORTED_DETAIL.fullmatch(detail) and '我' not in detail:
         cue = surprise_at_mark(parts) or '只说听到这个解释时你自己的反应。别替他再编下去。'
         return '他讲完了，轮到你了。你刚听到结尾。' + cue, {'听众转述的解释': detail}
@@ -188,8 +232,15 @@ def _hand_back(parts):
     details = [_from_her_side(line) for line in parts[-2:]]
     if not details or not all(details):
         return '', {}
-    return ('他刚讲的是他自己的事。你没有在场。说给他听，你最在意他说的哪件事。用“你说”开头，十五个字。',
-            {'他刚讲的事': details})
+    cue = '你没有在场。说给他听，你最在意他说的哪件事。用“你说”开头，十五个字。'
+    event = _PASS.fullmatch(detail)
+    if event and event['giver'] != event['receiver']:
+        if event['giver'] == '我':
+            cue = '听众把东西递给了别人。你最喜欢他把东西递给对方的那一刻。只说你喜欢的这一幕，用“我喜欢你把”开头，十五个字。'
+        elif event['receiver'] == '我':
+            cue = (f'听众从别人手里接到东西。只说你喜欢{event["giver"]}做的那件事，'
+                   f'用“我喜欢{event["giver"]}把”起头，说到“{event["verb"]}给你”就停。')
+    return '他刚讲的是他自己的事。' + cue, {'他刚讲的事': details}
 
 
 def while_telling(question, previous, last_reply=''):
@@ -235,6 +286,8 @@ def listening_reply(question, previous, last_reply=''):
         return '', {}
     text = _plain(question)
     last = _plain(previous[-1])
+    if direction := _direction(text, previous):
+        return direction, {}
     if cue := _impression(text, previous):
         return cue, {}
     pause = bool(_PAUSE.fullmatch(question.strip()))
@@ -262,6 +315,20 @@ def listening_reply(question, previous, last_reply=''):
         return '', {}
     if _NO_ADVICE.fullmatch(text):
         return '他不想听安慰或建议。你不急着想办法，用“好”开头，就说你听他讲。', {}
+    if _FELL_QUIET.fullmatch(text):
+        return '故事里的人安静了。他还没讲完，你在听。说到突然停下，你也无声停了一下。只回一个带省略号的语气词。', {}
+    if peer := leaving_person(text):
+        return (f'他在讲送行。你在听，不想打岔。他去送的那个人是他的{peer}。'
+                f'只轻声跟着念一遍“{peer}”，用“啊”收尾。'), {}
+    if _ARRIVAL.fullmatch(text):
+        return '他还没说完。你在听。轻声应下这句话。只用一个语气词，句号收尾。', {}
+    event = _PASS.fullmatch(text)
+    if event and event['all'] and event['giver'] != '我' and event['receiver'] == '我':
+        return '他还没说完。你在听。全给他了，你对这个数量有点意外。只念“全部”加一个语气词，三个字。', {}
+    if _HOLDING.fullmatch(text) or (event and _FELL_QUIET.fullmatch(last)):
+        return '他还没说完。你在听。只轻声念他刚刚说的一个名词，后面带一个“啊”。', {}
+    if _FAREWELL.fullmatch(text) and '没来得及' in text:
+        return '他还没说完。你在听。他还没来得及开口。只叹一声，用一个语气词带省略号。', {}
     if intended_farewell(text) or (_FAREWELL.fullmatch(text) and '想说' in text):
         return '他还在讲这件事。你在听，轻轻应一声就好。只回一个语气词。', {}
     if _COUNT.fullmatch(text):
