@@ -174,6 +174,23 @@ class FilmCompanions(Exchange):
             self.assertNotIn('把自己的反应说出来', cue)
             self.assertIn('别接问题', self.cue('后来我去散步了。', *history, preview=preview))
 
+    def test_it_is_the_listeners_parent_after_two_questions(self):
+        for parent in ('爸爸', '父亲', '爷爷'):
+            with self.subTest(parent=parent):
+                turns = ('昨天我陪' + parent + '看完了一部电影。', '他说很喜欢。', '他哭了，我没哭。',
+                         '我说错了，刚才我说反了。', '谁哭了？')
+                history = [(line, '哦，接着呢？') for line in turns]
+                other = self.cue('那他呢？', *history)
+                self.assertIn('对方' + parent + '的反应', other)
+                self.assertIn('只说“' + parent + '没哭”', other)
+                self.assertNotIn('把自己的反应说出来', other)
+                own = self.cue('那我呢？', *history)
+                self.assertIn('只说“你哭了”', own)
+                self.assertNotIn('对方' + parent + '的反应', own)
+                unknown = self.cue('他哭了吗？', *history[:2])
+                self.assertIn('你还没说呢', unknown)
+                self.assertNotIn('对方' + parent + '的反应', unknown)
+
     def test_a_two_character_kinship_answer_is_not_a_new_speaker(self):
         for base, who, what in ((MUM, '谁陪我看的电影？', '妈妈'),
                                 (DAD, '我陪谁看电影了？', '爸爸'),

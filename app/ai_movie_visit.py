@@ -243,7 +243,8 @@ class Visit:
             self.focus = 'tears'
             if (who := self.actor(m['who'])) in self.tears:
                 answer = who + ('哭了' if self.tears[who] else '没哭')
-                return f'这是他刚才讲过的事。直接回答他。只说“{answer}”。用陈述句。'
+                owner = f'说的是对方{who}的反应。' if who != '你' else ''
+                return f'这是他刚才讲过的事。{owner}直接回答他。只说“{answer}”。用陈述句。'
             return _say('你还没说呢') if who else ''
         if (m := _STAYED.fullmatch(text)) and self.actor(m['who']):
             self.focus = ''
