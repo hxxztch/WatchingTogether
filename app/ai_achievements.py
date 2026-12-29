@@ -38,7 +38,8 @@ def _plain(raw):
     return raw.strip().rstrip('。！!？?~～啊呀啦 ')
 
 
-def _done(raw):
+def completed_task(raw):
+    """Match only a first-person report, with an optional causal link."""
     claim = _FINISHED.fullmatch(short_statement(raw))
     if not claim:
         return None
@@ -47,6 +48,36 @@ def _done(raw):
     if '把' in words and not words.endswith('了'):
         return None
     return claim
+
+
+_WRITTEN = r'(?:报告|作文|论文|文章)'
+_PIECE = rf'(?:我?(?:写的|的)?(?:那|这)?(?:篇|份)?(?P<item>{_WRITTEN}))'
+_AUTHOR = re.compile(rf'(?:是?谁写的|{_PIECE}?是(?:你写的吗|谁写的))')
+_SEEN = re.compile(rf'你(?:看|见|读)过{_PIECE}?吗')
+_REVIEW = re.compile(rf'(?:你觉得)?(?:我|{_PIECE})写[的得](?:怎么样|好不好)')
+_TIME = re.compile(rf'那?(?:你(?:怎么)?知道)?我(?:写{_PIECE}用|写|用)了?(?:多久|几天|多长时间)吗?')
+_COST = re.compile(r'我有?说过?我(?:很?累了?|熬夜了?)吗')
+_OFFER = re.compile(r'(?:那)?你(?:要|想)看(?:看)?吗')
+
+
+def writing_followup(raw, fact):
+    """A short reply about completed writing. Its contents are still unknown."""
+    if '写完' not in fact or not re.search(_WRITTEN, fact):
+        return ''
+    q = _plain(raw)
+    for pattern, cue in (
+            (_AUTHOR, '刚才讲的是他写完的东西。只说“是你呀”。'),
+            (_SEEN, '你只听他说写完了。只说“我还没看到内容呢”。'),
+            (_REVIEW, '你没看到内容。只答“我还没读到呢”。'),
+            (_TIME, '他说写完了，没说写了多久。只答“写了多久我还不知道呢”。')):
+        match = pattern.fullmatch(q)
+        if match and (not match['item'] or match['item'] in fact):
+            return cue
+    if _COST.fullmatch(q):
+        return '只听到他说写完了。他没说这些。只答“你没说呀”。'
+    if _OFFER.fullmatch(q) or short_statement(raw) == '我可以给你看看':
+        return '他愿意让你看看写完的东西。你有点期待，只说愿意看的一声回应。五个字。'
+    return ''
 
 
 def _untrue(remark, correction):
@@ -69,13 +100,19 @@ def _episode(prior):
     while i >= 0 and (_CELEBRATE.fullmatch(_plain(prior[i])) or snack_followup(prior[i])
                       or _WHY.fullmatch(_plain(prior[i]))):
         i -= 1
-    if i < 1 or not (done := _done(prior[i])) or not done['link']:
+    if i < 1 or not (done := completed_task(prior[i])) or not done['link']:
         return None
     item = _untrue(prior[i - 2], prior[i - 1]) if i >= 3 else ''
     start = prior[i - (3 if item else 1)]
     if disclosed_feeling(start) not in ('开心', '高兴'):
         return None
     return start, done['fact'], item
+
+
+def mood_reason(question):
+    """A question about the listener's own joy. Keep any explicit day."""
+    text = _plain(question)
+    return _WHY.fullmatch(text[1:] if text.startswith('那') else text)
 
 
 def good_news_question(question):
@@ -93,10 +130,10 @@ def achievement_turn(question, previous, *, can_ask=True):
         return '他来和你打声招呼。你看到他来挺高兴，跟他说声嗨。好朋友之间，几个字。'
     if previous and _untrue(previous[-1], question):
         return '他逗了你一下。你心里有点好笑。只说差点就信了，几字就好。'
-    if _done(question):
+    if completed_task(question):
         return '他终于把一件不容易的事做完了。你真觉得他能坚持下来挺厉害。真心夸他一句就好。'
     q = _plain(question)
-    if _CELEBRATE.fullmatch(q) and previous and _done(previous[-1]):
+    if _CELEBRATE.fullmatch(q) and previous and completed_task(previous[-1]):
         return '他说要庆祝，问的是你自己会怎么办。你会给自己来份最喜欢的甜点，只说一种。'
     if not good_news_question(question):
         return ''

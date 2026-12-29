@@ -57,10 +57,13 @@ _LOW = ('难过', '难受', '伤心', '失落', '失望', '沮丧', '不开心',
 _APART = re.compile(
     r'(?:我和她|我跟他|我跟她|我和他|我们俩?|我俩)(?:说|聊|讲)的(?:根本|其实|本来|并)?'
     r'(?:不是一回事|不是同一件事|是两件(?:不同的)?事)')
+_TICKET_TYPE = r'(?:演出|电影|音乐会|演唱会|话剧|音乐节|比赛)'
 _TICKET = re.compile(
     r'(?P<who>我朋友|我的朋友|朋友|她|他|我)(?:这次|刚刚?|终于|已经|总算|也){0,3}'
-    r'(?P<got>买|抢|拿|订)到了?(?:我?想看的|那张|一张|两张|那场|喜欢的){0,2}'
-    r'(?:演出|电影|音乐会|演唱会|话剧|音乐节|比赛|的)?票')
+    r'(?P<got>买|抢|拿|订)到了?(?:我?想看的|那场|喜欢的)?(?:[那一两三四五六七八九十]张)?(?:我?想看的|喜欢的)?'
+    rf'(?P<kind>{_TICKET_TYPE}|的)?票')
+_EXTRA_TICKET = re.compile(
+    rf'(?:是|一共是?)?(?P<count>[一两三四五六七八九十]张)?(?:(?P<kind>{_TICKET_TYPE})?票)?')
 _MISSED = re.compile(
     r'(?P<who>我朋友|我的朋友|朋友|她|他|我)(?:这次|却|还是|也|竟然|就){0,3}(?:没|没能|没有)'
     r'(?:买|抢|拿|订)到票?')
@@ -132,6 +135,37 @@ def _friend_mood(text, before):
     if said and ('朋友' in said['person'] or _FRIEND.fullmatch(before)):
         return said
     return None
+
+
+def personal_ticket(raw):
+    """A ticket the speaker says they got, never one the assistant inferred."""
+    text = short_statement(raw)
+    ticket = _TICKET.fullmatch(text[:-1] if text.endswith('了') else text)
+    if ticket and ticket['who'] == '我':
+        kind = ticket['kind']
+        return text[1:], kind + '票' if kind and kind != '的' else ''
+    return '', ''
+
+
+def more_about_ticket(raw, detail):
+    """Fill missing slots of an existing purchase. Never replace a conflicting detail."""
+    extra = _EXTRA_TICKET.fullmatch(short_statement(raw))
+    if not extra or not (extra['kind'] or extra['count']):
+        return '', ''
+    body = detail[:-1] if detail.endswith('了') else detail
+    ticket = _TICKET.fullmatch('我' + body)
+    if not ticket or ticket['kind'] == '的':
+        return '', ''
+    count = re.search(r'[那一两三四五六七八九十]张', body)
+    if extra['kind'] and ticket['kind'] and extra['kind'] != ticket['kind']:
+        return '', ''
+    if extra['count'] and count and count.group() != extra['count']:
+        return '', ''
+    kind = ticket['kind'] or ''
+    extra_count = '' if count else extra['count'] or ''
+    prefix = body[:-len(kind + '票')]
+    merged = prefix + extra_count + (kind or extra['kind'] or '') + '票'
+    return personal_ticket('我' + merged + detail[len(body):])
 
 
 def _ticket_pair(first, second):
@@ -329,7 +363,7 @@ def feeling_turn(question, previous, *, can_ask=True):
         return '这是他自己说的感受。你也懂舍不得的心情。轻轻问一句，最舍不得什么。'
     if mood in ('开心', '高兴'):
         if can_ask and not listening_context(previous) and not re.search(r'现在|这次|这回|反而|反倒', text):
-            return '他亲口说自己挺开心。你也替他高兴。问他有什么好事。'
+            return '他亲口说自己挺开心。问他有什么好事，用“什么事”开头，只问这一句。'
         return '你自己也开心起来了。直说你替他开心。只用一句感叹句。'
     if mood:
         if listening_context(previous):

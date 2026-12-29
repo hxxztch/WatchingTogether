@@ -704,12 +704,21 @@ def requests_question_list(question):
                 and _QUESTION_LIST.fullmatch(plain.strip()))
 
 
+_ASK_NOW = re.compile(
+    r'(?:(?:好[啊啦了]?|那)[，, ]*)?(?:(?:现在你?|你现在)(?:可以问我?了|问我?吧)|你(?:可以问了|问吧))[呀啊啦。！!~～ ]*')
+
+
+def ask_now(question):
+    """An explicit invitation for this reply, never a new standing preference."""
+    return bool(_ASK_NOW.fullmatch(question.strip()))
+
+
 def invites_question(question):
     """A direct hand-off for this reply only. Quoting or declining an invitation is not one."""
     text = question.strip()
     if len(text) > 90 or disowned(text) or _PRIVATE_TOPIC.search(text) or any(c in text for c in '“「『"‘《'):
         return False
-    return bool(work_invitation(text) or _ASK_INVITE.fullmatch(text) or _TAKE_TURNS_INVITE.fullmatch(text)
+    return bool(ask_now(text) or work_invitation(text) or _ASK_INVITE.fullmatch(text) or _TAKE_TURNS_INVITE.fullmatch(text)
                 or _ASK_SET.fullmatch(text) or _ASK_AGAIN.fullmatch(text.strip(' 。！!')))
 
 

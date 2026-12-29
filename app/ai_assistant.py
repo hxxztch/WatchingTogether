@@ -33,6 +33,7 @@ from app.ai_naming import naming_turn
 from app.ai_invitation import answer_to_offer, repeated_offer, short_assent
 from app.ai_support import ACTION_QUERY, practical_advice
 from app.ai_smalltalk import daily_reaction
+from app.ai_shared_joy import joy_exchange, joy_topic
 from app.ai_learning import habit_note, other_company, personal_taste_question, safe_to_keep
 from app.ai_memory import local_memory_request, memory_for_chat
 from app.ai_outings import outing_step, outing_update
@@ -659,6 +660,13 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                 fact, data = artwork_turn(question, previous, can_ask='no_questions' not in voice)
         if not (fact or moving_on or redirected or correction or growth.ask or growth.proposals):
             fact, data = shared_food(question, neighbours)
+        if (not (fact or special_request or taste or moving_on or redirected or correction
+                 or growth.ask or growth.proposals or (scene and scene[0]))
+                and joy_topic(question, previous_questions)):
+            prior = _neighbours(session, previous_questions, prefs, growth, retry, limit=9)
+            fact, data = joy_exchange(question, prior, _paired_replies(session, prior),
+                                      can_ask='no_questions' not in voice,
+                                      intact=len(prior) == len(previous_questions[-9:]))
         if not (fact or moving_on or correction or taste or growth.ask or growth.proposals or direct_quote or sourced
                 or (scene and scene[0])):
             if (not redirected and len(history) == 3 and neighbours and fresh_choice(question)

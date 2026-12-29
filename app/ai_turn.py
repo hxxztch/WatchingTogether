@@ -22,6 +22,7 @@ _CHANGE = re.compile(
     r'(?:先)?(?:不聊|不说|别聊|不讲|别讲|别说(?!太|这[么种]|那[么种]|得|原文|原话|台词))[^“”「」『』\n]{1,16}了)[吧啦呀]*')
 _INLINE = re.compile(r'(?:算了|不对|我改主意了)[ \t　]*(?=还是|我还是|换个话题|你先|先别|反正)')
 SELF_CORRECTION = r'(?:我|刚才|刚刚|又){0,3}[说讲记弄搞][反错]了'
+_REPEAT_GUESS = re.compile(r'你?再猜(?:一次|一回|一个|猜)?[呀啊啦。！!~～ ]*')
 _INITIAL_CORRECTION = re.compile(SELF_CORRECTION + r'(?=$|[，,。.！! ]|(?:其实|应该)?是[我他她])')
 _PAIR_REVERSAL = re.compile(
     r'(?:(?:不对|我说错了)[，,。 ]*)?(?:我(?:刚才|刚刚?)?|(?:刚才|刚刚?)我?)?(?:把(?:我俩|我们俩|两个人))?'
@@ -889,6 +890,7 @@ def _redirect(text):
                     transition = 'next'
             elif (direct and clause == '不对' and not text[:start].strip()
                   and (text[i + 1:].lstrip().startswith(('是', '我画的是', '我说的是'))
+                       or _REPEAT_GUESS.fullmatch(text[i + 1:].lstrip())
                        or _INITIAL_CORRECTION.match(text[i + 1:].lstrip()) or pair_reversal(text))):
                 # A listener correcting our guess or their own account
                 # still needs the subject. A later redirect can still win.
