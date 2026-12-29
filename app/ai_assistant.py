@@ -36,6 +36,7 @@ from app.ai_smalltalk import daily_reaction
 from app.ai_learning import habit_note, other_company, personal_taste_question, safe_to_keep
 from app.ai_memory import local_memory_request, memory_for_chat
 from app.ai_outings import outing_step, outing_update
+from app.ai_pancakes import meal_entries, pancake_question, pancake_turn
 from app.ai_memory_requests import temporary_scope
 from app.ai_memory_store import StoreError
 from app.ai_personal_context import assumption_hint, personal_issue, private_field
@@ -587,6 +588,7 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
     last_reply = replies[-1] if (neighbours and replies and session[-2]['content'] == replies[-1]) else ''
     response = suggestion = step = shared_moment = ''
     fact = authored or naming
+    meal = None
     data = names
     update = None
     new_question = ''
@@ -704,9 +706,20 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                 # A recording in this exchange can be unrelated to any draft.
                 previous = _neighbours(session, previous_questions, prefs, growth, retry, limit=4)
                 fact = media_turn(question, previous, can_ask='no_questions' not in voice)
-            free_chat = not (fact or update or step or (scene and scene[0]) or growth.ask or growth.proposals)
+            unclaimed = not (fact or update or step or growth.ask or growth.proposals)
+            free_chat = unclaimed and not (scene and scene[0])
             if free_chat:
                 fact = quiet_company(question, neighbours)
+            # A named pancake in the same exchange can narrow a generic kitchen mishap.
+            kitchen = scene and scene[0] and scene[0]['id'] == 'kitchen_mishap'
+            if (unclaimed and (free_chat or kitchen) and not (fact or direct_quote or sourced or correction or taste)
+                    and pancake_question(question)):
+                prior = _neighbours(session, previous_questions, prefs, growth, retry, limit=9)
+                meal = pancake_turn(question, prior, _paired_replies(session, prior), present='present' in voice)
+                if meal:
+                    fact = meal.quiet if meal.quiet and 'no_questions' in voice else meal.cue
+                    if meal.dessert:
+                        data = {'听众刚说喜欢吃': meal.dessert}
             # A preference for longer music replies still applies to an open
             # question about her favourite. "Just the title" stays specific.
             if free_chat and not fact and not (allow_more and her_song_pick(question)):
@@ -846,6 +859,8 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
         entries = resumed_entries
     elif both:
         entries = select_knowledge_entries(prefs, question=both[1])
+    elif meal:
+        entries = meal_entries(prefs, meal)
     elif listening or recalling or style_only:
         entries = select_knowledge_entries(prefs)
     else:
@@ -1110,6 +1125,8 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                    or new_question
                    or (transition == 'next' and light_invitation(question))
                    or (taste and taste.back) or own_view or unclear)
+    if meal and meal.topic == 'origin':
+        focused = False
     # Everyday updates deserve her normal voice. Save the terse fact
     # check for requests to identify something or recall a specific detail.
     if fact and (detour_opening(question) or film_invitation(question) or opening_guess(question)

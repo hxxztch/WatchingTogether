@@ -1,6 +1,8 @@
 """React to a brief everyday update after more specific requests have been handled."""
 import re
 
+from app.ai_desserts import their_dessert
+
 # Keep the general fallback for turns that do not establish an ordinary event.
 SHARING = '他分享日常时，接住你最感兴趣的一点就好。'
 ANSWERING = '你刚问过他了。这回让他听出你刚明白了什么，或是哪一点让你也想试试。别接着采访。'
@@ -63,6 +65,8 @@ def daily_reaction(text, mode):
         return '你刚问过他了。你这才知道实际情况。用“哦，是”开头说出他提到的人或东西。十个字。'
     if mode == ADDING and _APPEARANCE_DETAIL.fullmatch(plain):
         return '这是他刚补充的消息。只说你觉得他提到的这点也挺好，几个字。'
+    if mode == SHARING and their_dessert(plain):
+        return '他刚说喜欢吃这份点心。只说“听你一说，我也有点馋了”。'
     if _EVENT.search(plain) or (mode != SHARING and _MORE.search(plain)):
         return _REACTIONS[mode]
     return ''
