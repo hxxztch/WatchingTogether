@@ -71,6 +71,14 @@ class WritingTime(Exchange):
                   (FINISHED, THREE, ('谁写的？', '是你呀。'))):
             self.assertNotIn('他自己告诉', self.cue('你怎么知道的？', *h))
 
+    def test_source_is_an_answer_to_him_not_a_request_to_tell_her(self):
+        h = (FINISHED, THREE, (LENGTH, '你说三天。'))
+        for question in ('你怎么知道我写了多久？', '你怎么知道的？'):
+            cue = self.cue(question, *h)
+            self.assertIn('你刚才告诉我的', cue)
+            self.assertNotIn('提到“告诉我”', cue)
+            self.short()
+
     def test_amounts_are_retained_as_spoken(self):
         for amount in ('十分钟', '一个半小时', '两个小时', '半天', '两天半', '12天', '三周', '二十分钟'):
             self.expect_duration(LENGTH, (FINISHED, '我写了' + amount + '。'), amount)

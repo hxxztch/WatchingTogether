@@ -24,6 +24,13 @@ class AnotherPiece(Exchange):
                 self.assertNotIn('是你呀', cue)
                 self.short()
 
+    def test_an_unknown_duration_has_no_number_or_encouragement_to_estimate(self):
+        for path in ((ESSAY,), (ESSAY, THREE), (ESSAY, THREE, REPORT)):
+            cue = self.cue('我写报告用了多久？', *path)
+            self.assertIn('这份我还不知道', cue)
+            self.assertNotRegex(cue, '三天|开头|猜')
+            self.short()
+
     def test_return_by_name_and_keep_only_the_original_duration(self):
         h = (ESSAY, THREE, REPORT, OWNER)
         self.assertIn('是你呀', self.cue('那篇作文是谁写的？', *h))
