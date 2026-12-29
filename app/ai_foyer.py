@@ -6,7 +6,8 @@ from typing import Optional
 from app.ai_contacts import CONTACT, Contact, person_answer
 from app.ai_handoffs import in_script
 from app.ai_meeting import waiting_at_cinema
-from app.ai_posters import POSTER_HABIT, WHO_LOOKS, Posters, described, poster_update
+from app.ai_poster_detail import detail_followup, detail_turn
+from app.ai_posters import POSTER_HABIT, WHO_LOOKS, Posters, described, expressed_curiosity, poster_update
 from app.ai_sharing import short_statement
 
 
@@ -25,7 +26,8 @@ _ONLY = re.compile(r'(?:只说|就说|只要)(?:你(?:刚才)?(?:选|挑|喜欢)
 _SECOND = re.compile(r'[，,。？? ]+')
 _UNKNOWN = re.compile(r'(?:可是|可|但)?我?(?:都|又|可|也|刚才|还){0,3}没(?:有)?(?:跟你说|告诉你|说|提过)'
                       r'(?:这里)?(?:有什么电影|有什么片子|电影的名字|片名|有哪些电影|海报上有什么|哪几张|有什么海报)')
-_SEEN = re.compile(r'你(?:刚才|真的|亲眼|能|也|已经){0,3}看(?:得)?(?:到|见)(?:了)?(?:那两张|这两张|那张|这张)?(?:海报)?了?吗?')
+_SEEN = re.compile(r'(?:那)?你(?:刚才|是不是真|是不是|真的?|亲眼|能|也|已经){0,3}看(?:得)?(?:到|见)(?:了|过)?'
+                   r'(?:那两张|这两张|那张|这张)?(?:海报)?了?吗?')
 _NAME = re.compile(r'(?:那|你知道|所以|这部|你说|[，, ]){0,4}(?:电影|片子|片名)(?:叫|是)什么(?:名字)?吗?')
 _PLOT = re.compile(r'你(?:又|只|是|在|刚才){0,4}猜(?:的)?剧情吗?')
 _POSTER = re.compile(r'我说的是(?:电影)?海报')
@@ -55,15 +57,17 @@ class Foyer:
 
 
 def foyer_followup(line):
-    return len(line) <= 72 and bool(_CANDIDATE.search(line))
+    return len(line) <= 72 and bool(_CANDIDATE.search(line) or detail_followup(line))
 
 
 def poster_reply_used(line, reply):
-    """An old reply is relevant only if it can supply her own choice or habit."""
+    """Only mark replies used for her own choice, habit or expressed curiosity."""
     q = line.strip().rstrip('？?。.!！呢呀啊吧啦~～ ')
     asks = _LIKE.fullmatch(q) or _FIRST_LOOK.fullmatch(q)
-    return bool(_PICK.fullmatch(q) or _OTHER.fullmatch(line.strip().rstrip('？?。.!！呀啊吧啦~～ '))
-                or (asks and POSTER_HABIT.fullmatch(_as_statement(reply))))
+    other = _OTHER.fullmatch(line.strip().rstrip('？?。.!！呀啊吧啦~～ '))
+    return bool(_PICK.fullmatch(q) or (other and other['who'] == '你')
+                or (asks and POSTER_HABIT.fullmatch(_as_statement(reply)))
+                or (expressed_curiosity(reply) and re.search('为什么|为啥|怎么|理由|喜欢', q)))
 
 
 def _as_statement(line):
@@ -79,12 +83,14 @@ def _choose(state, reply, *, guessing, can_ask):
     if guessing:
         cue = '你在猜他喜欢哪张海报。只猜一个画面，用“我猜你喜欢”开头，十来个字，不追问。'
     else:
-        state = replace(state, posters=replace(posters, mine=posters.pick(reply)), topic='pick')
+        pick = posters.pick(reply)
+        selected = replace(posters, mine=pick, wondered=bool(pick and expressed_curiosity(reply)))
+        state = replace(state, posters=selected, topic='pick')
         cue = '他在等你选一张海报。用“我选”加画面中的东西作答。只说选中的东西，不评价。'
     return state, cue, posters.data
 
 
-def _recall_choice(state, mine):
+def _recall_choice(state, mine, question=''):
     state = replace(state, topic='recall' if mine else 'theirs')
     posters = state.posters
     if mine:
@@ -93,38 +99,55 @@ def _recall_choice(state, mine):
         return state, f'他在问你上一次的选择。只说“{answer}”。', {}
     if not posters or not posters.theirs:
         return state, '他在问自己的选择。只说“我还不知道”。', {}
-    verb = '喜欢' if posters.liked else '选的是'
-    answer = f'你{verb}{posters.theirs}那张'
+    answer = posters.recall(question)
     return state, f'他在问自己刚才挑的海报。直接回答他。只说“{answer}”。', {}
 
 
-def _questions(state, q, reply, can_ask, topic, other):
+def _opinion(state, cue, reply):
     posters = state.posters
-    if posters:
-        # A bare "and you?" inherits the previous speech act. Recalling a fact
-        # and sharing a preference are different even if both mention one poster.
-        if other and topic in ('share', 'recall', 'theirs', 'pick'):
-            mine = other['who'] == '你'
-            if topic in ('recall', 'theirs') or not mine:
-                return _recall_choice(state, mine)
-            if posters.mine:
-                return replace(state, topic='pick'), posters.impression(), {}
+    if not posters.wondered and expressed_curiosity(reply):
+        posters = replace(posters, wondered=True)
+    return replace(state, posters=posters, topic='pick'), cue, {}
+
+
+def _choice_followup(state, q, reply, can_ask, topic, other):
+    posters = state.posters
+    if answer := posters.compare(q):
+        return replace(state, topic='comparison'), f'他要核对两人的选择。只说“{answer}”。', {}
+    if who := posters.check_owner(q):
+        return _recall_choice(state, who == '你', q)
+    if cue := posters.assumption(q, topic):
+        return state, cue, {}
+    # A bare "and you?" inherits the last question or invitation.
+    if other and topic in ('share', 'recall', 'theirs', 'pick', 'comparison'):
+        mine = other['who'] == '你'
+        if topic in ('recall', 'theirs', 'comparison') or not mine:
+            return _recall_choice(state, mine)
+        if not posters.mine:
             return _choose(state, reply, guessing=False, can_ask=can_ask)
-        if posters.mine:
-            first, *rest = _SECOND.split(q, maxsplit=1)
-            if rest and (_PICK.fullmatch(first) or _YOU.fullmatch(first)):
-                if _ONLY.fullmatch(rest[0]):
-                    return _recall_choice(state, True)
-                if cue := posters.reason(rest[0], about_choice=True):
-                    return replace(state, topic='pick'), cue, {}
-            if _PICK.fullmatch(q):
-                if '喜欢' in q:
-                    return replace(state, topic='pick'), posters.impression(), {}
-                return _recall_choice(state, True)
-            if _ONLY.fullmatch(q):
-                return _recall_choice(state, True)
-            if cue := posters.reason(q, about_choice=topic in ('share', 'recall', 'pick')):
-                return replace(state, topic='pick'), cue, {}
+        return _opinion(state, posters.impression(sharing=True), reply)
+    if not posters.mine:
+        return None
+    parts = _SECOND.split(q, maxsplit=1)
+    if len(parts) == 2 and (_PICK.fullmatch(parts[0]) or _YOU.fullmatch(parts[0])):
+        if _ONLY.fullmatch(parts[1]):
+            return _recall_choice(state, True)
+        if cue := posters.reason(parts[1], about_choice=True):
+            return _opinion(state, cue, reply)
+    if _PICK.fullmatch(q):
+        if '喜欢' in q:
+            return _opinion(state, posters.impression(sharing=True), reply)
+        return _recall_choice(state, True)
+    if _ONLY.fullmatch(q):
+        return _recall_choice(state, True)
+    if cue := posters.reason(q, about_choice=topic in ('share', 'recall', 'pick')):
+        return _opinion(state, cue, reply)
+    return None
+
+
+def _questions(state, q, reply, can_ask, topic, other):
+    if state.posters and (choice := _choice_followup(state, q, reply, can_ask, topic, other)):
+        return choice
     if _PICK.fullmatch(q) or _GUESS.fullmatch(q):
         return _choose(state, reply, guessing=bool(_GUESS.fullmatch(q)), can_ask=can_ask)
     if _LIKE.fullmatch(q) or _FIRST_LOOK.fullmatch(q):
@@ -137,12 +160,14 @@ def _questions(state, q, reply, can_ask, topic, other):
         return state, '他没有说过片名。只答“片名我还不知道”。', {}
     if _PLOT.fullmatch(q):
         return state, '从海报想象出来的情节也只能是猜的。只说“剧情我只能猜呀”。', {}
-    if _SEEN.fullmatch(q):
+    if _SEEN.fullmatch(q) or (state.posters and state.posters.asks_to_see(q)):
+        if topic in ('detail', 'guess', 'unknown'):
+            state = replace(state, topic=topic)
         return state, '他那边的海报你没看到。只说“我没看到呀”。', {}
     if _YOU.fullmatch(q):
         return _recall_choice(state, True)
     if _ME.fullmatch(q):
-        return _recall_choice(state, False)
+        return _recall_choice(state, False, q)
     if who := WHO_LOOKS.fullmatch(q):
         state = replace(state, topic='habit')
         part = who['part']
@@ -223,9 +248,11 @@ def _step(state, line, reply='', *, can_ask=False):
         cue = f'他说起看海报的习惯。你想试试他的看法。用“下回我也”起头，只说下次先看{part}。到这里就停。'
         return replace(state, focus=part, topic='habit'), cue, {}
     q = line.strip().rstrip('？?。.!！呢呀啊吧啦~～ ')
-    if found := poster_update(state.posters, s, q):
-        posters, cue, topic = found
-        return replace(state, posters=posters, topic=topic), cue, {}
+    if state.posters:
+        found = poster_update(state.posters, s, q) or detail_turn(state.posters, s, q, topic, can_ask=can_ask)
+        if found:
+            posters, cue, topic = found
+            return replace(state, posters=posters, topic=topic), cue, {}
     return _questions(state, q, reply, can_ask, topic, other)
 
 

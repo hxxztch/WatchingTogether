@@ -22,7 +22,8 @@ class PosterConversation(Exchange):
             with self.subTest(q=q):
                 cue = self.cue(q, *TOWER)
                 self.assertIn('海边的灯塔', cue)
-                self.assertIn('感觉', cue)
+                self.assertIn('留给自己', cue)
+                self.assertNotIn('让你有什么感觉', cue)
                 self.assertIn('还没看到海报', cue)
                 self.assertIn('好奇', cue)
                 self.assertNotIn('只说选中的东西', cue)
@@ -34,6 +35,17 @@ class PosterConversation(Exchange):
             self.assertNotIn('灯塔让你有什么感觉', self.cue('为什么？', *TOWER, line))
         self.assertIn('灯塔让你有什么感觉', self.cue('为什么？', *TOWER, THEIRS))
         self.assertIn('灯塔让你有什么感觉', self.cue('为什么选灯塔？', *TOWER, MINE))
+
+    def test_saying_whose_turn_it_is_leaves_room_for_the_reason(self):
+        for h, aim in ((TOWER, '留给自己'), ((*LEFT, '我喜欢猫那张。'), '都想看')):
+            name = '灯塔' if h == TOWER else '猫'
+            first = self.cue('那你呢？', *h)
+            self.assertIn(aim, first)
+            self.assertNotIn('我想看看', first)
+            later = self.cue('为什么？', *h, ('那你呢？', f'我更喜欢{name}那张。'))
+            self.assertIn(name + '让你有什么感觉', later)
+            self.assertNotIn(aim, later)
+            self.short()
 
     def test_inviting_an_opinion_needs_the_right_subject(self):
         self.assertIn('你选的是车站那张', self.cue('我选什么来着？', *TOWER))
