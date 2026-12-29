@@ -68,7 +68,7 @@ def _score(result):
     if result == 'hit':
         return '他确认你猜中了。只说“嘿，我猜中啦”。'
     if result == 'miss':
-        return '这回没猜中。用“猜错”开头，承认自己猜错了就停，几个字。'
+        return '这次是你猜偏了。用“哎呀”开头，承认自己没猜中就停，几个字。'
     return '他还没揭晓。只说“我还等你揭晓呢”。'
 
 

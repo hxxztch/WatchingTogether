@@ -6,7 +6,7 @@ wait are independent. Neither speaker can establish the other's facts.
 from dataclasses import dataclass, field
 import re
 
-from app.ai_achievements import completed_task, mood_reason, writing_followup
+from app.ai_achievements import WritingDetails, completed_task, finished_writing, mood_reason
 from app.ai_feelings import disclosed_feeling, more_about_ticket, personal_ticket
 from app.ai_handoffs import in_script
 from app.ai_listening import requests_time_to_finish
@@ -161,6 +161,7 @@ class _News:
     offered: bool = False
     wanted: bool = False
     ticket_kind: str = ''
+    writing: WritingDetails = field(default_factory=WritingDetails)
 
     def update(self, kind, raw, before):
         if kind == 'share':
@@ -230,7 +231,7 @@ class _News:
 
     def continue_detail(self, raw):
         if '票' not in self.detail:
-            return writing_followup(raw, self.detail)
+            return self.writing.followup(raw, self.detail)
         detail, kind = more_about_ticket(raw, self.detail)
         if not detail:
             return ''
@@ -292,6 +293,8 @@ class _News:
             return '你不能替他转告别人。只说“我没法替你传话呀”。'
         if kind == 'did' and self.detail:
             who = _DID.fullmatch(text)
+            if (who['verb'] or who['action']) == '写完' and finished_writing(self.detail):
+                return self.writing.author(who['item'], self.detail)
             if ((who['verb'] or who['action']) in self.detail
                     and (not who['item'] or who['item'] in self.detail)):
                 return '他亲口说自己做的。只答“是你呀”。'
@@ -493,6 +496,9 @@ def _exchange(previous, replies, intact):
         raw = same_question(previous[j], _plain(previous[j]), _plain(previous[j - 1]))
         if not scene.advance(raw, replies[j - 1], replies[j]):
             return None
+        if scene.writing.other and scene.opening != 'detail':
+            # A different work ends the earlier news. Only the original work can be named again.
+            scene = _News('detail', False, detail=scene.detail, writing=scene.writing)
     return scene
 
 
@@ -510,13 +516,16 @@ def joy_exchange(question, previous, replies, *, can_ask, intact=True):
     scene = _exchange(previous, replies, intact)
     if not scene or (scene.opening == 'detail' and kind and kind not in _FACT_QUESTIONS):
         return '', {}
-    if kind == 'source' and '我' not in question and '票' in scene.detail:
+    if kind == 'source' and '我' not in question:
         last = previous[-1]
-        if personal_ticket(last)[0] or more_about_ticket(last, scene.detail)[0]:
+        if source := scene.writing.time_source(last, replies[-1]):
+            return source, {}
+        if '票' in scene.detail and (personal_ticket(last)[0] or more_about_ticket(last, scene.detail)[0]):
             return '他刚才告诉你自己拿到票了。只说是他刚才告诉你的，几个字。', {}
     if not kind:
         if scene.detail:
-            return scene.continue_detail(question), {}
+            cue = scene.continue_detail(question)
+            return cue.prompt() if isinstance(cue, ListenerFact) else (cue, {})
         if not scene.add_detail(question):
             return '', {}
         if '票' in scene.detail:

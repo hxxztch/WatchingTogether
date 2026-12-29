@@ -103,7 +103,7 @@ class RoomToReact(Exchange):
             self.assertNotIn('开头', cue)
             self.assertNotIn('我随口猜你', cue)
             self.short()
-        self.assertIn('猜错”开头', self.cue('猜错啦！', NEWS, GUESS))
+        self.assertIn('哎呀”开头', self.cue('猜错啦！', NEWS, GUESS))
 
     def test_the_speaker_is_the_one_sharing_the_news_with_her(self):
         for reply in ('被你想起，真舒服啊。', '被你想起，我开心得想跳起来！', '被你想起，真的超开心的！'):
