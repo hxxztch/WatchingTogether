@@ -2,18 +2,19 @@
 import re
 
 from app.ai_calls import NAME
+from app.ai_handoffs import in_script
 
 
 DESSERT = r'(?:松饼|蛋糕|饼干|面包|甜甜圈|布丁|冰淇淋|蛋挞|泡芙|铜锣烧)'
-_TREAT = rf'(?:{DESSERT}|冰激凌|雪糕|奶茶|咖啡|柠檬茶|可可|热可可|果汁|酸奶|冰沙|巧克力|奶昔)'
+TREAT = rf'(?:{DESSERT}|冰激凌|雪糕|奶茶|咖啡|柠檬茶|可可|热可可|果汁|酸奶|冰沙|巧克力|奶昔)'
 _OPTIONS = re.compile(
     r'(?P<offer>(?:那|要是|如果|换成|你|想|更想|吃|喝|选|挑|会|来|自己|喜欢|更喜欢|[，, ]){0,7})'
-    rf'(?P<a>{_TREAT})(?:和|、|或者|还是|跟)(?P<b>{_TREAT})'
+    rf'(?P<a>{TREAT})(?:和|、|或者|还是|跟)(?P<b>{TREAT})'
     r'(?:[，,？? ]*(?P<pick>(?:只能|就|你|自己|想|比较|更|会|来|只|要|一定要){0,5}'
     r'(?:选|挑|想吃|想喝)(?:哪|哪一|一)[种个样份杯]?))?')
 _CHOSE = re.compile(
-    r'^(?:我|那|就|当然|这次|会|想|更想|更喜欢|还是|选|挑|要|点|吃|喝|[，, ]){0,6}'
-    rf'(?P<choice>{_TREAT})(?=$|[。！!，,啊呀吧啦呢~～ ])')
+    r'^(?:我|那|就|当然|这次|刚才|会|想|更想|更喜欢|还是|(?:选|挑)(?:了|的是)?|要|点|吃|喝|[，, ]){0,6}'
+    rf'(?P<choice>{TREAT})(?=$|[。！!，,啊呀吧啦呢~～ ])')
 _WHY = re.compile(
     r'(?:那|所以|[，, ]){0,3}(?:(?:你|刚才|当时){0,2}(?:为什么|为啥)(?:会|要|想)?'
     r'(?:(?:选|挑)(?:了|的)?(?:它|那个|这个)?)?|理由|说说理由|怎么想的)')
@@ -44,7 +45,7 @@ def _plain(text):
     return text.strip().rstrip('。！？?!~～呢啊呀吧啦 ')
 
 
-def _options(text):
+def treat_options(text):
     if len(text) > 65:
         return ()
     match = _OPTIONS.fullmatch(_plain(text))
@@ -54,9 +55,9 @@ def _options(text):
 
 
 _UNCLEAR = re.compile(r'[？?《》“”]|不选|没选|改选|改挑|改成|换成|换掉|换个|选错|改主意|算了|都行|都想|都好|'
-                      r'都可以|都喜欢|要不还是|也行|也可以|还没决定|还没想好|逗你|骗你|开玩笑')
+                      r'都可以|都喜欢|要不还是|也行|也可以|还没决定|还没想好|逗你|骗你|开玩笑|一个玩笑')
 
-_MEAL = rf'(?:{_TREAT}|水果|苹果|西瓜|葡萄|橘子|草莓|橙子|汤|米饭|馒头|薯条|鸡翅|炸鸡|牛奶|果冻|糖果)'
+_MEAL = rf'(?:{TREAT}|水果|苹果|西瓜|葡萄|橘子|草莓|橙子|汤|米饭|馒头|薯条|鸡翅|炸鸡|牛奶|果冻|糖果)'
 _SHARED = re.compile(r'我(?:刚才|还|就|已经)?把(?:那|这|一)?(?:些|份|碗|杯|块)?'
                      rf'(?P<food>{_MEAL})(?:分|送|让)给(?:了)?(?:我|我的)?(?:同桌|室友|朋友|同事|同学|哥哥|姐姐|弟弟|妹妹)了?')
 _KEPT = re.compile(rf'(?:但是?|可是|不过|至于|[，, ]){{0,3}}(?P<food>{_MEAL})[，, ]*我?'
@@ -84,30 +85,84 @@ def shared_food(question, previous):
     return '只说你注意到他给自己留了什么。用“你”叫他。', data
 
 
-def _picked(answer, options):
+_DISMISSED = re.compile(rf'[。！!，, ]+(?P<other>{TREAT})(?:太|有点|有些)(?:甜|酸|苦|腻)'
+                        r'(?:了|啦)?(?:[，, ]+(?:齁人|齁得我头疼|吃一口就[齁腻]))?[。！! ]*')
+_STAGE = re.compile(r'(?:演|排)(?:一场|一段|出|一出)?戏')
+
+
+def pretend_choice(lines):
+    return in_script(lines) or any(_STAGE.search(line) for line in lines)
+
+
+def picked_treat(answer, options):
     if not options or len(answer) > 100 or _UNCLEAR.search(answer):
         return ''
-    pick = _CHOSE.match(answer.strip())
-    if pick and pick['choice'] in options and all(w == pick['choice'] for w in re.findall(_TREAT, answer)):
+    clean = answer.strip()
+    pick = _CHOSE.match(clean)
+    if not pick or pick['choice'] not in options:
+        return ''
+    if all(w == pick['choice'] for w in re.findall(TREAT, clean)):
+        return pick['choice']
+    # “我选甜甜圈，布丁太甜了” still has one unambiguous answer.
+    aside = _DISMISSED.fullmatch(clean[pick.end():])
+    if aside and aside['other'] in options and aside['other'] != pick['choice']:
         return pick['choice']
     return ''
+
+
+# Two details she might like right now. Never treat either as a past meal.
+# Only switch details after she has actually described one of them.
+_DETAILS = {
+    '布丁': ('勺子碰一下就晃', '底下那点焦糖', '晃|勺|抖|摇', '焦糖'),
+    '甜甜圈': ('糖的脆和面包的松软', '沾在嘴角的那点糖霜', '松|软|脆|面包', '糖霜|嘴角'),
+    '蛋挞': ('能咬出声音的酥皮', '中间那块滑嫩的蛋馅', '酥|皮|脆|渣', '中间|蛋馅|嫩'),
+    '泡芙': ('凉凉的奶油', '外面那层薄薄的壳', '凉|奶油', '薄|壳'),
+    '咖啡': ('微苦过后的回甘', '刚磨好时的香气', '微苦|甘|苦', '香|磨'),
+    '柠檬茶': ('酸甜，喝起来清爽', '柠檬皮那一点清香', '酸|爽', '皮|香'),
+    '热可可': ('暖乎乎的巧克力香', '绵绵的奶泡', '暖|巧克力|香', '泡|绵'),
+    '奶茶': ('奶香里还尝得到茶味', '茶里那一点涩', '奶香|茶香', '涩'),
+    '冰淇淋': ('凉凉的慢慢化开', '刚挖出来还带一点冰碴', '化|凉', '冰碴|冰渣'),
+}
+
+
+def other_detail(picked, answer):
+    """Recognize a detail by a short, visible reply. Never copy the reply."""
+    notes = _DETAILS.get(picked)
+    if (not notes or len(answer) > 100 or _UNCLEAR.search(answer)
+            or re.search(r'不喜欢|讨厌|没想好|不爱|不记得|忘了|没说|电影|镜头|[他她]说|你(?:刚|说|喜欢)', answer)):
+        return ''
+    first, second, a, b = notes
+    seen, other = bool(re.search(a, answer)), bool(re.search(b, answer))
+    return '' if seen == other else second if seen else first
+
+
+def treat_reason(picked, alternative=''):
+    hint = alternative or _DETAILS.get(picked, ('',))[0]
+    detail = f'，比如{hint}' if hint else ''
+    return f'你刚才选了{picked}。只说喜欢的口感{detail}。八个字左右。'
+
+
+def accepts_treat(text):
+    return _ACCEPT.fullmatch(_plain(text)) and not re.search(r'[？?]', text)
 
 
 def snack_followup(text):
     """Only these turns can continue an explicit choice between two treats."""
     q = _plain(text)
-    return bool(_options(text) or _WHY.fullmatch(q) or _YOUR_IDEA.fullmatch(q) or _ACCEPT.fullmatch(q))
+    return bool(treat_options(text) or _WHY.fullmatch(q) or _YOUR_IDEA.fullmatch(q) or _ACCEPT.fullmatch(q))
 
 
-def her_snack_choice(question, previous, replies):
+def her_snack_choice(question, previous, replies, *, can_ask=True):
     """Her answer is evidence of her pick, never what the listener purchased."""
     if not question or len(question) > 65:
         return ''
-    if _options(question):
+    if treat_options(question):
+        if not can_ask:
+            return '从他给的两个里选一个。只说“我选”加上一个名字。六个字以内。'
         return '从他给的两个里选一个。说你选什么就行，名字说完就停。'
     q = _plain(question)
-    accept = _ACCEPT.fullmatch(q)
-    if (not previous or len(replies) != len(previous) or (accept and re.search(r'[？?]', question))
+    accept = accepts_treat(question)
+    if (not previous or len(replies) != len(previous)
             or not (accept or _WHY.fullmatch(q) or _YOUR_IDEA.fullmatch(q))):
         return ''
     # At most two related follow-ups. Stop at a new subject or change of mind.
@@ -116,15 +171,16 @@ def her_snack_choice(question, previous, replies):
         if not (_WHY.fullmatch(_plain(earlier)) or _YOUR_IDEA.fullmatch(_plain(earlier))):
             break
         skip += 1
-    if len(previous) <= skip:
+    start = len(previous) - 1 - skip
+    if start < 0 or pretend_choice(previous[max(0, start - 1):start]):
         return ''
-    options = _options(previous[-1 - skip])
-    picked = _picked(replies[-1 - skip], options)
+    options = treat_options(previous[start])
+    picked = picked_treat(replies[start], options)
     if not picked:
         return ''
     for answer in replies[len(replies) - skip:]:
         if (not answer or _UNCLEAR.search(answer)
-                or any(other != picked for other in re.findall(_TREAT, answer))):
+                or any(other != picked for other in re.findall(TREAT, answer))):
             return ''
     if accept:
         return '他接受了你刚才的选择。你很高兴。你想说，那就这么定了。只有一句。'

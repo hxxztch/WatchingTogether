@@ -37,6 +37,7 @@ from app.ai_learning import habit_note, other_company, personal_taste_question, 
 from app.ai_memory import local_memory_request, memory_for_chat
 from app.ai_outings import outing_step, outing_update
 from app.ai_pancakes import meal_entries, pancake_question, pancake_turn
+from app.ai_treat_exchange import fresh_choice, treat_question, treat_turn
 from app.ai_memory_requests import temporary_scope
 from app.ai_memory_store import StoreError
 from app.ai_personal_context import assumption_hint, personal_issue, private_field
@@ -658,13 +659,27 @@ def _prepare_turn(history, prefs, *, references_only=False, check_notes=None):
                 fact, data = artwork_turn(question, previous, can_ask='no_questions' not in voice)
         if not (fact or moving_on or redirected or correction or growth.ask or growth.proposals):
             fact, data = shared_food(question, neighbours)
+        if not (fact or moving_on or correction or taste or growth.ask or growth.proposals or direct_quote or sourced
+                or (scene and scene[0])):
+            if (not redirected and len(history) == 3 and neighbours and fresh_choice(question)
+                    and topic_transition(neighbours[-1]) == 'next' and active_request(neighbours[-1]) == neighbours[-1]):
+                fact = ('刚换了话题。只说“我还没听明白是哪一次呢”。' if 'no_questions' in voice else
+                        '刚换了话题。只说“你指的是哪一次呀”。')
+            elif treat_question(previous_questions, addressed, redirected):
+                # Preserve the whole “我改主意了，换成…” for this exchange only.
+                # Each intermediate turn must still match the same pair.
+                offered = [addressed_question(t['content']) for t in history[-RECENT_MESSAGES:-1]
+                           if t['role'] == 'user']
+                prior = _neighbours(session, offered, prefs, growth, retry, limit=9)
+                fact = treat_turn(addressed if redirected else question, prior, _paired_replies(session, prior),
+                                  can_ask='no_questions' not in voice)
         if (not (fact or moving_on or redirected or growth.ask or growth.proposals or (scene and scene[0]))
                 and snack_followup(question)):
-            prior = _neighbours(session, previous_questions, prefs, growth, retry, limit=3)
+            prior = _neighbours(session, previous_questions, prefs, growth, retry, limit=4)
             eligible = replies[-len(prior):] if prior and last_reply else []
             if any(session[-2 * i]['content'] != text for i, text in enumerate(reversed(eligible), 1)):
                 eligible = []
-            fact = her_snack_choice(question, prior, eligible)
+            fact = her_snack_choice(question, prior, eligible, can_ask='no_questions' not in voice)
         if not (fact or listening or (scene and scene[0] and scene[0]['id'] == 'receive_thanks')):
             fact = pending_answer(question, neighbours) or brief_contact(question) or hearing_request(question)
     if not (special_request or style_only or after_search or retry or moving_on or redirected or listening or fact):
