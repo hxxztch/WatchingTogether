@@ -45,6 +45,12 @@ _HER_PICK = re.compile(r'^(?:嗯|那|我嘛|[，, ]){0,3}我(?:会|想|就|更|�
                        r'(?:的是|的是那张|了)?(?P<choice>[^，,。！!、\n]{1,24})')
 _AMBIGUOUS = re.compile(r'不选|都|再选|改选|反悔|选错|[?？]|还是|或者|另外|另一张|、|和|也选|两张|'
                         r'不对|算了|改主意|想改|说反|说错|[，,。 ]不[，,。 ]')
+_WHY = re.compile(
+    r'(?:那|你|是|到底|选它|[，, ]){0,3}(?:为什么|为啥|怎么会|怎么就|理由)'
+    r'(?:(?:偏偏|会|就)?(?:选|挑|喜欢|看上)(?:了|中)?'
+    rf'(?P<target>它|这张|那张|左边|右边|第一张|第二张|{_QUALIFIER}(?:{_NOUN}))(?:的?那张)?)?')
+_IMPRESSION = re.compile(r'(?:那)?你(?:是|最|更)?喜欢(?:它|那张|这张)(?:的)?哪(?:里|儿|一点)|(?:想听听|说说)你的理由'
+                         r'|(?:我|可我)?(?:还)?(?:想听听|好奇)你(?:是)?怎么想的')
 
 
 @dataclass(frozen=True)
@@ -63,12 +69,37 @@ class Posters:
     def name_at(self, description):
         if description in self.names:
             return description
+        if description in self.images:
+            return self.names[self.images.index(description)]
         if description in self.labels:
             return self.names[self.labels.index(description)]
         return ''
 
     def other(self, name):
         return self.names[1 - self.names.index(name)] if name in self.names else ''
+
+    def impression(self):
+        image = self.images[self.names.index(self.mine)]
+        return (f'你选的是{image}那张。说说{self.mine}让你有什么感觉。你还没看到海报。'
+                f'用“我想看看”说你对画里的{self.mine}最好奇的一点，答案还不知道。')
+
+    def reason(self, question, *, about_choice):
+        if not self.mine:
+            return ''
+        if match := _WHY.fullmatch(question):
+            target = match['target']
+            if target and target not in ('它', '这张', '那张'):
+                name = self.name_at(target)
+                if not name:
+                    return ''
+                if name != self.mine:
+                    return f'他记岔了。只说“我选的是{self.mine}那张”。'
+                return self.impression()
+            if about_choice:
+                return self.impression()
+        if about_choice and _IMPRESSION.fullmatch(question):
+            return self.impression()
+        return ''
 
     def pick(self, reply):
         """Only a clear answer to a direct invitation to pick, never a guess."""
@@ -81,7 +112,7 @@ class Posters:
         for side, name, image in zip(self.labels, self.names, self.images):
             if words in (side, side + '那张', side + '这张', side + '的'):
                 return name
-            if re.fullmatch(rf'(?:{side}的?)?(?:那|这)?(?:张|只|艘|辆|座|把)?{_ARTICLE}'
+            if re.fullmatch(rf'(?:{side}的?)?(?:那|这)?(?:张|只|艘|辆|座|把|朵|盏)?{_ARTICLE}'
                             rf'(?:{name}|{image})(?:的)?(?:那张|这张)?(?:海报)?', words):
                 return name
         return ''
@@ -108,12 +139,12 @@ def poster_update(posters, statement, question):
     if match := _SIDE.fullmatch(question):
         side = match['side']
         if name := posters.name_at(side):
-            return posters, f'只回答他问的那一边。只说“{side}是{name}”。'
+            return posters, f'只回答他问的那一边。只说“{side}是{name}”。', ''
     if match := _FLIP.fullmatch(statement):
         side, name = match['side'], match['name']
         if name in posters.names and posters.name_at(side) == posters.other(name):
             now = replace(posters, names=posters.names[::-1], images=posters.images[::-1])
-            return now, f'他刚把左右说正了。只说“哦，{side}是{name}”。'
+            return now, f'他刚把左右说正了。只说“哦，{side}是{name}”。', ''
     if match := _CHOICE.fullmatch(statement):
         what = match['what']
         name = posters.other(posters.mine) if what == '另一张' else posters.name_at(what)
@@ -121,8 +152,8 @@ def poster_update(posters, statement, question):
             liked = match['verb'] == '喜欢'
             now = replace(posters, theirs=name, liked=liked)
             if posters.mine and posters.mine != name:
-                return now, '他选了另一张海报。只说“这下正好，一人一张”。'
+                return now, '他选了另一张海报。只说“这下正好，一人一张”。', 'share'
             if posters.mine:
-                return now, '他和你挑了同一张海报。用“嘿”起头，只感叹咱俩眼光还挺像。'
-            return now, f'他中意{name}那张海报。只说“原来是{name}那张呀”。'
+                return now, '他和你挑了同一张海报。用“嘿”起头，只感叹咱俩眼光还挺像。', 'share'
+            return now, f'他中意{name}那张海报。只说“原来是{name}那张呀”。', 'share'
     return None

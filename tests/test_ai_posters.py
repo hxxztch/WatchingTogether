@@ -13,6 +13,83 @@ THEIRS = '你刚才选的哪张？'
 MINE = '那我选了什么？'
 FIRST = '我选左边那只猫。'
 LEFT = (ART, SIDES, (PICK, FIRST))
+TOWER = (ART, PAIR, ('你更喜欢哪张？', '我更喜欢海边的灯塔。'), '我选车站那张。')
+
+
+class PosterConversation(Exchange):
+    def test_a_returned_question_is_not_a_fresh_draw(self):
+        for q in ('那你呢？', '你呢？', '你自己呢？', '那你最喜欢哪一张？', '你更喜欢哪张？'):
+            with self.subTest(q=q):
+                cue = self.cue(q, *TOWER)
+                self.assertIn('海边的灯塔', cue)
+                self.assertIn('感觉', cue)
+                self.assertIn('还没看到海报', cue)
+                self.assertIn('好奇', cue)
+                self.assertNotIn('只说选中的东西', cue)
+                self.assertNotIn('车站', str(self.packet))
+                self.short()
+
+    def test_short_whys_refer_to_the_last_answer_only(self):
+        for line in ('片名是什么？', '我喜欢先看画面。', '你看到海报了？', '我选了哪张？'):
+            self.assertNotIn('灯塔让你有什么感觉', self.cue('为什么？', *TOWER, line))
+        self.assertIn('灯塔让你有什么感觉', self.cue('为什么？', *TOWER, THEIRS))
+        self.assertIn('灯塔让你有什么感觉', self.cue('为什么选灯塔？', *TOWER, MINE))
+
+    def test_inviting_an_opinion_needs_the_right_subject(self):
+        self.assertIn('你选的是车站那张', self.cue('我选什么来着？', *TOWER))
+        self.assertIn('灯塔让你有什么感觉', self.cue('我还想听听你怎么想的。', *TOWER, THEIRS))
+        self.assertNotIn('灯塔让你有什么感觉', self.cue('我还想听听你怎么想的。', *TOWER, '你先看海报的哪里？'))
+
+    def test_recalling_either_choice_is_still_short(self):
+        h = (*LEFT, '我喜欢船那张。')
+        for q in ('那你选哪张？', '你刚才选的哪张？', '只说你选的那张。', '那你喜欢哪张？只说答案。'):
+            with self.subTest(q=q):
+                cue = self.cue(q, *h)
+                self.assertIn('只说“我选的是猫那张”', cue)
+                self.assertNotIn('感觉', cue)
+                self.short()
+        self.assertIn('只说“你喜欢船那张”', self.cue('那我呢？', *h, THEIRS))
+        self.assertIn('只说“我选的是猫那张”', self.cue('那你呢？', *h, MINE))
+        self.assertIn('只说“我还不知道”', self.cue('那我呢？', *LEFT, THEIRS))
+
+    def test_a_question_about_why_is_an_invitation_to_share_an_impression(self):
+        for q in ('为啥？', '你怎么会选灯塔？', '为什么选海边的灯塔？', '你喜欢它哪一点？',
+                  '你选哪张，为什么？', '你刚才选的哪张？怎么就看上它啦？'):
+            with self.subTest(q=q):
+                cue = self.cue(q, *TOWER)
+                self.assertIn('海边的灯塔', cue)
+                self.assertIn('灯塔让你有什么感觉', cue)
+                self.assertNotIn('个字', cue)
+                self.assertNotIn('开头', cue)
+                self.assertNotIn('车站', str(self.packet))
+                self.short()
+        self.assertIn('我选的是灯塔那张', self.cue('你为什么选车站？', *TOWER))
+        self.assertNotIn('车站让你有什么感觉', str(self.packet))
+
+    def test_reasons_and_follow_ups_do_not_overwrite_the_first_choice(self):
+        h = (*TOWER, ('那你呢？', '灯塔吧，感觉它在等谁。'), '为什么选灯塔？')
+        self.assertIn('只说“我选的是灯塔那张”', self.cue(THEIRS, *h))
+        self.assertIn('只说“你选的是车站那张”', self.cue(MINE, *h))
+        h = (*TOWER, ('那你喜欢哪张？', '一说到灯塔我就想听海。'))
+        self.assertIn('灯塔让你有什么感觉', self.cue('为什么？', *h))
+        self.short()
+
+    def test_turning_the_question_back_can_be_her_first_real_pick(self):
+        h = (ART, PAIR, '我选灯塔。')
+        self.assertIn('只说选中的东西', self.cue('那你呢？', *h))
+        self.assertEqual(set(self.data().values()), {'雨里的车站', '海边的灯塔'})
+        self.assertIn('我选的是车站那张', self.cue(THEIRS, *h, ('你呢？', '我选雨里的车站。')))
+        self.assertIn('我还没选好', self.cue(THEIRS, *h, ('那你呢？', '我猜是灯塔。')))
+
+    def test_no_impression_from_a_guess_a_fiction_or_an_unrelated_exchange(self):
+        for prior in ((ART, PAIR, ('你猜我选哪张？', '我选灯塔。')), ('我在写剧本。', *TOWER),
+                      (*TOWER, '换个话题。'), (*TOWER, '我进场了。'), (*TOWER, SIDES)):
+            self.assertNotIn('灯塔让你有什么感觉', self.cue('为什么选灯塔？', *prior))
+        for q in ('她问你为什么选灯塔。', '你为什么不喜欢车站？', '你为什么选钢琴？',
+                  '你为什么选灯塔？算了，不用说了。', '你喜欢它哪儿？我说的是新歌。'):
+            self.assertNotIn('灯塔让你有什么感觉', self.cue(q, *TOWER))
+        for kwargs in (dict(gaps=(1,)), dict(adjacent=False), dict(flag=(2, 'web_search'))):
+            self.assertNotIn('灯塔让你有什么感觉', self.cue('那你呢？', *TOWER, **kwargs))
 
 
 class PosterChoices(Exchange):
